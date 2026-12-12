@@ -1,6 +1,6 @@
 [package]
 name = "rustfox"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Navigateur web léger écrit en Rust, avec les moteurs de recherche de Firefox"
 

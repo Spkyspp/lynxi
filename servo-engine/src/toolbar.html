@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --bg:#1d1d1b; --tab:#252523; --hover:#353532; --fg:#f4f3ee; --muted:#a8a69f; --acc:#00ddff; --fox:#ff7139; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 13px system-ui, "Segoe UI", sans-serif; user-select: none; }
+  button { border: 0; background: transparent; color: inherit; border-radius: 4px; font: inherit; font-size: 15px; width: 32px; height: 32px; cursor: default; }
+  button:hover { background: var(--hover); }
+  #tabsrow { height: 38px; display: flex; align-items: flex-end; padding: 0 6px; gap: 2px; }
+  .tab { position: relative; flex: 0 1 220px; min-width: 50px; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 12px;
+         border-radius: 6px 6px 0 0; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .tab:hover { background: #21211f; color: var(--fg); }
+  .tab.active { background: var(--tab); color: var(--fg); }
+  .tab.active::after { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 2px; background: var(--fox); border-radius: 2px; }
+  .tab .t { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .tab .x { width: 22px; height: 22px; font-size: 12px; }
+  .tab .dot { width: 8px; height: 8px; border-radius: 2px; background: var(--muted); flex: none; }
+  .tab .dot.load { background: var(--acc); border-radius: 50%; }
+  #plus { width: 30px; height: 30px; margin-bottom: 1px; }
+  #nav { height: 44px; background: var(--tab); display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+  #bar { flex: 1; display: flex; align-items: center; height: 34px; background: var(--bg); border-radius: 6px; padding: 0 6px 0 10px; border: 2px solid transparent; margin: 0 4px; }
+  #bar.focus { border-color: var(--acc); }
+  #url { flex: 1; height: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 14px; }
+  #star.on { color: var(--fox); }
+  #badge { font-size: 11px; color: #10100f; background: var(--fox); padding: 3px 8px; border-radius: 10px; margin: 0 4px; white-space: nowrap; }
+  #wv2 { width: auto; padding: 0 10px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div id="tabsrow"><div id="tabs" style="display:flex;gap:2px;min-width:0"></div><button id="plus" title="Nouvel onglet (Ctrl+T)">+</button></div>
+  <div id="nav">
+    <button id="back" title="Précédent (Alt+←)">←</button>
+    <button id="forward" title="Suivant (Alt+→)">→</button>
+    <button id="reload" title="Actualiser (F5)">⟳</button>
+    <button id="home" title="Accueil">⌂</button>
+    <div id="bar">
+      <input id="url" spellcheck="false" autocomplete="off" placeholder="Rechercher ou saisir une adresse">
+      <button id="star" title="Favori (Ctrl+D)">☆</button>
+    </div>
+    <span id="badge" title="Moteur Servo, écrit en Rust : expérimental">Servo</span>
+    <button id="wv2" title="Revenir au moteur WebView2 (compatible avec tous les sites)">Passer à WebView2</button>
+  </div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const send = (m) => console.log("RFCMD:" + m);
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  let S = { url: "" }, editing = false;
+  for (const id of ["back", "forward", "reload", "home", "star"]) $(id).onclick = () => send(id);
+  $("plus").onclick = () => send("new");
+  $("wv2").onclick = () => send("webview2");
+  const url = $("url");
+  url.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { editing = false; const v = url.value; url.blur(); send("go:" + v); }
+    if (e.key === "Escape") { editing = false; url.value = S.url; send("blururl"); }
+  });
+  url.addEventListener("input", () => editing = true);
+  url.addEventListener("focus", () => { $("bar").classList.add("focus"); setTimeout(() => url.select(), 0); });
+  url.addEventListener("blur", () => { $("bar").classList.remove("focus"); if (!editing) url.value = S.url; });
+  function focusUrl() { url.focus(); url.select(); }
+  function blurUrl() { editing = false; url.blur(); url.value = S.url; }
+  $("tabs").addEventListener("mousedown", (e) => {
+    const t = e.target.closest(".tab"); if (!t) return;
+    if (e.button === 1 || e.target.closest(".x")) send("close:" + t.dataset.i);
+    else send("select:" + t.dataset.i);
+  });
+  function render(s) {
+    S = s;
+    $("tabs").innerHTML = s.tabs.map((t, i) => `<div class="tab ${i === s.active ? "active" : ""}" data-i="${i}" title="${esc(t.title)}">
+      <span class="dot ${t.loading ? "load" : ""}"></span><span class="t">${esc(t.title)}</span><button class="x" title="Fermer (Ctrl+W)">✕</button></div>`).join("");
+    if (!editing && document.activeElement !== url) url.value = s.url;
+    $("reload").textContent = s.loading ? "✕" : "⟳";
+    $("star").textContent = s.star ? "★" : "☆";
+    $("star").classList.toggle("on", s.star);
+    url.placeholder = "Rechercher avec " + s.engine + " ou saisir une adresse";
+  }
+  send("ready");
+</script>
+</body>
+</html>

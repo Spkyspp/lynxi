@@ -28,6 +28,8 @@ pub struct Settings {
     pub passwords: bool,
     /// Remplissage automatique des formulaires (adresse, e-mail…).
     pub autofill: bool,
+    /// Moteur d'affichage : "webview2" (par défaut) ou "servo" (expérimental).
+    pub engine_kind: String,
 }
 
 impl Default for Settings {
@@ -42,6 +44,7 @@ impl Default for Settings {
             adblock_allow: Vec::new(),
             passwords: true,
             autofill: true,
+            engine_kind: "webview2".into(),
         }
     }
 }

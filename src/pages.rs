@@ -81,7 +81,11 @@ pub fn handler(
                 "downloads" => json_resp(json!(st.downloads)),
                 "settings" => {
                     let engines: Vec<_> = ENGINES.iter().map(|e| json!({ "id": e.id, "name": e.name })).collect();
+                    let servo_installed = std::env::current_exe()
+                        .map(|e| e.with_file_name(if cfg!(windows) { "rustfox-servo.exe" } else { "rustfox-servo" }).exists())
+                        .unwrap_or(false);
                     json_resp(json!({
+                        "servo": servo_installed,
                         "settings": st.settings,
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
@@ -109,6 +113,17 @@ pub fn handler(
                             }
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Refresh);
+                        }
+                        "set-engine-kind" => {
+                            let v = s("value");
+                            if v == "webview2" || v == "servo" {
+                                st.settings.engine_kind = v.clone();
+                                st.save_settings();
+                            }
+                            drop(st);
+                            if v == "servo" {
+                                let _ = proxy.lock().unwrap().send_event(UserEvent::Action("engine-servo:0".into()));
+                            }
                         }
                         "set-sleep" => {
                             st.settings.sleep_minutes = n("value").min(240) as u32;

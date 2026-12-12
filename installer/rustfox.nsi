@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP      "RustFox"
-!define VERSION  "0.4.0"
+!define VERSION  "0.5.0"
 !define EXE      "rustfox.exe"
 !ifndef EXE_DIR
   !define EXE_DIR "..\target\release"   ; dossier de rustfox.exe (passé par la compilation)
@@ -20,7 +20,7 @@ RequestExecutionLevel user          ; pas besoin des droits administrateur
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "0.4.0.0"
+VIProductVersion "0.5.0.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
@@ -48,6 +48,7 @@ VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
 Section "${APP} (obligatoire)" SecMain
   SectionIn RO
   nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme RustFox s'il est ouvert (mise à jour)
+  nsExec::Exec 'taskkill /F /IM rustfox-servo.exe'
   SetOutPath "$INSTDIR"
   File "${EXE_DIR}\${EXE}"
   File "WebView2Loader.dll"
@@ -64,6 +65,13 @@ Section "${APP} (obligatoire)" SecMain
   WriteRegDWORD HKCU "${UNINST}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST}" "NoRepair" 1
 SectionEnd
+
+!ifdef SERVO_DIR
+Section "Moteur Servo (expérimental, écrit en Rust)" SecServo
+  SetOutPath "$INSTDIR"
+  File /r "${SERVO_DIR}\*.*"
+SectionEnd
+!endif
 
 Section "Raccourci sur le Bureau" SecDesktop
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico" 0
@@ -90,11 +98,8 @@ SectionEnd
 
 Section "Uninstall"
   nsExec::Exec 'taskkill /F /IM ${EXE}'
-  Delete "$INSTDIR\${EXE}"
-  Delete "$INSTDIR\WebView2Loader.dll"
-  Delete "$INSTDIR\icon.ico"
-  Delete "$INSTDIR\Desinstaller.exe"
-  RMDir "$INSTDIR"
+  nsExec::Exec 'taskkill /F /IM rustfox-servo.exe'
+  RMDir /r "$INSTDIR"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
   DeleteRegKey HKCU "${UNINST}"

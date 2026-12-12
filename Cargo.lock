@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "rustfox"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "embed-resource",
  "gtk",

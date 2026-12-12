@@ -3,6 +3,21 @@
 Un navigateur web léger écrit en **Rust**. Il fait ses recherches avec les **mêmes moteurs que Firefox**
 (Google, Bing, DuckDuckGo, Qwant, Wikipédia), en utilisant les mêmes adresses de recherche que Firefox.
 
+## Deux moteurs d'affichage (version 0.5)
+
+- **WebView2** (par défaut) : le moteur de Microsoft Edge (Chromium), compatible avec tous les sites.
+- **Servo** (expérimental) : le moteur web écrit en Rust, créé à l'origine par Mozilla
+  ([servo.org](https://servo.org), licence MPL-2.0). Plus léger, mais beaucoup de sites s'affichent
+  encore mal et les vidéos ne sont pas prises en charge. Code dans `servo-engine/`.
+
+On change de moteur dans **Paramètres → Moteur d'affichage**, ou via **⋮ → Ouvrir avec Servo**.
+Les deux moteurs partagent les favoris, l'historique et les réglages.
+
+## Compilation
+
+GitHub Actions compile tout automatiquement à chaque envoi sur `main` (onglet **Actions**,
+artefact **RustFox-Setup**). Le moteur Servo prend beaucoup plus de temps à compiler que le reste.
+
 ## Nouveautés de la version 0.4
 
 - **Bloqueur de pubs et de traqueurs** (liste [StevenBlack/hosts](https://github.com/StevenBlack/hosts), licence MIT),

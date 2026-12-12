@@ -247,6 +247,11 @@ fn main() -> wry::Result<()> {
     let dir = data_dir();
     let _ = std::fs::create_dir_all(dir.join("profil"));
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
+
+    // Moteur Servo choisi dans les Paramètres : on lance rustfox-servo à la place.
+    if store.lock().unwrap().settings.engine_kind == "servo" && launch_servo(None) {
+        return Ok(());
+    }
     let mut context = WebContext::new(Some(dir));
     let eco = store.lock().unwrap().settings.eco;
 
@@ -1151,6 +1156,13 @@ impl App {
             "print" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.print(); } } }
             "devtools" => { if let Some(t) = self.current() { if let Some(v) = &t.view { v.open_devtools(); } } }
             "quit" => return true,
+            "servo" => {
+                // Ouvre la page actuelle avec le moteur Servo (expérimental).
+                let url = self.current().map(|t| t.url.clone()).filter(|u| u.starts_with("http") && internal_page(u).is_none());
+                if !launch_servo(url.as_deref()) {
+                    self.open_internal("settings");
+                }
+            }
             "find" => self.set_find(true),
             "findclose" => self.set_find(false),
             "findtext" => self.find(arg, false, true),
@@ -1191,6 +1203,14 @@ impl App {
                 self.sync();
                 return;
             }
+            "engine-servo" => {
+                // Passage au moteur Servo : on le lance et on ferme cette fenêtre.
+                if launch_servo(None) {
+                    self.save_session();
+                    std::process::exit(0);
+                }
+                return;
+            }
             _ => {}
         }
         let _ = any_view;
@@ -1224,6 +1244,20 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Lance le moteur Servo (rustfox-servo, installé à côté de rustfox). Renvoie false s'il est absent.
+fn launch_servo(url: Option<&str>) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let servo = exe.with_file_name(if cfg!(windows) { "rustfox-servo.exe" } else { "rustfox-servo" });
+    if !servo.exists() {
+        return false;
+    }
+    let mut cmd = std::process::Command::new(servo);
+    if let Some(u) = url {
+        cmd.arg(u);
+    }
+    cmd.spawn().is_ok()
 }
 
 /// Ouvre un fichier avec le programme par défaut, ou l'affiche dans son dossier.

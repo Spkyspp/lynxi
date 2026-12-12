@@ -248,6 +248,14 @@ async function settings() {
       <div class="head"><h2>Paramètres</h2></div>
 
       <section class="card">
+        <h3>Moteur d'affichage</h3>
+        <div class="opt"><div><b>Moteur</b><p><b>WebView2</b> : le moteur de Microsoft Edge (Chromium), compatible avec tous les sites.<br>
+          <b>Servo</b> : moteur écrit en Rust, créé à l'origine par Mozilla. Plus léger, mais expérimental : beaucoup de sites s'affichent mal et les vidéos ne sont pas encore prises en charge.
+          ${d.servo ? "" : "<br><i>Le moteur Servo n'est pas installé (relance l'installateur et coche « Moteur Servo »).</i>"}</p></div>
+          <select id="engkind" ${d.servo ? "" : "disabled"}><option value="webview2" ${st.engine_kind !== "servo" ? "selected" : ""}>WebView2</option><option value="servo" ${st.engine_kind === "servo" ? "selected" : ""}>Servo (expérimental)</option></select></div>
+      </section>
+
+      <section class="card">
         <h3>Recherche</h3>
         <div class="opt"><div><b>Moteur de recherche</b><p>Utilisé par la barre d'adresse et la page Nouvel onglet.</p></div>
           <select id="engine">${d.engines.map(e => `<option value="${e.id}" ${e.id === st.engine ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select></div>
@@ -302,6 +310,7 @@ async function settings() {
     </div>`;
   const saved = () => { $("#saved").style.opacity = 1; setTimeout(() => $("#saved").style.opacity = 0, 1200); };
   $("#engine").onchange = (e) => act({ cmd: "set-engine", value: e.target.value }).then(saved);
+  $("#engkind").onchange = (e) => act({ cmd: "set-engine-kind", value: e.target.value }).then(saved);
   $("#sleep").onchange = (e) => act({ cmd: "set-sleep", value: +e.target.value }).then(saved);
   for (const el of document.querySelectorAll("input[data-key]"))
     el.onchange = (e) => act({ cmd: "set-bool", key: e.target.dataset.key, value: e.target.checked }).then(saved);
