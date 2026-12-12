@@ -30,6 +30,8 @@ pub struct Settings {
     pub autofill: bool,
     /// Moteur d'affichage : "webview2" (par défaut) ou "servo" (expérimental).
     pub engine_kind: String,
+    /// Langue de l'interface : "auto" (celle du système) ou un code comme "en".
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -45,6 +47,7 @@ impl Default for Settings {
             passwords: true,
             autofill: true,
             engine_kind: "webview2".into(),
+            language: "auto".into(),
         }
     }
 }

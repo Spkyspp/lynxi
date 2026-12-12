@@ -86,6 +86,7 @@ pub fn handler(
                         .unwrap_or(false);
                     json_resp(json!({
                         "servo": servo_installed,
+                        "languages": crate::i18n::languages(),
                         "settings": st.settings,
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
@@ -113,6 +114,15 @@ pub fn handler(
                             }
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Refresh);
+                        }
+                        "set-language" => {
+                            let v = s("value");
+                            if v == "auto" || crate::i18n::languages().iter().any(|(c, _)| *c == v) {
+                                st.settings.language = v;
+                                st.save_settings();
+                            }
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("language:0".into()));
                         }
                         "set-engine-kind" => {
                             let v = s("value");
@@ -176,7 +186,9 @@ pub fn handler(
 
         match PAGES.iter().find(|p| **p == path) {
             Some(page) => {
+                let lang = crate::i18n::resolve(&store.lock().unwrap().settings.language);
                 let html = include_str!("internal.html")
+                    .replace("{{I18N}}", &crate::i18n::script(&lang))
                     .replace("{{PAGE}}", page)
                     .replace("{{TOKEN}}", &token);
                 respond(200, "text/html; charset=utf-8", html.into_bytes())

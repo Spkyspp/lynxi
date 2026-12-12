@@ -2,6 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<script>{{I18N}}</script>
 <style>
   :root { --bg:#1d1d1b; --tab:#252523; --hover:#353532; --fg:#f4f3ee; --muted:#a8a69f; --acc:#00ddff; --fox:#ff7139; }
   * { box-sizing: border-box; margin: 0; }
@@ -73,7 +74,7 @@
     $("reload").textContent = s.loading ? "✕" : "⟳";
     $("star").textContent = s.star ? "★" : "☆";
     $("star").classList.toggle("on", s.star);
-    url.placeholder = "Rechercher avec " + s.engine + " ou saisir une adresse";
+    url.placeholder = T("Rechercher avec {0} ou saisir une adresse", s.engine);
   }
   send("ready");
 </script>

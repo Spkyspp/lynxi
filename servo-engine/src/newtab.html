@@ -2,6 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<script>{{I18N}}</script>
 <title>Nouvel onglet</title>
 <style>
   * { box-sizing: border-box; margin: 0; }
@@ -23,9 +24,10 @@
 <body>
   <h1>Rust<span>Fox</span></h1>
   <p class="sub">Moteur Servo (expérimental)</p>
-  <form id="f"><input id="q" autofocus autocomplete="off" placeholder="Rechercher avec {{ENGINE}}"></form>
+  <form id="f"><input id="q" autofocus autocomplete="off"></form>
   <div class="tiles">{{TILES}}</div>
 <script>
+  document.getElementById("q").placeholder = T("Rechercher avec {0}", "{{ENGINE}}");
   document.getElementById("f").onsubmit = (e) => {
     e.preventDefault();
     const q = document.getElementById("q").value.trim();

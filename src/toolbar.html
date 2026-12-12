@@ -2,6 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<script>{{I18N}}</script>
 <style>
   :root { color-scheme: dark; --bg:#1d1d1b; --tab:#252523; --hover:#353532; --press:#45453f; --fg:#f4f3ee; --muted:#a8a69f; --acc:#00ddff; --fox:#ff7139; --priv:#a675ff; }
   * { box-sizing: border-box; margin: 0; }
@@ -242,8 +243,8 @@ function render(s) {
   sh.querySelector(".n").textContent = s.blocked > 99 ? "99+" : s.blocked;
   sh.querySelector(".n").classList.toggle("show", s.blocked > 0);
   sh.title = s.shield
-    ? `Bloqueur actif : ${s.blocked} pub${s.blocked > 1 ? "s" : ""} et traqueur${s.blocked > 1 ? "s" : ""} bloqué${s.blocked > 1 ? "s" : ""} sur cette page. Cliquer pour le désactiver sur ce site.`
-    : "Bloqueur désactivé sur ce site. Cliquer pour le réactiver.";
+    ? T("Bloqueur actif : {0} pubs et traqueurs bloqués sur cette page. Cliquer pour le désactiver sur ce site.", s.blocked)
+    : T("Bloqueur désactivé sur ce site. Cliquer pour le réactiver.");
   $("zoom").classList.toggle("show", Math.abs(s.zoom - 1) > 0.001);
   $("zoom").textContent = Math.round(s.zoom * 100) + " %";
   $("engine").value = s.engine;
@@ -255,7 +256,7 @@ function render(s) {
   dl.classList.toggle("active", n > 0);
   dl.classList.toggle("indet", n > 0 && s.dl.progress < 0);
   $("ringfg").style.strokeDashoffset = 78.5 * (1 - (s.dl.progress < 0 ? 0.25 : s.dl.progress));
-  dl.title = n > 0 ? `Téléchargements : ${n} en cours (Ctrl+J)` : "Téléchargements (Ctrl+J)";
+  dl.title = n > 0 ? T("Téléchargements : {0} en cours (Ctrl+J)", n) : T("Téléchargements (Ctrl+J)");
   if (lastDlCount > n) { dl.classList.remove("done"); void dl.offsetWidth; dl.classList.add("done"); }
   lastDlCount = n;
 }

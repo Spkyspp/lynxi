@@ -7,6 +7,8 @@
 
 #[path = "../../src/adblock.rs"]
 mod adblock;
+#[path = "../../src/i18n.rs"]
+mod i18n;
 mod keyutils;
 #[path = "../../src/store.rs"]
 mod store;
@@ -131,6 +133,10 @@ impl State {
         PhysicalSize::new(s.width.max(1), s.height.saturating_sub(self.toolbar_px()).max(1))
     }
 
+    fn lang(&self) -> String {
+        i18n::resolve(&self.store.borrow().settings.language)
+    }
+
     fn engine(&self) -> (&'static str, &'static str, &'static str) {
         let id = self.store.borrow().settings.engine.clone();
         *ENGINES.iter().find(|e| e.0 == id).unwrap_or(&ENGINES[0])
@@ -150,7 +156,7 @@ impl State {
 
     fn create_toolbar(self: &Rc<Self>) {
         let ctx = Rc::new(self.window_ctx.offscreen_context(self.toolbar_size()));
-        let html = include_str!("toolbar.html");
+        let html = include_str!("toolbar.html").replace("{{I18N}}", &i18n::script(&self.lang()));
         let url = Url::parse(&format!("data:text/html;base64,{}", base64(html.as_bytes()))).unwrap();
         let webview = WebViewBuilder::new(&self.servo, ctx.clone() as Rc<dyn RenderingContext>)
             .url(url)
@@ -289,6 +295,7 @@ impl State {
             })
             .collect();
         let html = include_str!("newtab.html")
+            .replace("{{I18N}}", &i18n::script(&self.lang()))
             .replace("{{ENGINE}}", name)
             .replace("{{SEARCH}}", search)
             .replace("{{TILES}}", &tiles);

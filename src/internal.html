@@ -2,6 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<script>{{I18N}}</script>
 <title>Nouvel onglet</title>
 <style>
   :root { color-scheme: dark; --bg:#252523; --card:#3a3a36; --line:#45453f; --muted:#a8a69f; --fg:#f4f3ee; --acc:#00ddff; --fox:#ff7139; }
@@ -86,16 +87,16 @@ const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 function dayLabel(t) {
   const d = new Date(t * 1000), today = new Date(); today.setHours(0,0,0,0);
   const diff = Math.round((today - new Date(d).setHours(0,0,0,0)) / 864e5);
-  if (diff === 0) return "Aujourd'hui";
-  if (diff === 1) return "Hier";
-  return d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  if (diff === 0) return T("Aujourd'hui");
+  if (diff === 1) return T("Hier");
+  return d.toLocaleDateString(LANG, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 }
-const hhmm = (t) => new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+const hhmm = (t) => new Date(t * 1000).toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" });
 function size(b) {
-  if (b < 1024) return b + " o";
-  const u = ["Ko", "Mo", "Go", "To"]; let i = -1;
+  if (b < 1024) return b + " " + T("o");
+  const u = [T("Ko"), T("Mo"), T("Go"), T("To")]; let i = -1;
   do { b /= 1024; i++; } while (b >= 1024 && i < u.length - 1);
-  return b.toLocaleString("fr-FR", { maximumFractionDigits: b < 10 ? 1 : 0 }) + " " + u[i];
+  return b.toLocaleString(LANG, { maximumFractionDigits: b < 10 ? 1 : 0 }) + " " + u[i];
 }
 
 // Bouton qui demande un second clic pour confirmer.
@@ -114,13 +115,13 @@ async function newtab() {
   $("#app").innerHTML = `
     <div id="newtab">
       <h1 class="logo">Rust<span>Fox</span></h1>
-      <form id="f"><input id="q" autofocus autocomplete="off" placeholder="Rechercher avec ${esc(d.engine.name)}"></form>
+      <form id="f"><input id="q" autofocus autocomplete="off" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}"></form>
       <div class="tiles">${d.bookmarks.map(b => `
         <a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
           ${b.icon ? `<div class="ic" style="background:#3a3a36"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
           <div class="nm">${esc(b.title)}</div>
         </a>`).join("")}</div>
-      <p class="hint">${d.bookmarks.length ? "" : "Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici · "}Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé</p>
+      <p class="hint">${d.bookmarks.length ? "" : esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici.")) + "<br>"}${esc(T("Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé"))}</p>
     </div>`;
   $("#f").onsubmit = (e) => {
     e.preventDefault();
@@ -215,14 +216,14 @@ async function downloads() {
       const pct = d.total > 0 ? Math.round(d.received / d.total * 100) : 0;
       let st, bar = "", acts = "";
       if (d.state === "progress") {
-        st = d.total > 0 ? `${size(d.received)} sur ${size(d.total)} · ${pct} %` : `${size(d.received)} téléchargés`;
+        st = d.total > 0 ? T("{0} sur {1} · {2} %", size(d.received), size(d.total), pct) : T("{0} téléchargés", size(d.received));
         bar = `<div class="bar ${d.total > 0 ? "" : "indet"}"><div style="width:${pct}%"></div></div>`;
         acts = `<button data-cmd="cancel" data-id="${d.id}">Annuler</button>`;
       } else if (d.state === "done") {
         st = `${size(d.total > 0 ? d.total : d.received)} · ${host(d.url)} · ${dayLabel(d.time)}`;
         acts = `<button data-cmd="open" data-id="${d.id}">Ouvrir</button><button data-cmd="show" data-id="${d.id}">Afficher dans le dossier</button>`;
       } else {
-        st = d.state === "canceled" ? "Annulé" : "Échec du téléchargement";
+        st = d.state === "canceled" ? T("Annulé") : T("Échec du téléchargement");
         acts = `<button data-cmd="retry" data-id="${d.id}">Réessayer</button>`;
       }
       return `<div class="dl ${d.state === "done" || d.state === "progress" ? "" : "failed"}">
@@ -242,6 +243,7 @@ async function settings() {
   document.title = "Paramètres";
   const d = await api("settings"), st = d.settings;
   const sw = (key) => `<label class="switch"><input type="checkbox" data-key="${key}" ${st[key] ? "checked" : ""}><span></span></label>`;
+  const langOpts = [["auto", "Automatique"], ...d.languages];
   const sleepOpts = [[0, "Jamais"], [5, "Après 5 minutes"], [10, "Après 10 minutes"], [30, "Après 30 minutes"], [60, "Après 1 heure"]];
   $("#app").innerHTML = `
     <div class="page">
@@ -249,10 +251,16 @@ async function settings() {
 
       <section class="card">
         <h3>Moteur d'affichage</h3>
-        <div class="opt"><div><b>Moteur</b><p><b>WebView2</b> : le moteur de Microsoft Edge (Chromium), compatible avec tous les sites.<br>
-          <b>Servo</b> : moteur écrit en Rust, créé à l'origine par Mozilla. Plus léger, mais expérimental : beaucoup de sites s'affichent mal et les vidéos ne sont pas encore prises en charge.
-          ${d.servo ? "" : "<br><i>Le moteur Servo n'est pas installé (relance l'installateur et coche « Moteur Servo »).</i>"}</p></div>
+        <div class="opt"><div><b>Moteur</b><p>WebView2 : le moteur de Microsoft Edge (Chromium), compatible avec tous les sites.</p>
+          <p>Servo : moteur écrit en Rust, créé à l'origine par Mozilla. Plus léger, mais expérimental : beaucoup de sites s'affichent mal et les vidéos ne sont pas encore prises en charge.</p>
+          ${d.servo ? "" : "<p><i>Le moteur Servo n'est pas installé (relance l'installateur et coche « Moteur Servo »).</i></p>"}</div>
           <select id="engkind" ${d.servo ? "" : "disabled"}><option value="webview2" ${st.engine_kind !== "servo" ? "selected" : ""}>WebView2</option><option value="servo" ${st.engine_kind === "servo" ? "selected" : ""}>Servo (expérimental)</option></select></div>
+      </section>
+
+      <section class="card">
+        <h3>Langue</h3>
+        <div class="opt"><div><b>Langue</b><p>Langue de l'interface. « Automatique » suit la langue de Windows.</p></div>
+          <select id="lang">${langOpts.map(([v, l]) => `<option value="${v}" ${v === st.language ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
       </section>
 
       <section class="card">
@@ -296,7 +304,7 @@ async function settings() {
 
       <section class="card">
         <h3>Vie privée</h3>
-        <div class="opt"><div><b>Historique et favoris</b><p>${d.counts.history} pages dans l'historique, ${d.counts.bookmarks} favoris.</p></div>
+        <div class="opt"><div><b>Historique et favoris</b><p>${esc(T("{0} pages dans l'historique, {1} favoris.", d.counts.history, d.counts.bookmarks))}</p></div>
           <a href="${location.origin}/history"><button>Gérer l'historique</button></a></div>
         <div class="opt"><div><b>Cookies et données des sites</b><p>Te déconnecte de tous les sites et vide le cache.</p></div>
           <button class="danger" id="clear">Effacer les données</button></div>
@@ -310,6 +318,7 @@ async function settings() {
     </div>`;
   const saved = () => { $("#saved").style.opacity = 1; setTimeout(() => $("#saved").style.opacity = 0, 1200); };
   $("#engine").onchange = (e) => act({ cmd: "set-engine", value: e.target.value }).then(saved);
+  $("#lang").onchange = (e) => act({ cmd: "set-language", value: e.target.value }).then(() => location.reload());
   $("#engkind").onchange = (e) => act({ cmd: "set-engine-kind", value: e.target.value }).then(saved);
   $("#sleep").onchange = (e) => act({ cmd: "set-sleep", value: +e.target.value }).then(saved);
   for (const el of document.querySelectorAll("input[data-key]"))
@@ -317,7 +326,7 @@ async function settings() {
   const allow = $("#allow");
   for (const h of st.adblock_allow) {
     const b = document.createElement("button");
-    b.textContent = h + "  ✕"; b.title = "Réactiver le bloqueur sur ce site"; b.style.margin = "6px 6px 0 0";
+    b.textContent = h + "  ✕"; b.title = T("Réactiver le bloqueur sur ce site"); b.style.margin = "6px 6px 0 0";
     b.onclick = () => act({ cmd: "allow-remove", value: h }).then(() => { b.remove(); saved(); });
     allow.appendChild(b);
   }

@@ -5,6 +5,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod adblock;
+mod i18n;
 mod pages;
 mod store;
 mod suggest;
@@ -188,6 +189,8 @@ struct App {
     suggest_gen: u64,
     /// Position et largeur de la barre d'adresse (pour placer les suggestions).
     bar: (f64, f64),
+    /// Langue de l'interface (code comme "fr" ou "en").
+    lang: String,
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
@@ -254,12 +257,13 @@ fn main() -> wry::Result<()> {
     }
     let mut context = WebContext::new(Some(dir));
     let eco = store.lock().unwrap().settings.eco;
+    let lang = i18n::resolve(&store.lock().unwrap().settings.language);
 
     let p = proxy.clone();
     let toolbar = host.build(
         with_engine_options(WebViewBuilder::new_with_web_context(&mut context), eco)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
-            .with_html(toolbar_html())
+            .with_html(toolbar_html(&lang))
             .with_ipc_handler(move |req| {
                 let msg = req.body();
                 let msg = msg.strip_prefix("key:").unwrap_or(msg);
@@ -293,6 +297,7 @@ fn main() -> wry::Result<()> {
         suggest_typed: String::new(),
         suggest_gen: 0,
         bar: (160.0, 700.0),
+        lang,
     };
     app.layout();
 
@@ -716,7 +721,7 @@ impl App {
         let target = resolve_input(&q, engine);
         let mut list = vec![if target.starts_with(engine.search_url) {
             Suggestion {
-                kind: "search", title: q.clone(), sub: format!("Rechercher avec {}", engine.name),
+                kind: "search", title: q.clone(), sub: i18n::tr(&self.lang, "Rechercher avec {0}", &[engine.name]),
                 target, preview: q.clone(),
             }
         } else {
@@ -742,7 +747,7 @@ impl App {
             let p = self.proxy.clone();
             let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
                 .with_bounds(bounds)
-                .with_html(include_str!("suggest.html"))
+                .with_html(include_str!("suggest.html").replace("{{I18N}}", &i18n::script(&self.lang)))
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
                     let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
@@ -814,7 +819,11 @@ impl App {
         let p = self.proxy.clone();
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
             .with_bounds(rect((size.width - MENU_W - 6.0).max(0.0), TABS_H + NAV_H - 4.0, MENU_W, 440.0))
-            .with_html(include_str!("menu.html").replace("{{ZOOM}}", &zoom.to_string()))
+            .with_html(
+                include_str!("menu.html")
+                    .replace("{{ZOOM}}", &zoom.to_string())
+                    .replace("{{I18N}}", &i18n::script(&self.lang)),
+            )
             .with_focused(true)
             .with_ipc_handler(move |req| {
                 let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
@@ -1203,6 +1212,17 @@ impl App {
                 self.sync();
                 return;
             }
+            "language" => {
+                // Nouvelle langue : on recharge la barre d'outils et les pages internes.
+                self.lang = i18n::resolve(&self.store.lock().unwrap().settings.language);
+                let _ = self.toolbar.load_html(&toolbar_html(&self.lang));
+                for t in &self.tabs {
+                    if let (Some(v), Some(_)) = (&t.view, internal_page(&t.url)) {
+                        let _ = v.reload();
+                    }
+                }
+                return;
+            }
             "engine-servo" => {
                 // Passage au moteur Servo : on le lance et on ferme cette fenêtre.
                 if launch_servo(None) {
@@ -1360,7 +1380,7 @@ fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c")
 }
 
-fn toolbar_html() -> String {
+fn toolbar_html(lang: &str) -> String {
     let options: String = ENGINES
         .iter()
         .map(|e| format!(r#"<option value="{}">{}</option>"#, e.id, e.name))
@@ -1368,6 +1388,7 @@ fn toolbar_html() -> String {
     include_str!("toolbar.html")
         .replace("{{ENGINES}}", &options)
         .replace("{{KEYS}}", KEYS_JS)
+        .replace("{{I18N}}", &i18n::script(lang))
 }
 
 #[cfg(test)]

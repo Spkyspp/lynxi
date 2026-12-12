@@ -5026,6 +5026,7 @@ dependencies = [
  "serde",
  "serde_json",
  "servo",
+ "sys-locale",
  "url",
  "winit",
 ]
