@@ -1,0 +1,1382 @@
+// RustFox — navigateur web léger en Rust.
+// Une barre d'outils (onglets + adresse) et une "webview" par onglet, dans une même fenêtre.
+// Les recherches utilisent les mêmes moteurs (et les mêmes URL) que Firefox.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod adblock;
+mod pages;
+mod store;
+mod suggest;
+#[cfg(windows)]
+mod win;
+
+use pages::{display_url, internal_page, internal_url};
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use store::{Session, SessionTab, Store};
+use tao::{
+    dpi::{LogicalPosition, LogicalSize},
+    event::{Event, StartCause, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    window::{Fullscreen, Icon, Window, WindowBuilder},
+};
+use wry::{PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
+
+const TABS_H: f64 = 38.0;
+const NAV_H: f64 = 44.0;
+const FIND_H: f64 = 40.0;
+const MENU_W: f64 = 290.0;
+const ZOOM_STEPS: &[f64] = &[0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
+/// Moteurs de recherche intégrés à Firefox (version française),
+/// avec les mêmes paramètres d'URL que ceux utilisés par Firefox.
+pub struct Engine {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub search_url: &'static str, // le texte recherché est ajouté à la fin
+}
+
+pub const ENGINES: &[Engine] = &[
+    Engine { id: "google", name: "Google", search_url: "https://www.google.com/search?client=firefox-b-d&q=" },
+    Engine { id: "bing", name: "Bing", search_url: "https://www.bing.com/search?form=MOZLBR&pc=MOZI&q=" },
+    Engine { id: "ddg", name: "DuckDuckGo", search_url: "https://duckduckgo.com/?t=ffab&q=" },
+    Engine { id: "qwant", name: "Qwant", search_url: "https://www.qwant.com/?client=brz-moz&t=web&q=" },
+    Engine { id: "wiki", name: "Wikipédia (fr)", search_url: "https://fr.wikipedia.org/wiki/Sp%C3%A9cial:Recherche?search=" },
+];
+
+/// Raccourcis clavier, injectés dans chaque page et dans la barre d'outils.
+const KEYS_JS: &str = r#"(() => {
+  if (window.top !== window || window.__rfKeys) return; window.__rfKeys = 1;
+  const send = (c) => window.ipc.postMessage("key:" + c);
+  addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+    let c = null;
+    if (ctrl && !e.altKey && ["+", "=", "add"].includes(k)) c = "zoomin";
+    else if (ctrl && !e.altKey && ["-", "_", "subtract"].includes(k)) c = "zoomout";
+    else if (ctrl && !e.altKey && (k === "0" || e.code === "Digit0" || e.code === "Numpad0")) c = "zoomreset";
+    else if (ctrl && e.shiftKey && k === "n") c = "newprivate";
+    else if (ctrl && e.shiftKey && k === "t") c = "reopen";
+    else if (ctrl && k === "tab") c = e.shiftKey ? "prevtab" : "nexttab";
+    else if (ctrl && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k)) c = "tab" + k;
+    else if (ctrl && !e.shiftKey && !e.altKey) c = ({ t: "new", w: "close", l: "focusurl", f: "find", d: "star",
+      h: "history", j: "downloads", b: "bookmarks", r: "reload", p: "print", pageup: "prevtab", pagedown: "nexttab" })[k] || null;
+    else if (k === "f11") c = "fullscreen";
+    else if (k === "f12") c = "devtools";
+    else if (k === "f5") c = "reload";
+    else if (k === "escape") { send("escape"); return; }
+    else if (e.altKey && k === "arrowleft") c = "back";
+    else if (e.altKey && k === "arrowright") c = "forward";
+    else if (e.altKey && k === "home") c = "home";
+    if (!c) return;
+    e.preventDefault(); e.stopPropagation(); send(c);
+  }, true);
+  addEventListener("wheel", (e) => {
+    if (e.ctrlKey) { e.preventDefault(); send(e.deltaY < 0 ? "zoomin" : "zoomout"); }
+  }, { passive: false, capture: true });
+  // Changements d'adresse sans rechargement (YouTube, etc.)
+  const loc = () => window.ipc.postMessage("key:loc");
+  for (const f of ["pushState", "replaceState"]) {
+    const orig = history[f];
+    history[f] = function () { const r = orig.apply(this, arguments); loc(); return r; };
+  }
+  addEventListener("popstate", loc); addEventListener("hashchange", loc);
+  // Icône du site, pour l'onglet.
+  const fav = () => {
+    if (!location.protocol.startsWith("http")) return;
+    const l = document.querySelector('link[rel~="icon"][href], link[rel="apple-touch-icon"][href]');
+    window.ipc.postMessage("fav:" + (l ? l.href : location.origin + "/favicon.ico"));
+  };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", fav); else fav();
+})();"#;
+
+/// Commandes qu'une page web a le droit d'envoyer (uniquement des raccourcis clavier).
+const PAGE_KEYS: &[&str] = &[
+    "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
+    "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
+    "loc", "print", "devtools", "reopen", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+];
+
+/// Messages envoyés à la boucle d'événements principale.
+pub enum UserEvent {
+    Toolbar(String),             // commande venant de la barre d'outils
+    Key(u32, String),            // raccourci clavier venant d'une page
+    Load(u32, bool, String),     // (onglet, début du chargement ?, adresse)
+    Title(u32, String),          // la page a changé de titre
+    NewTab(u32, String),         // une page demande à ouvrir un lien dans un nouvel onglet
+    PageFullscreen(u32, bool),   // une vidéo passe en plein écran
+    FindResult(bool),            // résultat de la recherche dans la page
+    Downloads,                   // un téléchargement a progressé
+    Refresh,                     // les favoris ont changé
+    Action(String),              // action d'une page interne (ouvrir un fichier, etc.)
+    Icon(u32, String),           // icône du site
+    Blocked(u32, u32),           // nombre de pubs/traqueurs bloqués sur la page
+    Remote(u64, Vec<String>),    // suggestions du moteur de recherche
+}
+
+/// Une ligne de la liste de suggestions.
+struct Suggestion {
+    kind: &'static str, // "search", "url", "bookmark", "history"
+    title: String,
+    sub: String,
+    target: String,     // adresse ouverte quand on la choisit
+    preview: String,    // texte affiché dans la barre quand on la sélectionne au clavier
+}
+
+struct Tab {
+    id: u32,
+    /// None : onglet restauré pas encore chargé (créé au premier clic).
+    view: Option<WebView>,
+    icon: String,
+    blocked: u32,
+    title: String,
+    url: String,
+    private: bool,
+    zoom: f64,
+    loading: bool,
+    hidden_since: Option<Instant>,
+    suspended: bool,
+}
+
+/// Fenêtre + conteneur où sont placées les webviews.
+struct Host {
+    window: Window,
+    #[cfg(target_os = "linux")]
+    fixed: gtk::Fixed,
+}
+
+impl Host {
+    fn build(&self, builder: WebViewBuilder) -> wry::Result<WebView> {
+        #[cfg(target_os = "linux")]
+        {
+            use wry::WebViewBuilderExtUnix;
+            builder.build_gtk(&self.fixed)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            builder.build_as_child(&self.window)
+        }
+    }
+}
+
+struct App {
+    tabs: Vec<Tab>,
+    toolbar: WebView,
+    host: Host,
+    context: WebContext,
+    proxy: EventLoopProxy<UserEvent>,
+    shared_proxy: Arc<Mutex<EventLoopProxy<UserEvent>>>,
+    store: Arc<Mutex<Store>>,
+    token: String,
+    active: u32,
+    next_id: u32,
+    find_open: bool,
+    fullscreen: bool,
+    page_fullscreen: bool,
+    menu: Option<WebView>,
+    menu_closed_at: Instant,
+    eco: bool,
+    next_tick: Instant,
+    /// Onglets fermés récemment (adresse, titre, position) pour Ctrl+Maj+T.
+    closed: Vec<(String, String, usize)>,
+    suggest_view: Option<WebView>,
+    suggestions: Vec<Suggestion>,
+    remote: Vec<String>,
+    suggest_sel: Option<usize>,
+    suggest_typed: String,
+    suggest_gen: u64,
+    /// Position et largeur de la barre d'adresse (pour placer les suggestions).
+    bar: (f64, f64),
+}
+
+/// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
+fn with_engine_options(builder: WebViewBuilder, eco: bool) -> WebViewBuilder {
+    #[cfg(windows)]
+    {
+        use wry::WebViewBuilderExtWindows;
+        // Fonctions inutiles coupées : mini-menu Edge, SmartScreen, Cast, traduction, processus de réserve…
+        let mut args = String::from(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,OptimizationHints,\
+             SpareRendererForSitePerProcess,Translate,msEdgeTranslate \
+             --disable-background-networking --disable-component-update --disable-domain-reliability \
+             --disable-sync --no-pings",
+        );
+        if eco {
+            // Moins de processus de rendu : les onglets d'un même site partagent le leur.
+            args.push_str(" --process-per-site --renderer-process-limit=4");
+        }
+        builder.with_additional_browser_args(args)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = eco;
+        builder
+    }
+}
+
+fn main() -> wry::Result<()> {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let window = WindowBuilder::new()
+        .with_title("RustFox")
+        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .with_min_inner_size(LogicalSize::new(520.0, 320.0))
+        .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok())
+        .build(&event_loop)
+        .expect("impossible de créer la fenêtre");
+
+    #[cfg(target_os = "linux")]
+    let fixed = {
+        use gtk::prelude::*;
+        use tao::platform::unix::WindowExtUnix;
+        let fixed = gtk::Fixed::new();
+        let vbox = window.default_vbox().expect("conteneur GTK introuvable");
+        vbox.pack_start(&fixed, true, true, 0);
+        fixed.show_all();
+        fixed
+    };
+
+    let host = Host {
+        window,
+        #[cfg(target_os = "linux")]
+        fixed,
+    };
+
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(dir.join("profil"));
+    let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
+    let mut context = WebContext::new(Some(dir));
+    let eco = store.lock().unwrap().settings.eco;
+
+    let p = proxy.clone();
+    let toolbar = host.build(
+        with_engine_options(WebViewBuilder::new_with_web_context(&mut context), eco)
+            .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
+            .with_html(toolbar_html())
+            .with_ipc_handler(move |req| {
+                let msg = req.body();
+                let msg = msg.strip_prefix("key:").unwrap_or(msg);
+                let _ = p.send_event(UserEvent::Toolbar(msg.to_string()));
+            }),
+    )?;
+
+    let mut app = App {
+        tabs: Vec::new(),
+        toolbar,
+        host,
+        context,
+        shared_proxy: Arc::new(Mutex::new(proxy.clone())),
+        proxy,
+        store,
+        token: random_token(),
+        active: 0,
+        next_id: 1,
+        find_open: false,
+        fullscreen: false,
+        page_fullscreen: false,
+        menu: None,
+        menu_closed_at: Instant::now(),
+        eco,
+        next_tick: Instant::now() + Duration::from_secs(30),
+        closed: Vec::new(),
+        suggest_view: None,
+        suggestions: Vec::new(),
+        remote: Vec::new(),
+        suggest_sel: None,
+        suggest_typed: String::new(),
+        suggest_gen: 0,
+        bar: (160.0, 700.0),
+    };
+    app.layout();
+
+    // Restaure les onglets de la dernière fois (chargés seulement quand on clique dessus).
+    let session = {
+        let st = app.store.lock().unwrap();
+        if st.settings.restore_session { st.load_session() } else { Session::default() }
+    };
+    if session.tabs.is_empty() {
+        app.open_tab(None, false, None);
+    } else {
+        for t in &session.tabs {
+            app.add_tab(t.url.clone(), t.title.clone(), false, None);
+        }
+        let id = app.tabs[session.active.min(app.tabs.len() - 1)].id;
+        app.select(id);
+    }
+
+    event_loop.run(move |event, _, control_flow| {
+        if Instant::now() >= app.next_tick {
+            app.next_tick = Instant::now() + Duration::from_secs(30);
+            app.sleep_tick();
+        }
+        *control_flow = ControlFlow::WaitUntil(app.next_tick);
+        let exit = match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => false,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => true,
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+                app.close_menu();
+                app.close_suggest();
+                app.layout();
+                false
+            }
+            Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {
+                app.close_menu();
+                app.close_suggest();
+                false
+            }
+            Event::UserEvent(ev) => app.handle(ev),
+            _ => false,
+        };
+        if exit {
+            app.save_session();
+            app.store.lock().unwrap().save_history();
+            *control_flow = ControlFlow::Exit;
+        }
+    });
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { position: LogicalPosition::new(x, y).into(), size: LogicalSize::new(w, h.max(0.0)).into() }
+}
+
+impl App {
+    fn tab(&self, id: u32) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.id == id)
+    }
+    fn tab_mut(&mut self, id: u32) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+    fn current(&self) -> Option<&Tab> {
+        self.tab(self.active)
+    }
+    fn index_of(&self, id: u32) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    fn toolbar_height(&self) -> f64 {
+        if self.fullscreen || self.page_fullscreen {
+            0.0
+        } else {
+            TABS_H + NAV_H + if self.find_open { FIND_H } else { 0.0 }
+        }
+    }
+
+    fn content_rect(&self) -> Rect {
+        let w = &self.host.window;
+        let size = w.inner_size().to_logical::<f64>(w.scale_factor());
+        let top = self.toolbar_height();
+        rect(0.0, top, size.width, size.height - top)
+    }
+
+    fn layout(&self) {
+        let w = &self.host.window;
+        let size = w.inner_size().to_logical::<f64>(w.scale_factor());
+        let th = self.toolbar_height();
+        let _ = self.toolbar.set_visible(th > 0.0);
+        let _ = self.toolbar.set_bounds(rect(0.0, 0.0, size.width, th));
+        let content = self.content_rect();
+        for t in &self.tabs {
+            if let Some(v) = &t.view { let _ = v.set_bounds(content); }
+        }
+    }
+
+    /// Ouvre un onglet. `after` : onglet à côté duquel l'insérer.
+    fn open_tab(&mut self, url: Option<String>, private: bool, after: Option<u32>) {
+        let id = self.add_tab(url.unwrap_or_else(|| internal_url("newtab")), String::new(), private, after);
+        self.select(id);
+        self.save_session();
+    }
+
+    /// Ajoute un onglet sans créer sa webview (elle sera créée quand on l'affichera).
+    fn add_tab(&mut self, url: String, title: String, private: bool, after: Option<u32>) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let tab = Tab {
+            id, view: None, icon: String::new(), blocked: 0, title, url, private, zoom: 1.0, loading: false,
+            hidden_since: Some(Instant::now()), suspended: false,
+        };
+        let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
+        self.tabs.insert(pos, tab);
+        id
+    }
+
+    fn create_view(&mut self, id: u32, target: String, private: bool) -> Option<WebView> {
+        let bounds = self.content_rect();
+
+        let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let register_protocol =
+            cfg!(windows) || private || !self.context.is_custom_protocol_registered(pages::SCHEME);
+
+        // Sous Linux, un onglet privé utilise son propre contexte éphémère.
+        let base = if cfg!(target_os = "linux") && private {
+            WebViewBuilder::new()
+        } else {
+            WebViewBuilder::new_with_web_context(&mut self.context)
+        };
+        let mut builder = with_engine_options(base, self.eco)
+            .with_bounds(bounds)
+            .with_url(&target)
+            .with_visible(false)
+            .with_incognito(private)
+            .with_devtools(true)
+            .with_initialization_script(KEYS_JS)
+            .with_ipc_handler(move |req| {
+                let body = req.body();
+                if let Some(k) = body.strip_prefix("key:") {
+                    if PAGE_KEYS.contains(&k) {
+                        let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
+                    }
+                } else if let Some(icon) = body.strip_prefix("fav:") {
+                    let ok = ((icon.starts_with("https://") || icon.starts_with("http://")) && icon.len() < 2048)
+                        || (icon.starts_with("data:image/") && icon.len() < 20_000);
+                    if ok {
+                        let _ = p1.send_event(UserEvent::Icon(id, icon.to_string()));
+                    }
+                }
+            })
+            .with_on_page_load_handler(move |ev, url| {
+                let _ = p2.send_event(UserEvent::Load(id, matches!(ev, PageLoadEvent::Started), url));
+            })
+            .with_document_title_changed_handler(move |title| {
+                let _ = p3.send_event(UserEvent::Title(id, title));
+            })
+            .with_new_window_req_handler(move |url, _| {
+                let _ = p4.send_event(UserEvent::NewTab(id, url));
+                wry::NewWindowResponse::Deny
+            });
+
+        if register_protocol {
+            builder = builder.with_custom_protocol(
+                pages::SCHEME.into(),
+                pages::handler(self.store.clone(), self.token.clone(), self.shared_proxy.clone()),
+            );
+        }
+
+        // Hors Windows : téléchargements sans progression détaillée.
+        #[cfg(not(windows))]
+        {
+            let (s1, s2, px) = (self.store.clone(), self.store.clone(), self.proxy.clone());
+            let px2 = self.proxy.clone();
+            let ids = Arc::new(Mutex::new(std::collections::HashMap::<String, u32>::new()));
+            let ids2 = ids.clone();
+            builder = builder
+                .with_download_started_handler(move |url, path| {
+                    if let Some(dl) = dirs_download() {
+                        let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "fichier".into());
+                        *path = dl.join(name);
+                    }
+                    let id = s1.lock().unwrap().start_download(url.clone(), path.display().to_string(), 0);
+                    ids.lock().unwrap().insert(url, id);
+                    let _ = px.send_event(UserEvent::Downloads);
+                    true
+                })
+                .with_download_completed_handler(move |url, path, ok| {
+                    if let Some(id) = ids2.lock().unwrap().remove(&url) {
+                        let p = path.map(|p| p.display().to_string());
+                        s2.lock().unwrap().finish_download(id, if ok { "done" } else { "failed" }, p);
+                        let _ = px2.send_event(UserEvent::Downloads);
+                    }
+                });
+        }
+
+        let view = match self.host.build(builder) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("impossible de créer l'onglet : {e}");
+                return None;
+            }
+        };
+
+        #[cfg(windows)]
+        let _ = win::setup(&view, id, self.proxy.clone(), self.store.clone());
+        Some(view)
+    }
+
+    fn select(&mut self, id: u32) {
+        if self.tab(id).is_none() {
+            return;
+        }
+        self.close_menu();
+        self.close_suggest();
+        self.active = id;
+        // Onglet restauré : on crée sa webview maintenant.
+        if let Some((url, private)) = self.tab(id).filter(|t| t.view.is_none()).map(|t| (t.url.clone(), t.private)) {
+            let view = self.create_view(id, url, private);
+            if let Some(t) = self.tab_mut(id) {
+                t.loading = view.is_some();
+                t.view = view;
+            }
+        }
+        for t in &mut self.tabs {
+            let visible = t.id == id;
+            if let Some(v) = &t.view { let _ = v.set_visible(visible); }
+            if visible {
+                t.hidden_since = None;
+                t.suspended = false; // WebView2 réveille l'onglet quand il redevient visible
+            } else if t.hidden_since.is_none() {
+                t.hidden_since = Some(Instant::now());
+            }
+            #[cfg(windows)]
+            if let Some(v) = &t.view { win::set_background(v, !visible); }
+        }
+        let is_new = self.current().map(|t| internal_page(&t.url) == Some("newtab")).unwrap_or(false);
+        if let Some(t) = self.current() {
+            if let Some(v) = &t.view { let _ = v.focus(); }
+        }
+        if is_new {
+            let _ = self.toolbar.focus();
+            let _ = self.toolbar.evaluate_script("focusUrl()");
+        }
+        self.update_title();
+        self.sync();
+    }
+
+    /// Ferme un onglet. Renvoie true s'il n'en reste plus (le navigateur se ferme).
+    fn close_tab(&mut self, id: u32) -> bool {
+        let Some(i) = self.index_of(id) else { return false };
+        let tab = self.tabs.remove(i);
+        if !tab.private && !tab.url.is_empty() && internal_page(&tab.url) != Some("newtab") {
+            self.closed.push((tab.url.clone(), tab.title.clone(), i));
+            if self.closed.len() > 25 {
+                self.closed.remove(0);
+            }
+        }
+        drop(tab);
+        if self.tabs.is_empty() {
+            return true;
+        }
+        self.save_session();
+        if self.active == id {
+            let next = self.tabs[i.min(self.tabs.len() - 1)].id;
+            self.select(next);
+        } else {
+            self.sync();
+        }
+        false
+    }
+
+    fn update_title(&self) {
+        let title = match self.current() {
+            Some(t) if !t.title.trim().is_empty() => format!("{} — RustFox", t.title),
+            _ => "RustFox".into(),
+        };
+        self.host.window.set_title(&title);
+    }
+
+    /// Envoie l'état complet à la barre d'outils.
+    fn sync(&self) {
+        let state = self.state_json();
+        let _ = self.toolbar.evaluate_script(&format!("render({state})"));
+    }
+
+    fn state_json(&self) -> serde_json::Value {
+        let st = self.store.lock().unwrap();
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|t| {
+                let title = if !t.title.trim().is_empty() {
+                    t.title.clone()
+                } else if internal_page(&t.url) == Some("newtab") || t.url.is_empty() {
+                    "Nouvel onglet".into()
+                } else {
+                    display_url(&t.url)
+                };
+                let icon = if t.private { String::new() } else { t.icon.clone() };
+                json!({ "id": t.id, "title": title, "private": t.private, "loading": t.loading, "icon": icon })
+            })
+            .collect();
+        let cur = self.current();
+        let url = cur.map(|t| t.url.clone()).unwrap_or_default();
+        let web = url.starts_with("http") && internal_page(&url).is_none();
+        let (dl_count, dl_progress) = st.download_summary();
+        let state = json!({
+            "tabs": tabs,
+            "active": self.active,
+            "url": display_url(&url),
+            "web": web,
+            "star": web && st.is_bookmarked(&url),
+            "zoom": cur.map(|t| t.zoom).unwrap_or(1.0),
+            "private": cur.map(|t| t.private).unwrap_or(false),
+            "loading": cur.map(|t| t.loading).unwrap_or(false),
+            "engine": st.settings.engine,
+            "find": self.find_open,
+            "dl": { "count": dl_count, "progress": dl_progress },
+            "blocked": cur.map(|t| t.blocked).unwrap_or(0),
+            "adblock": st.settings.adblock,
+            "shield": web && st.adblock_on(&adblock::host_of(&url)),
+        });
+        state
+    }
+
+    fn refresh_downloads_pages(&self) {
+        for t in &self.tabs {
+            if internal_page(&t.url) == Some("downloads") {
+                if let Some(v) = &t.view { let _ = v.evaluate_script("window.__refresh && window.__refresh()"); }
+            }
+        }
+    }
+
+    /// Ouvre une page interne : réutilise un onglet qui l'affiche déjà, sinon l'onglet vide, sinon un nouveau.
+    fn open_internal(&mut self, page: &str) {
+        if let Some(id) = self.tabs.iter().find(|t| internal_page(&t.url) == Some(page)).map(|t| t.id) {
+            self.select(id);
+            if page == "downloads" {
+                self.refresh_downloads_pages();
+            }
+            return;
+        }
+        let url = internal_url(page);
+        match self.current() {
+            Some(t) if internal_page(&t.url) == Some("newtab") => {
+                if let Some(v) = &t.view { let _ = v.load_url(&url); }
+            }
+            _ => self.open_tab(Some(url), false, Some(self.active)),
+        }
+    }
+
+    fn set_zoom(&mut self, mode: &str) {
+        let Some(t) = self.tab_mut(self.active) else { return };
+        let i = ZOOM_STEPS.iter().position(|z| (*z - t.zoom).abs() < 0.01).unwrap_or(5);
+        t.zoom = match mode {
+            "in" => ZOOM_STEPS[(i + 1).min(ZOOM_STEPS.len() - 1)],
+            "out" => ZOOM_STEPS[i.saturating_sub(1)],
+            _ => 1.0,
+        };
+        if let Some(v) = &t.view { let _ = v.zoom(t.zoom); }
+        let pct = (t.zoom * 100.0).round();
+        if let Some(m) = &self.menu {
+            let _ = m.evaluate_script(&format!("setZoom({pct})"));
+        }
+        self.sync();
+    }
+
+    /// Enregistre les onglets ouverts (hors onglets privés) pour la prochaine fois.
+    fn save_session(&self) {
+        let mut session = Session::default();
+        for t in self.tabs.iter().filter(|t| !t.private) {
+            if t.id == self.active {
+                session.active = session.tabs.len();
+            }
+            session.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone() });
+        }
+        self.store.lock().unwrap().save_session(&session);
+    }
+
+    fn reopen_tab(&mut self) {
+        let Some((url, title, pos)) = self.closed.pop() else { return };
+        let id = self.add_tab(url, title, false, None);
+        if let Some(i) = self.index_of(id) {
+            let t = self.tabs.remove(i);
+            self.tabs.insert(pos.min(self.tabs.len()), t);
+        }
+        self.select(id);
+        self.save_session();
+    }
+
+    // ----- Suggestions de la barre d'adresse -----
+
+    /// L'utilisateur a tapé quelque chose : liste locale tout de suite, suggestions du moteur ensuite.
+    fn update_suggest(&mut self, typed: &str) {
+        self.suggest_typed = typed.to_string();
+        self.suggest_sel = None;
+        self.suggest_gen += 1;
+        let q = typed.trim().to_string();
+        if q.is_empty() {
+            self.close_suggest();
+            return;
+        }
+        self.build_suggestions();
+        self.show_suggest();
+
+        let engine = self.engine();
+        let allow_remote = self.store.lock().unwrap().settings.suggest;
+        let private = self.current().map(|t| t.private).unwrap_or(false);
+        if allow_remote && !private && suggest::endpoint(engine.id).is_some() {
+            let (gen, p, id, enc) = (self.suggest_gen, self.proxy.clone(), engine.id, url_encode(&q));
+            std::thread::spawn(move || {
+                let list = suggest::fetch(id, &enc, 6);
+                let _ = p.send_event(UserEvent::Remote(gen, list));
+            });
+        }
+    }
+
+    fn build_suggestions(&mut self) {
+        let q = self.suggest_typed.trim().to_string();
+        let engine = self.engine();
+        let local = self.store.lock().unwrap().suggest(&q, 4);
+        // Le texte tapé d'abord : ouvrir l'adresse ou lancer la recherche.
+        let target = resolve_input(&q, engine);
+        let mut list = vec![if target.starts_with(engine.search_url) {
+            Suggestion {
+                kind: "search", title: q.clone(), sub: format!("Rechercher avec {}", engine.name),
+                target, preview: q.clone(),
+            }
+        } else {
+            Suggestion { kind: "url", title: q.clone(), sub: "Aller à cette adresse".into(), target, preview: q.clone() }
+        }];
+        for r in self.remote.iter().filter(|r| r.trim() != q).take(5) {
+            list.push(Suggestion {
+                kind: "search", title: r.clone(), sub: String::new(),
+                target: format!("{}{}", engine.search_url, url_encode(r)), preview: r.clone(),
+            });
+        }
+        for (url, title, kind) in local {
+            let title = if title.is_empty() { url.clone() } else { title };
+            list.push(Suggestion { kind, sub: display_url(&url), title, preview: url.clone(), target: url });
+        }
+        self.suggestions = list;
+    }
+
+    fn show_suggest(&mut self) {
+        let h = 10.0 + 36.0 * self.suggestions.len() as f64;
+        let bounds = rect(self.bar.0, TABS_H + NAV_H - 5.0, self.bar.1, h);
+        if self.suggest_view.is_none() {
+            let p = self.proxy.clone();
+            let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
+                .with_bounds(bounds)
+                .with_html(include_str!("suggest.html"))
+                .with_focused(false)
+                .with_ipc_handler(move |req| {
+                    let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+                });
+            self.suggest_view = self.host.build(builder).ok();
+        } else if let Some(v) = &self.suggest_view {
+            let _ = v.set_bounds(bounds);
+        }
+        let items: Vec<_> = self
+            .suggestions
+            .iter()
+            .map(|s| json!({ "kind": s.kind, "title": s.title, "sub": s.sub }))
+            .collect();
+        let state = json!({ "items": items, "sel": self.suggest_sel, "typed": self.suggest_typed.trim() });
+        if let Some(v) = &self.suggest_view {
+            // La page vient peut-être d'être créée : on réessaie jusqu'à ce que render existe.
+            let _ = v.evaluate_script(&format!(
+                "(function f(n){{ if (window.render) render({state}); else if (n) setTimeout(() => f(n-1), 30); }})(40)"
+            ));
+        }
+    }
+
+    fn close_suggest(&mut self) {
+        self.suggest_view = None;
+        self.suggestions.clear();
+        self.remote.clear();
+        self.suggest_sel = None;
+        self.suggest_gen += 1;
+    }
+
+    fn move_suggest(&mut self, delta: i32) {
+        if self.suggestions.is_empty() {
+            return;
+        }
+        let n = self.suggestions.len() as i32;
+        let cur = self.suggest_sel.map(|i| i as i32).unwrap_or(-1);
+        let next = cur + delta;
+        let next = if next < -1 { n - 1 } else { next };
+        self.suggest_sel = if next < 0 || next >= n { None } else { Some(next as usize) };
+        let text = match self.suggest_sel {
+            Some(i) => self.suggestions[i].preview.clone(),
+            None => self.suggest_typed.clone(),
+        };
+        let _ = self.toolbar.evaluate_script(&format!("previewSuggest({})", js_str(&text)));
+        self.show_suggest();
+    }
+
+    fn open_target(&mut self, target: &str) {
+        self.close_suggest();
+        let _ = self.toolbar.evaluate_script("doneEditing()");
+        if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
+            let _ = v.load_url(target);
+            let _ = v.focus();
+        }
+    }
+
+    fn open_menu(&mut self) {
+        if self.menu.is_some() {
+            self.close_menu();
+            return;
+        }
+        // Le clic sur ⋮ qui vient de fermer le menu ne doit pas le rouvrir.
+        if self.menu_closed_at.elapsed() < Duration::from_millis(300) {
+            return;
+        }
+        let w = &self.host.window;
+        let size = w.inner_size().to_logical::<f64>(w.scale_factor());
+        let zoom = (self.current().map(|t| t.zoom).unwrap_or(1.0) * 100.0).round();
+        let p = self.proxy.clone();
+        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
+            .with_bounds(rect((size.width - MENU_W - 6.0).max(0.0), TABS_H + NAV_H - 4.0, MENU_W, 440.0))
+            .with_html(include_str!("menu.html").replace("{{ZOOM}}", &zoom.to_string()))
+            .with_focused(true)
+            .with_ipc_handler(move |req| {
+                let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+            });
+        if let Ok(menu) = self.host.build(builder) {
+            let _ = menu.focus();
+            self.menu = Some(menu);
+        }
+    }
+
+    fn close_menu(&mut self) {
+        if self.menu.take().is_some() {
+            self.menu_closed_at = Instant::now();
+            if let Some(t) = self.current() {
+                if let Some(v) = &t.view { let _ = v.focus(); }
+            }
+        }
+    }
+
+    /// Met en veille les onglets cachés depuis trop longtemps.
+    fn sleep_tick(&mut self) {
+        let minutes = self.store.lock().unwrap().settings.sleep_minutes;
+        if minutes == 0 {
+            return;
+        }
+        let limit = Duration::from_secs(minutes as u64 * 60);
+        for t in &mut self.tabs {
+            if t.suspended || t.id == self.active {
+                continue;
+            }
+            if t.hidden_since.map(|h| h.elapsed() >= limit).unwrap_or(false) {
+                #[cfg(windows)]
+                {
+                    t.suspended = t.view.as_ref().map(win::try_suspend).unwrap_or(false);
+                }
+                #[cfg(not(windows))]
+                {
+                    t.suspended = true;
+                }
+            }
+        }
+    }
+
+    fn set_fullscreen(&mut self, on: bool) {
+        self.fullscreen = on;
+        let fs = (self.fullscreen || self.page_fullscreen).then_some(Fullscreen::Borderless(None));
+        self.host.window.set_fullscreen(fs);
+        self.layout();
+    }
+
+    fn set_find(&mut self, open: bool) {
+        self.find_open = open;
+        self.layout();
+        if open {
+            let _ = self.toolbar.focus();
+            let _ = self.toolbar.evaluate_script("openFind()");
+        } else if let Some(t) = self.current() {
+            if let Some(v) = &t.view { let _ = v.evaluate_script("getSelection().removeAllRanges()"); }
+            if let Some(v) = &t.view { let _ = v.focus(); }
+        }
+        self.sync();
+    }
+
+    fn find(&self, text: &str, backwards: bool, restart: bool) {
+        let Some(t) = self.current() else { return };
+        let js = format!(
+            "(function(t){{ if ({restart}) getSelection().removeAllRanges(); return t ? window.find(t, false, {backwards}, true, false, true, false) : true; }})({})",
+            js_str(text)
+        );
+        let p = self.proxy.clone();
+        let Some(v) = &t.view else { return };
+        let _ = v.evaluate_script_with_callback(&js, move |r| {
+            let _ = p.send_event(UserEvent::FindResult(r.trim() != "false"));
+        });
+    }
+
+    fn navigate(&mut self, input: &str) {
+        let engine = self.engine();
+        let target = resolve_input(input, engine);
+        self.close_suggest();
+        if target.is_empty() {
+            return;
+        }
+        if let Some(t) = self.current() {
+            if let Some(v) = &t.view { let _ = v.load_url(&target); }
+            if let Some(v) = &t.view { let _ = v.focus(); }
+        }
+    }
+
+    fn engine(&self) -> &'static Engine {
+        let id = self.store.lock().unwrap().settings.engine.clone();
+        ENGINES.iter().find(|e| e.id == id).unwrap_or(&ENGINES[0])
+    }
+
+    /// Traite un événement. Renvoie true pour quitter.
+    fn handle(&mut self, ev: UserEvent) -> bool {
+        match ev {
+            UserEvent::Toolbar(cmd) => return self.command(&cmd),
+            UserEvent::Key(id, cmd) => {
+                if cmd == "loc" {
+                    if let Some(t) = self.tab_mut(id) {
+                        if let Some(Ok(u)) = t.view.as_ref().map(|v| v.url()) {
+                            t.url = u;
+                        }
+                    }
+                    if id == self.active {
+                        self.sync();
+                    }
+                    return false;
+                }
+                if id == self.active {
+                    return self.command(&cmd);
+                }
+            }
+            UserEvent::Load(id, started, url) => {
+                let Some(t) = self.tab_mut(id) else { return false };
+                t.loading = started;
+                if adblock::host_of(&t.url) != adblock::host_of(&url) {
+                    t.icon.clear();
+                }
+                t.url = url.clone();
+                if started {
+                    t.title.clear();
+                } else {
+                    // Le zoom est conservé d'une page à l'autre dans l'onglet.
+                    if let Some(v) = &t.view { let _ = v.zoom(t.zoom); }
+                }
+                let record = !started && !t.private && url.starts_with("http") && internal_page(&url).is_none();
+                let title = t.title.clone();
+                if record {
+                    self.store.lock().unwrap().add_visit(&url, &title);
+                }
+                if !started {
+                    // YouTube : saute les pubs vidéo si le bloqueur est actif sur ce site.
+                    let host = adblock::host_of(&url);
+                    let yt = (host == "youtube.com" || host.ends_with(".youtube.com"))
+                        && self.store.lock().unwrap().adblock_on(&host);
+                    if yt {
+                        if let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) {
+                            let _ = v.evaluate_script(adblock::YOUTUBE_JS);
+                        }
+                    }
+                    self.save_session();
+                }
+                if id == self.active {
+                    self.update_title();
+                }
+                self.sync();
+            }
+            UserEvent::Title(id, title) => {
+                let Some(t) = self.tab_mut(id) else { return false };
+                t.title = title.clone();
+                let (url, private) = (t.url.clone(), t.private);
+                if !private && url.starts_with("http") && !title.is_empty() {
+                    self.store.lock().unwrap().set_visit_title(&url, &title);
+                    self.save_session();
+                }
+                if id == self.active {
+                    self.update_title();
+                }
+                self.sync();
+            }
+            UserEvent::NewTab(opener, url) => {
+                let private = self.tab(opener).map(|t| t.private).unwrap_or(false);
+                self.open_tab(Some(url), private, Some(opener));
+            }
+            UserEvent::PageFullscreen(id, on) => {
+                if id == self.active {
+                    self.page_fullscreen = on;
+                    self.set_fullscreen(self.fullscreen);
+                }
+            }
+            UserEvent::FindResult(found) => {
+                let _ = self.toolbar.evaluate_script(&format!("findResult({found})"));
+            }
+            UserEvent::Downloads => {
+                self.sync();
+                self.refresh_downloads_pages();
+            }
+            UserEvent::Refresh => self.sync(),
+            UserEvent::Icon(id, icon) => {
+                if let Some(t) = self.tab_mut(id) {
+                    t.icon = icon;
+                }
+                self.sync();
+            }
+            UserEvent::Blocked(id, n) => {
+                if let Some(t) = self.tab_mut(id) {
+                    t.blocked = n;
+                }
+                if id == self.active {
+                    self.sync();
+                }
+            }
+            UserEvent::Remote(gen, list) => {
+                if gen == self.suggest_gen && self.suggest_view.is_some() {
+                    self.remote = list;
+                    let sel = self.suggest_sel;
+                    self.build_suggestions();
+                    self.suggest_sel = sel.filter(|i| *i < self.suggestions.len());
+                    self.show_suggest();
+                }
+            }
+            UserEvent::Action(a) => self.page_action(&a),
+        }
+        false
+    }
+
+    /// Commandes de la barre d'outils et des raccourcis. Renvoie true pour quitter.
+    fn command(&mut self, cmd: &str) -> bool {
+        if std::env::var_os("RUSTFOX_DEBUG").is_some() { eprintln!("cmd: {cmd}"); }
+        let (name, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
+        let active = self.active;
+        match name {
+            "ready" => self.sync(),
+            "new" => self.open_tab(None, false, None),
+            "newprivate" => self.open_tab(None, true, None),
+            "close" => {
+                let id = arg.parse().unwrap_or(active);
+                return self.close_tab(id);
+            }
+            "select" => {
+                if let Ok(id) = arg.parse() {
+                    self.select(id);
+                }
+            }
+            "nexttab" | "prevtab" => {
+                if let Some(i) = self.index_of(active) {
+                    let n = self.tabs.len();
+                    let j = if name == "nexttab" { (i + 1) % n } else { (i + n - 1) % n };
+                    self.select(self.tabs[j].id);
+                }
+            }
+            _ if name.starts_with("tab") && name.len() == 4 => {
+                let n: usize = name[3..].parse().unwrap_or(1);
+                let i = if n == 9 { self.tabs.len() - 1 } else { (n - 1).min(self.tabs.len() - 1) };
+                self.select(self.tabs[i].id);
+            }
+            "move" => {
+                // déplacement d'un onglet par glisser-déposer : "move:ID,POSITION"
+                if let Some((id, pos)) = arg.split_once(',') {
+                    if let (Ok(id), Ok(pos)) = (id.parse::<u32>(), pos.parse::<usize>()) {
+                        if let Some(i) = self.index_of(id) {
+                            let t = self.tabs.remove(i);
+                            self.tabs.insert(pos.min(self.tabs.len()), t);
+                            self.sync();
+                            self.save_session();
+                        }
+                    }
+                }
+            }
+            "back" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.evaluate_script("history.back()"); } } }
+            "forward" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.evaluate_script("history.forward()"); } } }
+            "reload" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.reload(); } } }
+            "stop" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.evaluate_script("window.stop()"); } } }
+            "home" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.load_url(&internal_url("newtab")); } } }
+            "go" => self.navigate(arg),
+            "focusurl" => {
+                let _ = self.toolbar.focus();
+                let _ = self.toolbar.evaluate_script("focusUrl()");
+            }
+            "engine" => {
+                if ENGINES.iter().any(|e| e.id == arg) {
+                    let mut st = self.store.lock().unwrap();
+                    st.settings.engine = arg.to_string();
+                    st.save_settings();
+                }
+                for t in &self.tabs {
+                    if internal_page(&t.url) == Some("newtab") {
+                        if let Some(v) = &t.view { let _ = v.reload(); }
+                    }
+                }
+                self.sync();
+            }
+            "star" => {
+                if let Some(t) = self.current() {
+                    if t.url.starts_with("http") && internal_page(&t.url).is_none() {
+                        let (url, title) = (t.url.clone(), t.title.clone());
+                        let icon = t.icon.clone();
+                        self.store.lock().unwrap().toggle_bookmark(&url, &title, &icon);
+                        self.sync();
+                    }
+                }
+            }
+            "history" | "bookmarks" | "downloads" => self.open_internal(name),
+            "zoomin" => self.set_zoom("in"),
+            "zoomout" => self.set_zoom("out"),
+            "zoomreset" => self.set_zoom("reset"),
+            "fullscreen" => self.set_fullscreen(!self.fullscreen),
+            "escape" => {
+                if self.find_open {
+                    self.set_find(false);
+                } else if self.fullscreen {
+                    self.set_fullscreen(false);
+                }
+            }
+            "menu" => self.open_menu(),
+            "suggest" => self.update_suggest(arg),
+            "suggestmove" => self.move_suggest(arg.parse().unwrap_or(1)),
+            "suggestclose" => self.close_suggest(),
+            "pick" => {
+                if let Some(t) = arg.parse::<usize>().ok().and_then(|i| self.suggestions.get(i)).map(|s| s.target.clone()) {
+                    self.open_target(&t);
+                }
+            }
+            "enter" => {
+                match self.suggest_sel.and_then(|i| self.suggestions.get(i)).map(|s| s.target.clone()) {
+                    Some(t) => self.open_target(&t),
+                    None => self.navigate(arg),
+                }
+            }
+            "barpos" => {
+                if let Some((x, w)) = arg.split_once(',') {
+                    if let (Ok(x), Ok(w)) = (x.parse(), w.parse()) {
+                        self.bar = (x, w);
+                    }
+                }
+            }
+            "reopen" => self.reopen_tab(),
+            "adblocksite" => {
+                let url = self.current().map(|t| t.url.clone()).unwrap_or_default();
+                if url.starts_with("http") {
+                    self.store.lock().unwrap().toggle_adblock_site(&adblock::host_of(&url));
+                    if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
+                        let _ = v.reload();
+                    }
+                    self.sync();
+                }
+            }
+            "menuclose" => self.close_menu(),
+            "menusize" => {
+                if let (Some(m), Ok(h)) = (&self.menu, arg.parse::<f64>()) {
+                    let w = &self.host.window;
+                    let size = w.inner_size().to_logical::<f64>(w.scale_factor());
+                    let _ = m.set_bounds(rect((size.width - MENU_W - 6.0).max(0.0), TABS_H + NAV_H - 4.0, MENU_W, h));
+                }
+            }
+            "settings" => self.open_internal("settings"),
+            "print" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.print(); } } }
+            "devtools" => { if let Some(t) = self.current() { if let Some(v) = &t.view { v.open_devtools(); } } }
+            "quit" => return true,
+            "find" => self.set_find(true),
+            "findclose" => self.set_find(false),
+            "findtext" => self.find(arg, false, true),
+            "findnext" => self.find(arg, false, false),
+            "findprev" => self.find(arg, true, false),
+            _ => {}
+        }
+        false
+    }
+
+    /// Actions demandées par la page des téléchargements.
+    fn page_action(&mut self, action: &str) {
+        let (cmd, id) = action.split_once(':').unwrap_or((action, "0"));
+        let id: u32 = id.parse().unwrap_or(0);
+        let any_view = self.tabs.iter().find(|t| !t.private).and_then(|t| t.view.as_ref());
+        match cmd {
+            #[cfg(windows)]
+            "clearpw" | "clearaf" => {
+                if let Some(v) = any_view {
+                    win::clear_saved(v, cmd == "clearpw", cmd == "clearaf");
+                }
+                return;
+            }
+            #[cfg(windows)]
+            "autofill" => {
+                let (pw, af) = {
+                    let st = self.store.lock().unwrap();
+                    (st.settings.passwords, st.settings.autofill)
+                };
+                for t in &self.tabs {
+                    if let Some(v) = &t.view {
+                        win::apply_autofill(v, pw, af);
+                    }
+                }
+                return;
+            }
+            "refresh" => {
+                self.sync();
+                return;
+            }
+            _ => {}
+        }
+        let _ = any_view;
+        if cmd == "cleardata" {
+            for t in &self.tabs {
+                if !t.private {
+                    if let Some(v) = &t.view { let _ = v.clear_all_browsing_data(); }
+                    break;
+                }
+            }
+            return;
+        }
+        let Some(dl) = self.store.lock().unwrap().download(id).cloned() else { return };
+        match cmd {
+            "open" => open_path(&dl.path, false),
+            "show" => open_path(&dl.path, true),
+            "cancel" => {
+                #[cfg(windows)]
+                let _ = win::cancel_download(id);
+                #[cfg(not(windows))]
+                self.store.lock().unwrap().finish_download(id, "canceled", None);
+                self.refresh_downloads_pages();
+                self.sync();
+            }
+            "retry" => {
+                // Relancer l'adresse démarre un nouveau téléchargement sans quitter la page.
+                if let Some(t) = self.current() {
+                    if let Some(v) = &t.view { let _ = v.load_url(&dl.url); }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Ouvre un fichier avec le programme par défaut, ou l'affiche dans son dossier.
+fn open_path(path: &str, reveal: bool) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("explorer.exe");
+        if reveal {
+            c.raw_arg(format!("/select,\"{path}\""));
+        } else {
+            c.raw_arg(format!("\"{path}\""));
+        }
+        let _ = c.spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let p = std::path::Path::new(path);
+        let target = if reveal { p.parent().unwrap_or(p) } else { p };
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = std::process::Command::new(opener).arg(target).spawn();
+    }
+}
+
+#[cfg(not(windows))]
+fn dirs_download() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Downloads"))
+}
+
+/// Dossier des données : %LOCALAPPDATA%\RustFox sous Windows, ~/.local/share/rustfox ailleurs.
+fn data_dir() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join(if cfg!(windows) { "RustFox" } else { "rustfox" });
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Jeton aléatoire qui protège les pages internes.
+fn random_token() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    (0..2)
+        .map(|i| {
+            let mut h = RandomState::new().build_hasher();
+            h.write_u64(i ^ store::now() ^ std::process::id() as u64);
+            format!("{:016x}", h.finish())
+        })
+        .collect()
+}
+
+/// Comme dans Firefox : une adresse est ouverte, tout le reste est recherché.
+fn resolve_input(input: &str, engine: &Engine) -> String {
+    let s = input.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    let lower = s.to_ascii_lowercase();
+    if let Some(page) = lower.strip_prefix("rustfox://") {
+        let page = page.trim_end_matches('/');
+        if pages::PAGES.contains(&page) {
+            return internal_url(page);
+        }
+    }
+    let has_scheme = ["http://", "https://", "file://", "about:", "data:"]
+        .iter()
+        .any(|p| lower.starts_with(p));
+    if has_scheme {
+        return s.to_string();
+    }
+    let host = s.split(['/', '?', '#']).next().unwrap_or("");
+    let looks_like_host = !s.contains(char::is_whitespace)
+        && (host.starts_with("localhost")
+            || (host.contains('.') && !host.starts_with('.') && !host.ends_with('.')));
+    if looks_like_host {
+        let scheme = if host.starts_with("localhost") || host.starts_with("127.") { "http" } else { "https" };
+        format!("{scheme}://{s}")
+    } else {
+        format!("{}{}", engine.search_url, url_encode(s))
+    }
+}
+
+/// Encodage d'URL minimal (sans dépendance externe).
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Transforme une chaîne Rust en littéral JavaScript sûr.
+fn js_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c")
+}
+
+fn toolbar_html() -> String {
+    let options: String = ENGINES
+        .iter()
+        .map(|e| format!(r#"<option value="{}">{}</option>"#, e.id, e.name))
+        .collect();
+    include_str!("toolbar.html")
+        .replace("{{ENGINES}}", &options)
+        .replace("{{KEYS}}", KEYS_JS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adresses_et_recherches() {
+        let g = &ENGINES[0];
+        assert_eq!(resolve_input("rust-lang.org", g), "https://rust-lang.org");
+        assert_eq!(resolve_input("https://a.fr/x", g), "https://a.fr/x");
+        assert_eq!(resolve_input("localhost:8080", g), "http://localhost:8080");
+        assert_eq!(resolve_input("rustfox://history", g), internal_url("history"));
+        assert_eq!(
+            resolve_input("météo paris", g),
+            "https://www.google.com/search?client=firefox-b-d&q=m%C3%A9t%C3%A9o+paris"
+        );
+        assert_eq!(js_str("a\"b</script>"), "\"a\\\"b\\u003c/script>\"");
+        assert_eq!(display_url(&internal_url("newtab")), "");
+        assert_eq!(display_url(&internal_url("downloads")), "rustfox://downloads");
+    }
+
+    #[test]
+    fn stockage() {
+        let dir = std::env::temp_dir().join(format!("rustfox-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut s = Store::open(dir.clone());
+        assert!(s.toggle_bookmark("https://a.fr", "A", ""));
+        s.add_visit("https://a.fr", "A");
+        s.add_visit("https://b.fr", "");
+        s.set_visit_title("https://b.fr", "B");
+        let id = s.start_download("https://a.fr/f.zip".into(), "/tmp/f.zip".into(), 100);
+        s.download_progress(id, 50, 100);
+        assert_eq!(s.download_summary(), (1, 0.5));
+        s.finish_download(id, "done", None);
+        s.settings.engine = "qwant".into();
+        s.save_settings();
+        let s2 = Store::open(dir.clone());
+        assert!(s2.is_bookmarked("https://a.fr"));
+        assert_eq!(s2.history.len(), 2);
+        assert_eq!(s2.history[0].title, "B");
+        assert_eq!(s2.settings.engine, "qwant");
+        assert_eq!(s2.downloads[0].state, "done");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -1,0 +1,342 @@
+// Données persistantes : réglages, favoris, historique, téléchargements.
+// Tout est enregistré en JSON dans %LOCALAPPDATA%\RustFox.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_HISTORY: usize = 3000;
+const MAX_DOWNLOADS: usize = 200;
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Settings {
+    pub engine: String,
+    /// Mise en veille des onglets inactifs après ce nombre de minutes (0 = jamais).
+    pub sleep_minutes: u32,
+    /// Mode économie de mémoire (moins de processus, services de fond coupés).
+    pub eco: bool,
+    /// Rouvrir les onglets de la dernière fois au démarrage.
+    pub restore_session: bool,
+    /// Suggestions du moteur de recherche dans la barre d'adresse.
+    pub suggest: bool,
+    /// Bloqueur de pubs et de traqueurs.
+    pub adblock: bool,
+    /// Sites sur lesquels le bloqueur est désactivé.
+    pub adblock_allow: Vec<String>,
+    /// Proposer d'enregistrer les mots de passe.
+    pub passwords: bool,
+    /// Remplissage automatique des formulaires (adresse, e-mail…).
+    pub autofill: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            engine: "google".into(),
+            sleep_minutes: 10,
+            eco: true,
+            restore_session: true,
+            suggest: true,
+            adblock: true,
+            adblock_allow: Vec::new(),
+            passwords: true,
+            autofill: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+    pub time: u64,
+    #[serde(default)]
+    pub icon: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct SessionTab {
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Session {
+    pub tabs: Vec<SessionTab>,
+    pub active: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Visit {
+    pub url: String,
+    pub title: String,
+    pub time: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Download {
+    pub id: u32,
+    pub url: String,
+    pub path: String,
+    pub file: String,
+    pub received: i64,
+    pub total: i64,
+    /// "progress", "done", "failed" ou "canceled"
+    pub state: String,
+    pub time: u64,
+}
+
+pub struct Store {
+    dir: PathBuf,
+    pub settings: Settings,
+    pub bookmarks: Vec<Bookmark>,
+    pub history: Vec<Visit>,
+    pub downloads: Vec<Download>,
+    next_download: u32,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn load<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save<T: Serialize>(path: &Path, value: &T) {
+    if let Ok(json) = serde_json::to_vec(value) {
+        // Écriture atomique : fichier temporaire puis renommage.
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+impl Store {
+    pub fn open(dir: PathBuf) -> Self {
+        let mut downloads: Vec<Download> = load(&dir.join("downloads.json"));
+        // Un téléchargement interrompu par la fermeture du navigateur a échoué.
+        for d in &mut downloads {
+            if d.state == "progress" {
+                d.state = "failed".into();
+            }
+        }
+        let next_download = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        Store {
+            settings: load(&dir.join("settings.json")),
+            bookmarks: load(&dir.join("bookmarks.json")),
+            history: load(&dir.join("history.json")),
+            downloads,
+            next_download,
+            dir,
+        }
+    }
+
+    pub fn save_settings(&self) {
+        save(&self.dir.join("settings.json"), &self.settings);
+    }
+    fn save_bookmarks(&self) {
+        save(&self.dir.join("bookmarks.json"), &self.bookmarks);
+    }
+    pub fn save_history(&self) {
+        save(&self.dir.join("history.json"), &self.history);
+    }
+    pub fn save_downloads(&self) {
+        save(&self.dir.join("downloads.json"), &self.downloads);
+    }
+
+    pub fn load_session(&self) -> Session {
+        load(&self.dir.join("session.json"))
+    }
+    pub fn save_session(&self, session: &Session) {
+        save(&self.dir.join("session.json"), session);
+    }
+
+    /// Le bloqueur est-il actif pour ce site ?
+    pub fn adblock_on(&self, host: &str) -> bool {
+        self.settings.adblock && !self.settings.adblock_allow.iter().any(|h| h == host)
+    }
+
+    pub fn toggle_adblock_site(&mut self, host: &str) {
+        let list = &mut self.settings.adblock_allow;
+        if let Some(i) = list.iter().position(|h| h == host) {
+            list.remove(i);
+        } else {
+            list.push(host.to_string());
+        }
+        self.save_settings();
+    }
+
+    /// Suggestions locales (favoris puis historique) pour la barre d'adresse.
+    pub fn suggest(&self, query: &str, max: usize) -> Vec<(String, String, &'static str)> {
+        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let matches = |url: &str, title: &str| {
+            let hay = format!("{} {}", url.to_lowercase(), title.to_lowercase());
+            words.iter().all(|w| hay.contains(w.as_str()))
+        };
+        let mut out: Vec<(String, String, &'static str)> = Vec::new();
+        for b in &self.bookmarks {
+            if out.len() >= max {
+                break;
+            }
+            if matches(&b.url, &b.title) {
+                out.push((b.url.clone(), b.title.clone(), "bookmark"));
+            }
+        }
+        // Historique : les pages les plus visitées d'abord, puis les plus récentes.
+        let mut seen: std::collections::HashMap<&str, (usize, u64, &str)> = std::collections::HashMap::new();
+        for v in &self.history {
+            if matches(&v.url, &v.title) {
+                let e = seen.entry(v.url.as_str()).or_insert((0, v.time, v.title.as_str()));
+                e.0 += 1;
+            }
+        }
+        let mut hist: Vec<_> = seen.into_iter().collect();
+        hist.sort_by(|a, b| (b.1 .0, b.1 .1).cmp(&(a.1 .0, a.1 .1)));
+        for (url, (_, _, title)) in hist {
+            if out.len() >= max {
+                break;
+            }
+            if !out.iter().any(|o| o.0 == url) {
+                out.push((url.to_string(), title.to_string(), "history"));
+            }
+        }
+        out
+    }
+
+    // ----- Favoris -----
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        self.bookmarks.iter().any(|b| b.url == url)
+    }
+
+    /// Ajoute ou retire un favori. Renvoie true s'il est maintenant en favori.
+    pub fn toggle_bookmark(&mut self, url: &str, title: &str, icon: &str) -> bool {
+        let added = if self.is_bookmarked(url) {
+            self.bookmarks.retain(|b| b.url != url);
+            false
+        } else {
+            let title = if title.trim().is_empty() { url } else { title };
+            self.bookmarks.insert(0, Bookmark { url: url.into(), title: title.into(), time: now(), icon: icon.into() });
+            true
+        };
+        self.save_bookmarks();
+        added
+    }
+
+    pub fn remove_bookmark(&mut self, url: &str) {
+        self.bookmarks.retain(|b| b.url != url);
+        self.save_bookmarks();
+    }
+
+    // ----- Historique -----
+
+    pub fn add_visit(&mut self, url: &str, title: &str) {
+        if let Some(last) = self.history.first_mut() {
+            if last.url == url {
+                last.time = now();
+                if !title.is_empty() {
+                    last.title = title.into();
+                }
+                return;
+            }
+        }
+        self.history.insert(0, Visit { url: url.into(), title: title.into(), time: now() });
+        self.history.truncate(MAX_HISTORY);
+        self.save_history();
+    }
+
+    pub fn set_visit_title(&mut self, url: &str, title: &str) {
+        if let Some(v) = self.history.iter_mut().take(20).find(|v| v.url == url) {
+            if v.title != title {
+                v.title = title.into();
+                self.save_history();
+            }
+        }
+    }
+
+    pub fn delete_visit(&mut self, url: &str, time: u64) {
+        self.history.retain(|v| !(v.url == url && v.time == time));
+        self.save_history();
+    }
+
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.save_history();
+    }
+
+    // ----- Téléchargements -----
+
+    pub fn start_download(&mut self, url: String, path: String, total: i64) -> u32 {
+        let id = self.next_download;
+        self.next_download += 1;
+        let file = Path::new(&path)
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "fichier".into());
+        self.downloads.insert(
+            0,
+            Download { id, url, path, file, received: 0, total, state: "progress".into(), time: now() },
+        );
+        self.downloads.truncate(MAX_DOWNLOADS);
+        id
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn download_progress(&mut self, id: u32, received: i64, total: i64) {
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            d.received = received;
+            if total > 0 {
+                d.total = total;
+            }
+        }
+    }
+
+    pub fn finish_download(&mut self, id: u32, state: &str, path: Option<String>) {
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            d.state = state.into();
+            if let Some(p) = path {
+                if let Some(f) = Path::new(&p).file_name() {
+                    d.file = f.to_string_lossy().into_owned();
+                }
+                d.path = p;
+            }
+            if state == "done" && d.total > 0 {
+                d.received = d.total;
+            }
+        }
+        self.save_downloads();
+    }
+
+    pub fn clear_finished_downloads(&mut self) {
+        self.downloads.retain(|d| d.state == "progress");
+        self.save_downloads();
+    }
+
+    pub fn download(&self, id: u32) -> Option<&Download> {
+        self.downloads.iter().find(|d| d.id == id)
+    }
+
+    /// (nombre en cours, progression globale 0..1 ou -1 si inconnue)
+    pub fn download_summary(&self) -> (usize, f64) {
+        let active: Vec<_> = self.downloads.iter().filter(|d| d.state == "progress").collect();
+        let total: i64 = active.iter().map(|d| d.total.max(0)).sum();
+        let received: i64 = active.iter().map(|d| d.received).sum();
+        let progress = if active.is_empty() {
+            0.0
+        } else if total > 0 && active.iter().all(|d| d.total > 0) {
+            (received as f64 / total as f64).clamp(0.0, 1.0)
+        } else {
+            -1.0
+        };
+        (active.len(), progress)
+    }
+}

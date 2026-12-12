@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; --bg:#1d1d1b; --tab:#252523; --hover:#353532; --press:#45453f; --fg:#f4f3ee; --muted:#a8a69f; --acc:#00ddff; --fox:#ff7139; --priv:#a675ff; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body { background: var(--bg); color: var(--fg); user-select: none; font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
+  button { border: 0; background: transparent; color: inherit; cursor: pointer; border-radius: 4px; display: grid; place-items: center; flex: none; }
+  button:hover { background: var(--hover); } button:active { background: var(--press); }
+  button:disabled { opacity: .35; pointer-events: none; }
+
+  /* ----- Onglets ----- */
+  #tabs-row { height: 38px; display: flex; align-items: flex-end; padding: 0 6px; gap: 2px; }
+  #tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 32px; }
+  .tab { position: relative; flex: 0 1 220px; min-width: 44px; height: 32px; display: flex; align-items: center; gap: 8px;
+         padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; color: var(--muted); cursor: default; }
+  .tab:hover { background: #21211f; color: var(--fg); }
+  .tab.active { background: var(--tab); color: var(--fg); }
+  .tab.private::after { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 2px; background: var(--priv); border-radius: 2px; }
+  .tab.active:not(.private)::after { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 2px; background: var(--fox); border-radius: 2px; }
+  .tab .ico { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+  .tab .ico .dot { width: 8px; height: 8px; border-radius: 2px; background: var(--muted); }
+  .tab.private .ico { color: var(--priv); }
+  .tab .ico img { width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+  #shield { position: relative; color: var(--muted); }
+  #shield.on { color: var(--acc); }
+  #shield.off svg { opacity: .5; }
+  #shield .n { position: absolute; right: 0; bottom: 1px; min-width: 14px; height: 13px; padding: 0 3px; border-radius: 7px;
+               background: var(--acc); color: #10100f; font-size: 9.5px; font-weight: 700; line-height: 13px; text-align: center; display: none; }
+  #shield.on .n.show { display: block; }
+  .spin { width: 14px; height: 14px; border: 2px solid var(--hover); border-top-color: var(--acc); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tab .ttl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+              -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  .tab .cls { width: 22px; height: 22px; }
+  .tab .cls svg { width: 12px; height: 12px; }
+  .tab:not(.active):not(:hover) .cls { visibility: hidden; }
+  .tab.narrow .ttl, .tab.narrow:not(.active) .cls { display: none; }
+  .tab.dragging { opacity: .5; }
+  #newtab { width: 30px; height: 30px; margin-bottom: 1px; }
+  #spacer { flex: 1; height: 100%; }
+
+  /* ----- Navigation ----- */
+  #nav { height: 44px; background: var(--tab); display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+  #nav > button { width: 32px; height: 32px; }
+  #bar { flex: 1; min-width: 120px; display: flex; align-items: center; gap: 6px; height: 34px; background: #1d1d1b;
+         border-radius: 6px; padding: 0 4px 0 10px; border: 2px solid transparent; margin: 0 4px; }
+  #bar:focus-within { border-color: var(--acc); }
+  #privbadge { color: var(--priv); display: none; } body.private #privbadge { display: block; }
+  body.private #bar { box-shadow: inset 0 0 0 1px #4b3a70; }
+  #url { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 14px; }
+  #url::placeholder { color: var(--muted); }
+  #bar button { width: 28px; height: 28px; }
+  #star.on { color: var(--fox); } #star.on svg { fill: var(--fox); }
+  #zoom { width: auto !important; height: 24px; padding: 0 8px; white-space: nowrap; border-radius: 12px; background: var(--hover); font-size: 12px; display: none; }
+  #zoom.show { display: grid; }
+  select { -webkit-appearance: none; appearance: none; height: 26px; border: 0; border-radius: 4px; padding: 0 22px 0 8px;
+           background: var(--hover) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23f4f3ee'/%3E%3C/svg%3E") no-repeat right 7px center;
+           color: inherit; font: inherit; cursor: pointer; flex: none; }
+  option { background: var(--tab); }
+  #dl { position: relative; }
+  #dl .ring { position: absolute; inset: 2px; width: 28px; height: 28px; display: none; transform: rotate(-90deg); }
+  #dl.active .ring { display: block; }
+  #dl.active { color: var(--acc); }
+  #dl.indet .ring { animation: spin 1s linear infinite; }
+  #dl.done { animation: flash 1.2s; }
+  @keyframes flash { 0%,60% { background: #00ddff44; } 100% { background: transparent; } }
+  .sep { width: 1px; height: 20px; background: var(--hover); margin: 0 4px; flex: none; }
+
+  /* ----- Recherche dans la page ----- */
+  #find { height: 40px; background: var(--tab); border-top: 1px solid var(--bg); display: none; align-items: center; gap: 6px; padding: 0 10px; }
+  body.find #find { display: flex; }
+  #ftext { width: 280px; height: 28px; border-radius: 4px; border: 2px solid transparent; outline: 0; background: #1d1d1b; color: inherit; font: inherit; padding: 0 8px; }
+  #ftext:focus { border-color: var(--acc); }
+  #ftext.miss { border-color: #ff6b6b; background: #3a1f24; }
+  #find button { width: 28px; height: 28px; }
+  #fmsg { color: var(--muted); }
+  #find .grow { flex: 1; }
+</style>
+</head>
+<body>
+  <div id="tabs-row">
+    <div id="tabs"></div>
+    <button id="newtab" title="Nouvel onglet (Ctrl+T)"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+    <div id="spacer"></div>
+  </div>
+
+  <div id="nav">
+    <button id="back" title="Précédent (Alt+←)"><svg viewBox="0 0 16 16"><path d="M13 8H3M7 4L3 8l4 4"/></svg></button>
+    <button id="forward" title="Suivant (Alt+→)"><svg viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button>
+    <button id="reload" title="Actualiser (F5)"></button>
+    <button id="home" title="Accueil (Alt+Début)"><svg viewBox="0 0 16 16"><path d="M2.5 7.5L8 2.5l5.5 5M4 6.5V13.5h3v-4h2v4h3V6.5"/></svg></button>
+    <div id="bar">
+      <span id="privbadge" title="Onglet privé : rien n'est enregistré"><svg viewBox="0 0 16 16"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg></span>
+      <input id="url" spellcheck="false" autocomplete="off" placeholder="Rechercher ou saisir une adresse">
+      <button id="zoom" title="Réinitialiser le zoom (Ctrl+0)">100 %</button>
+      <button id="shield" title="Bloqueur de pubs"><svg viewBox="0 0 16 16"><path d="M8 1.8l5 1.8v4c0 3.2-2.2 5.6-5 6.6-2.8-1-5-3.4-5-6.6v-4z"/></svg><span class="n"></span></button>
+      <button id="star" title="Ajouter aux favoris (Ctrl+D)"><svg viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg></button>
+      <select id="engine" title="Moteur de recherche">{{ENGINES}}</select>
+    </div>
+    <button id="bookmarks" title="Favoris (Ctrl+B)"><svg viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z"/></svg></button>
+    <button id="history" title="Historique (Ctrl+H)"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg></button>
+    <button id="dl" title="Téléchargements (Ctrl+J)">
+      <svg viewBox="0 0 16 16"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13.5h10"/></svg>
+      <svg class="ring" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12.5" stroke="#353532" stroke-width="2"/><circle id="ringfg" cx="14" cy="14" r="12.5" stroke="#00ddff" stroke-width="2" stroke-dasharray="78.5" stroke-dashoffset="78.5"/></svg>
+    </button>
+    <div class="sep"></div>
+    <button id="private" title="Nouvel onglet privé (Ctrl+Maj+N)" style="color:var(--priv)"><svg viewBox="0 0 16 16"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg></button>
+    <button id="fs" title="Plein écran (F11)"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+    <button id="menu" title="Ouvrir le menu"><svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r=".6" fill="currentColor"/><circle cx="8" cy="8" r=".6" fill="currentColor"/><circle cx="8" cy="12.5" r=".6" fill="currentColor"/></svg></button>
+  </div>
+
+  <div id="find">
+    <input id="ftext" spellcheck="false" autocomplete="off" placeholder="Rechercher dans la page">
+    <button id="fprev" title="Précédent (Maj+Entrée)"><svg viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></svg></button>
+    <button id="fnext" title="Suivant (Entrée)"><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+    <span id="fmsg"></span>
+    <span class="grow"></span>
+    <button id="fclose" title="Fermer (Échap)"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </div>
+
+<script>
+{{KEYS}}
+const $ = (id) => document.getElementById(id);
+const send = (m) => window.ipc.postMessage(m);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const ICON_RELOAD = '<svg viewBox="0 0 16 16"><path d="M13 3v3.5H9.5"/><path d="M12.7 6.5A5 5 0 1 0 13 9"/></svg>';
+const ICON_STOP = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+const ICON_CLOSE = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+const ICON_MASK = '<svg viewBox="0 0 16 16"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg>';
+let S = { tabs: [], loading: false, dl: { count: 0 } }, lastDlCount = 0, editing = false;
+
+// ----- Boutons -----
+for (const id of ["back", "forward", "home", "history", "bookmarks"]) $(id).onclick = () => send(id);
+$("reload").onclick = () => send(S.loading ? "stop" : "reload");
+$("newtab").onclick = () => send("new");
+$("private").onclick = () => send("newprivate");
+$("dl").onclick = () => send("downloads");
+$("fs").onclick = () => send("fullscreen");
+$("menu").onclick = () => send("menu");
+$("star").onclick = () => send("star");
+$("zoom").onclick = () => send("zoomreset");
+$("shield").onclick = () => send("adblocksite");
+$("engine").onchange = (e) => send("engine:" + e.target.value);
+$("spacer").ondblclick = () => send("new");
+
+// ----- Barre d'adresse -----
+const url = $("url");
+let typed = "", closeTimer = null;
+url.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { editing = false; send("enter:" + url.value); url.blur(); }
+  else if (e.key === "Escape") { send("suggestclose"); editing = false; url.value = S.url || ""; url.blur(); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (editing) { e.preventDefault(); send("suggestmove:" + (e.key === "ArrowDown" ? 1 : -1)); }
+  }
+});
+url.addEventListener("input", () => { editing = true; typed = url.value; send("suggest:" + url.value); });
+url.addEventListener("focus", () => {
+  clearTimeout(closeTimer);
+  const r = $("bar").getBoundingClientRect();
+  send("barpos:" + Math.round(r.left) + "," + Math.round(r.width));
+  setTimeout(() => url.select(), 0);
+});
+// Délai pour laisser le temps de cliquer sur une suggestion.
+url.addEventListener("blur", () => {
+  closeTimer = setTimeout(() => { send("suggestclose"); if (!editing) url.value = S.url || ""; }, 250);
+});
+function focusUrl() { url.focus(); url.select(); }
+function previewSuggest(t) { url.value = t; editing = true; }
+function doneEditing() { editing = false; url.value = S.url || ""; url.blur(); }
+
+// ----- Recherche dans la page -----
+const ft = $("ftext");
+let ftTimer;
+function openFind() { ft.focus(); ft.select(); if (ft.value) send("findtext:" + ft.value); }
+ft.addEventListener("input", () => { clearTimeout(ftTimer); ftTimer = setTimeout(() => send("findtext:" + ft.value), 150); });
+ft.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") send((e.shiftKey ? "findprev:" : "findnext:") + ft.value);
+  if (e.key === "Escape") send("findclose");
+});
+$("fnext").onclick = () => send("findnext:" + ft.value);
+$("fprev").onclick = () => send("findprev:" + ft.value);
+$("fclose").onclick = () => send("findclose");
+function findResult(found) {
+  const miss = ft.value !== "" && !found;
+  ft.classList.toggle("miss", miss);
+  $("fmsg").textContent = miss ? "Aucun résultat" : "";
+}
+
+// ----- Onglets (clic, clic molette, glisser-déposer) -----
+const tabsEl = $("tabs");
+let drag = null;
+tabsEl.addEventListener("mousedown", (e) => {
+  const t = e.target.closest(".tab"); if (!t) return;
+  if (e.button === 1) { e.preventDefault(); send("close:" + t.dataset.id); return; }
+  if (e.button !== 0 || e.target.closest(".cls")) return;
+  send("select:" + t.dataset.id);
+  drag = { id: t.dataset.id, x: e.clientX, el: t, moved: false };
+});
+addEventListener("mousemove", (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.abs(e.clientX - drag.x) < 6) return;
+  drag.moved = true; drag.el.classList.add("dragging");
+  const others = [...tabsEl.children].filter(c => c !== drag.el);
+  const before = others.find(c => e.clientX < c.getBoundingClientRect().left + c.offsetWidth / 2);
+  tabsEl.insertBefore(drag.el, before || null);
+});
+addEventListener("mouseup", () => {
+  if (drag && drag.moved) send("move:" + drag.id + "," + [...tabsEl.children].indexOf(drag.el));
+  if (drag) drag.el.classList.remove("dragging");
+  drag = null;
+});
+tabsEl.addEventListener("click", (e) => {
+  const c = e.target.closest(".cls"); if (c) send("close:" + c.closest(".tab").dataset.id);
+});
+tabsEl.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
+
+// ----- Mise à jour depuis Rust -----
+function render(s) {
+  S = s;
+  if (!drag) {
+    tabsEl.innerHTML = s.tabs.map(t => `
+      <div class="tab ${t.id === s.active ? "active" : ""} ${t.private ? "private" : ""}" data-id="${t.id}" title="${esc(t.title)}">
+        <span class="ico">${t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>'}</span>
+        <span class="ttl">${esc(t.title)}</span>
+        <button class="cls" title="Fermer l'onglet (Ctrl+W)">${ICON_CLOSE}</button>
+      </div>`).join("");
+    requestAnimationFrame(() => { for (const t of tabsEl.children) t.classList.toggle("narrow", t.offsetWidth < 90); });
+  }
+  if (!editing) { url.value = s.url; if (document.activeElement === url) url.select(); }
+  $("reload").innerHTML = s.loading ? ICON_STOP : ICON_RELOAD;
+  $("reload").title = s.loading ? "Arrêter le chargement" : "Actualiser (F5)";
+  $("star").classList.toggle("on", s.star);
+  $("star").disabled = !s.web;
+  $("star").title = s.star ? "Retirer des favoris (Ctrl+D)" : "Ajouter aux favoris (Ctrl+D)";
+  const sh = $("shield");
+  sh.style.display = s.web && s.adblock ? "" : "none";
+  sh.classList.toggle("on", s.shield); sh.classList.toggle("off", !s.shield);
+  sh.querySelector(".n").textContent = s.blocked > 99 ? "99+" : s.blocked;
+  sh.querySelector(".n").classList.toggle("show", s.blocked > 0);
+  sh.title = s.shield
+    ? `Bloqueur actif : ${s.blocked} pub${s.blocked > 1 ? "s" : ""} et traqueur${s.blocked > 1 ? "s" : ""} bloqué${s.blocked > 1 ? "s" : ""} sur cette page. Cliquer pour le désactiver sur ce site.`
+    : "Bloqueur désactivé sur ce site. Cliquer pour le réactiver.";
+  $("zoom").classList.toggle("show", Math.abs(s.zoom - 1) > 0.001);
+  $("zoom").textContent = Math.round(s.zoom * 100) + " %";
+  $("engine").value = s.engine;
+  document.body.classList.toggle("private", s.private);
+  document.body.classList.toggle("find", s.find);
+  url.placeholder = s.private ? "Navigation privée : rechercher ou saisir une adresse" : "Rechercher ou saisir une adresse";
+
+  const dl = $("dl"), n = s.dl.count;
+  dl.classList.toggle("active", n > 0);
+  dl.classList.toggle("indet", n > 0 && s.dl.progress < 0);
+  $("ringfg").style.strokeDashoffset = 78.5 * (1 - (s.dl.progress < 0 ? 0.25 : s.dl.progress));
+  dl.title = n > 0 ? `Téléchargements : ${n} en cours (Ctrl+J)` : "Téléchargements (Ctrl+J)";
+  if (lastDlCount > n) { dl.classList.remove("done"); void dl.offsetWidth; dl.classList.add("done"); }
+  lastDlCount = n;
+}
+
+$("reload").innerHTML = ICON_RELOAD;
+send("ready");
+</script>
+</body>
+</html>

@@ -1,0 +1,172 @@
+// Pages internes rustfox:// (nouvel onglet, historique, favoris, téléchargements).
+// Elles sont servies par un protocole personnalisé et lisent leurs données
+// via /api/…, protégé par un jeton secret pour que les sites web n'y aient pas accès.
+
+use crate::store::Store;
+use crate::{UserEvent, ENGINES};
+use serde_json::{json, Value};
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
+use tao::event_loop::EventLoopProxy;
+use wry::http::{header::CONTENT_TYPE, Request, Response};
+
+pub const SCHEME: &str = "rustfox";
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings"];
+
+/// Adresse réelle d'une page interne (WebView2 la sert en http://rustfox.localhost/).
+pub fn internal_url(page: &str) -> String {
+    if cfg!(windows) {
+        format!("http://{SCHEME}.localhost/{page}")
+    } else {
+        format!("{SCHEME}://localhost/{page}")
+    }
+}
+
+/// Si l'adresse est une page interne, renvoie son nom.
+pub fn internal_page(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix(&format!("http://{SCHEME}.localhost/"))
+        .or_else(|| url.strip_prefix(&format!("{SCHEME}://localhost/")))?;
+    let page = rest.split(['?', '#']).next().unwrap_or("");
+    PAGES.iter().find(|p| **p == page).copied()
+}
+
+/// Adresse affichée dans la barre : « rustfox://history », vide pour le nouvel onglet.
+pub fn display_url(url: &str) -> String {
+    match internal_page(url) {
+        Some("newtab") => String::new(),
+        Some(p) => format!("{SCHEME}://{p}"),
+        None if url == "about:blank" => String::new(),
+        None => url.to_string(),
+    }
+}
+
+type Resp = Response<Cow<'static, [u8]>>;
+
+fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, mime)
+        .header("Cache-Control", "no-store")
+        .body(Cow::Owned(body))
+        .unwrap()
+}
+
+fn json_resp(v: Value) -> Resp {
+    respond(200, "application/json", v.to_string().into_bytes())
+}
+
+pub fn handler(
+    store: Arc<Mutex<Store>>,
+    token: String,
+    proxy: Arc<Mutex<EventLoopProxy<UserEvent>>>,
+) -> impl Fn(wry::WebViewId, Request<Vec<u8>>) -> Resp + Send + Sync + 'static {
+    move |_id, req| {
+        let path = req.uri().path().trim_start_matches('/').to_string();
+
+        if let Some(api) = path.strip_prefix("api/") {
+            let ok = req.headers().get("x-token").and_then(|v| v.to_str().ok()) == Some(token.as_str());
+            if !ok {
+                return respond(403, "text/plain", b"interdit".to_vec());
+            }
+            let mut st = store.lock().unwrap();
+            return match api {
+                "newtab" => {
+                    let e = ENGINES.iter().find(|e| e.id == st.settings.engine).unwrap_or(&ENGINES[0]);
+                    let bm: Vec<_> = st.bookmarks.iter().take(12).collect();
+                    json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm }))
+                }
+                "history" => json_resp(json!(st.history)),
+                "bookmarks" => json_resp(json!(st.bookmarks)),
+                "downloads" => json_resp(json!(st.downloads)),
+                "settings" => {
+                    let engines: Vec<_> = ENGINES.iter().map(|e| json!({ "id": e.id, "name": e.name })).collect();
+                    json_resp(json!({
+                        "settings": st.settings,
+                        "engines": engines,
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "counts": { "history": st.history.len(), "bookmarks": st.bookmarks.len() },
+                    }))
+                }
+                "action" => {
+                    let a: Value = serde_json::from_slice(req.body()).unwrap_or(Value::Null);
+                    let s = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let n = |k: &str| a.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+                    match s("cmd").as_str() {
+                        "delete-visit" => st.delete_visit(&s("url"), n("time")),
+                        "clear-history" => st.clear_history(),
+                        "remove-bookmark" => {
+                            st.remove_bookmark(&s("url"));
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Refresh);
+                        }
+                        "clear-downloads" => st.clear_finished_downloads(),
+                        "set-engine" => {
+                            let id = s("value");
+                            if ENGINES.iter().any(|e| e.id == id) {
+                                st.settings.engine = id;
+                                st.save_settings();
+                            }
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Refresh);
+                        }
+                        "set-sleep" => {
+                            st.settings.sleep_minutes = n("value").min(240) as u32;
+                            st.save_settings();
+                        }
+                        "set-bool" => {
+                            let v = a.get("value").and_then(|v| v.as_bool()).unwrap_or(true);
+                            let key = s("key");
+                            match key.as_str() {
+                                "eco" => st.settings.eco = v,
+                                "restore_session" => st.settings.restore_session = v,
+                                "suggest" => st.settings.suggest = v,
+                                "adblock" => st.settings.adblock = v,
+                                "passwords" => st.settings.passwords = v,
+                                "autofill" => st.settings.autofill = v,
+                                _ => return respond(400, "text/plain", b"option inconnue".to_vec()),
+                            }
+                            st.save_settings();
+                            drop(st);
+                            let action = if key == "passwords" || key == "autofill" { "autofill:0" } else { "refresh:0" };
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action.into()));
+                        }
+                        "allow-remove" => {
+                            let host = s("value");
+                            st.settings.adblock_allow.retain(|h| *h != host);
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("refresh:0".into()));
+                        }
+                        cmd @ ("clear-passwords" | "clear-autofill") => {
+                            drop(st);
+                            let a = if cmd == "clear-passwords" { "clearpw:0" } else { "clearaf:0" };
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(a.into()));
+                        }
+                        "clear-data" => {
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("cleardata:0".into()));
+                        }
+                        cmd @ ("open" | "show" | "cancel" | "retry") => {
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(format!("{cmd}:{}", n("id"))));
+                        }
+                        _ => return respond(400, "text/plain", b"commande inconnue".to_vec()),
+                    }
+                    json_resp(json!({ "ok": true }))
+                }
+                _ => respond(404, "text/plain", b"introuvable".to_vec()),
+            };
+        }
+
+        match PAGES.iter().find(|p| **p == path) {
+            Some(page) => {
+                let html = include_str!("internal.html")
+                    .replace("{{PAGE}}", page)
+                    .replace("{{TOKEN}}", &token);
+                respond(200, "text/html; charset=utf-8", html.into_bytes())
+            }
+            None => respond(404, "text/html; charset=utf-8", b"<h1>Page introuvable</h1>".to_vec()),
+        }
+    }
+}

@@ -1,0 +1,288 @@
+// Fonctions propres à Windows (WebView2) :
+// - téléchargements avec progression réelle (octets reçus / taille totale) et annulation
+// - plein écran des vidéos (bouton plein écran de YouTube, etc.)
+// - zoom et raccourcis gérés par RustFox plutôt que par WebView2
+
+use crate::store::Store;
+use crate::UserEvent;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tao::event_loop::EventLoopProxy;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::*;
+use windows_core::{w, Interface, BOOL, PWSTR};
+use wry::WebViewExtWindows;
+
+thread_local! {
+    /// Téléchargements en cours, pour pouvoir les annuler.
+    static OPERATIONS: RefCell<HashMap<u32, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
+}
+
+pub fn cancel_download(id: u32) -> bool {
+    OPERATIONS.with(|ops| match ops.borrow().get(&id) {
+        Some(op) => unsafe { op.Cancel().is_ok() },
+        None => false,
+    })
+}
+
+fn pwstr(f: impl FnOnce(*mut PWSTR) -> windows_core::Result<()>) -> String {
+    let mut p = PWSTR::null();
+    match f(&mut p) {
+        Ok(()) => take_pwstr(p),
+        Err(_) => String::new(),
+    }
+}
+
+pub fn setup(
+    view: &wry::WebView,
+    tab: u32,
+    proxy: EventLoopProxy<UserEvent>,
+    store: Arc<Mutex<Store>>,
+) -> windows_core::Result<()> {
+    let wv = view.webview();
+    unsafe {
+        // RustFox gère lui-même le zoom (Ctrl +/-, Ctrl+molette) et les raccourcis.
+        let settings = wv.Settings()?;
+        settings.SetIsZoomControlEnabled(false)?;
+        if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+            s3.SetAreBrowserAcceleratorKeysEnabled(false)?;
+        }
+
+        // Mots de passe et formulaires.
+        let (pw, af) = {
+            let st = store.lock().unwrap();
+            (st.settings.passwords, st.settings.autofill)
+        };
+        apply_autofill(view, pw, af);
+
+        // Plein écran demandé par la page (vidéos).
+        let p = proxy.clone();
+        let mut token = 0i64;
+        wv.add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(s) = sender {
+                    let mut on = BOOL::default();
+                    s.ContainsFullScreenElement(&mut on)?;
+                    let _ = p.send_event(UserEvent::PageFullscreen(tab, on.as_bool()));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
+        setup_adblock(view, tab, proxy.clone(), store.clone())?;
+
+        // Téléchargements.
+        let wv4: ICoreWebView2_4 = wv.cast()?;
+        wv4.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let op = args.DownloadOperation()?;
+                let url = pwstr(|p| op.Uri(p));
+                let path = pwstr(|p| args.ResultFilePath(p));
+                let mut total = 0i64;
+                let _ = op.TotalBytesToReceive(&mut total);
+
+                // Cache la fenêtre de téléchargement d'Edge : RustFox affiche la sienne.
+                args.SetHandled(true)?;
+
+                let id = store.lock().unwrap().start_download(url, path, total);
+                OPERATIONS.with(|ops| ops.borrow_mut().insert(id, op.clone()));
+                let _ = proxy.send_event(UserEvent::Downloads);
+
+                // Progression (limitée à ~5 mises à jour par seconde).
+                let last = Rc::new(Cell::new(Instant::now()));
+                let (st, px) = (store.clone(), proxy.clone());
+                let mut t1 = 0i64;
+                op.add_BytesReceivedChanged(
+                    &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                        if let Some(op) = op {
+                            let (mut rec, mut tot) = (0i64, 0i64);
+                            op.BytesReceived(&mut rec)?;
+                            let _ = op.TotalBytesToReceive(&mut tot);
+                            st.lock().unwrap().download_progress(id, rec, tot);
+                            if last.get().elapsed().as_millis() >= 200 {
+                                last.set(Instant::now());
+                                let _ = px.send_event(UserEvent::Downloads);
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut t1,
+                )?;
+
+                // Fin du téléchargement (terminé, échoué ou annulé).
+                let (st, px) = (store.clone(), proxy.clone());
+                let mut t2 = 0i64;
+                op.add_StateChanged(
+                    &StateChangedEventHandler::create(Box::new(move |op, _| {
+                        let Some(op) = op else { return Ok(()) };
+                        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                        op.State(&mut state)?;
+                        if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                            return Ok(());
+                        }
+                        let result = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                            "done"
+                        } else {
+                            let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+                            let _ = op.InterruptReason(&mut reason);
+                            if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+                                "canceled"
+                            } else {
+                                "failed"
+                            }
+                        };
+                        let path = pwstr(|p| op.ResultFilePath(p));
+                        st.lock().unwrap().finish_download(id, result, Some(path).filter(|p| !p.is_empty()));
+                        OPERATIONS.with(|ops| ops.borrow_mut().remove(&id));
+                        let _ = px.send_event(UserEvent::Downloads);
+                        Ok(())
+                    })),
+                    &mut t2,
+                )?;
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
+}
+
+/// Onglet caché : WebView2 réduit sa mémoire. Onglet visible : mémoire normale.
+pub fn set_background(view: &wry::WebView, background: bool) {
+    let level = if background { wry::MemoryUsageLevel::Low } else { wry::MemoryUsageLevel::Normal };
+    let _ = view.set_memory_usage_level(level);
+}
+
+/// Met un onglet caché en pause, sauf s'il joue du son. Renvoie true si la mise en veille est demandée.
+pub fn try_suspend(view: &wry::WebView) -> bool {
+    let wv = view.webview();
+    unsafe {
+        if let Ok(w8) = wv.cast::<ICoreWebView2_8>() {
+            let mut playing = BOOL::default();
+            if w8.IsDocumentPlayingAudio(&mut playing).is_ok() && playing.as_bool() {
+                return false;
+            }
+        }
+        match wv.cast::<ICoreWebView2_3>() {
+            Ok(w3) => w3.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())))).is_ok(),
+            Err(_) => false,
+        }
+    }
+}
+
+/// Active ou non l'enregistrement des mots de passe et le remplissage des formulaires.
+pub fn apply_autofill(view: &wry::WebView, passwords: bool, autofill: bool) {
+    unsafe {
+        if let Ok(s4) = view.webview().Settings().and_then(|s| s.cast::<ICoreWebView2Settings4>()) {
+            let _ = s4.SetIsPasswordAutosaveEnabled(passwords);
+            let _ = s4.SetIsGeneralAutofillEnabled(autofill);
+        }
+    }
+}
+
+/// Efface les mots de passe enregistrés et/ou les données de formulaires.
+pub fn clear_saved(view: &wry::WebView, passwords: bool, autofill: bool) {
+    let mut kinds = 0;
+    if passwords {
+        kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE.0;
+    }
+    if autofill {
+        kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL.0;
+    }
+    unsafe {
+        let profile = view
+            .webview()
+            .cast::<ICoreWebView2_13>()
+            .and_then(|w| w.Profile())
+            .and_then(|p| p.cast::<ICoreWebView2Profile2>());
+        if let Ok(p) = profile {
+            let _ = p.ClearBrowsingData(
+                COREWEBVIEW2_BROWSING_DATA_KINDS(kinds),
+                &ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))),
+            );
+        }
+    }
+}
+
+/// Bloqueur : intercepte les requêtes (scripts, images, iframes…) vers les domaines de pub.
+/// Les vidéos et les polices ne passent pas par le filtre, pour ne pas ralentir la lecture.
+fn setup_adblock(
+    view: &wry::WebView,
+    tab: u32,
+    proxy: EventLoopProxy<UserEvent>,
+    store: Arc<Mutex<Store>>,
+) -> windows_core::Result<()> {
+    use crate::adblock;
+    let wv = view.webview();
+    let env = view.environment();
+    let blocked = Rc::new(Cell::new(0u32));
+    let main_nav = Rc::new(RefCell::new(String::new()));
+    unsafe {
+        for ctx in [
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
+        ] {
+            wv.AddWebResourceRequestedFilter(w!("*"), ctx)?;
+        }
+
+        // Nouvelle page : on remet le compteur à zéro et on retient son adresse
+        // (une page que l'utilisateur ouvre lui-même n'est jamais bloquée).
+        let (b, nav, p) = (blocked.clone(), main_nav.clone(), proxy.clone());
+        let mut t0 = 0i64;
+        wv.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    *nav.borrow_mut() = pwstr(|u| args.Uri(u));
+                    b.set(0);
+                    let _ = p.send_event(UserEvent::Blocked(tab, 0));
+                }
+                Ok(())
+            })),
+            &mut t0,
+        )?;
+
+        let mut t1 = 0i64;
+        wv.add_WebResourceRequested(
+            &WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                let uri = pwstr(|u| args.Request()?.Uri(u));
+                if !uri.starts_with("http") {
+                    return Ok(());
+                }
+                let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+                args.ResourceContext(&mut ctx)?;
+                if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && *main_nav.borrow() == uri {
+                    return Ok(());
+                }
+                let host = adblock::host_of(&uri);
+                let top_host = adblock::host_of(&pwstr(|u| sender.Source(u)));
+                if adblock::same_site(&host, &top_host) || !adblock::is_blocked(&host) {
+                    return Ok(());
+                }
+                if !store.lock().unwrap().adblock_on(&top_host) {
+                    return Ok(());
+                }
+                let resp = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
+                args.SetResponse(&resp)?;
+                blocked.set(blocked.get() + 1);
+                let _ = proxy.send_event(UserEvent::Blocked(tab, blocked.get()));
+                Ok(())
+            })),
+            &mut t1,
+        )?;
+    }
+    Ok(())
+}

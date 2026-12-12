@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { overflow: hidden; background: #252523; }
+  body { color: #f4f3ee; font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none;
+         border: 1px solid #45453f; padding: 6px; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .it { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 10px; border-radius: 4px; cursor: default; }
+  .it:hover, .it.kb { background: #353532; }
+  .it .lb { flex: 1; }
+  .it .sc { color: #a8a69f; font-size: 12px; }
+  .priv { color: #a675ff; }
+  hr { border: 0; border-top: 1px solid #3a3a36; margin: 5px 4px; }
+  .zoom { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 4px 0 10px; }
+  .zoom .lb { flex: 1; }
+  .zoom button { height: 28px; min-width: 32px; border: 0; border-radius: 4px; background: #353532; color: inherit; font: inherit; cursor: pointer; display: grid; place-items: center; }
+  .zoom button:hover { background: #45453f; }
+  #zv { min-width: 56px; }
+</style>
+</head>
+<body>
+  <div class="it" data-cmd="new"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span class="lb">Nouvel onglet</span><span class="sc">Ctrl+T</span></div>
+  <div class="it" data-cmd="newprivate"><svg class="priv" viewBox="0 0 16 16"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg><span class="lb">Nouvel onglet privé</span><span class="sc">Ctrl+Maj+N</span></div>
+  <hr>
+  <div class="it" data-cmd="bookmarks"><svg viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z"/></svg><span class="lb">Favoris</span><span class="sc">Ctrl+B</span></div>
+  <div class="it" data-cmd="history"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg><span class="lb">Historique</span><span class="sc">Ctrl+H</span></div>
+  <div class="it" data-cmd="downloads"><svg viewBox="0 0 16 16"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13.5h10"/></svg><span class="lb">Téléchargements</span><span class="sc">Ctrl+J</span></div>
+  <hr>
+  <div class="zoom">
+    <span class="lb">Zoom</span>
+    <button data-cmd="zoomout" data-keep title="Zoom arrière (Ctrl -)">−</button>
+    <button id="zv" data-cmd="zoomreset" data-keep title="Réinitialiser (Ctrl 0)">{{ZOOM}} %</button>
+    <button data-cmd="zoomin" data-keep title="Zoom avant (Ctrl +)">+</button>
+    <button data-cmd="fullscreen" title="Plein écran (F11)"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+  </div>
+  <hr>
+  <div class="it" data-cmd="find"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><span class="lb">Rechercher dans la page</span><span class="sc">Ctrl+F</span></div>
+  <div class="it" data-cmd="print"><svg viewBox="0 0 16 16"><path d="M4.5 6V2h7v4M4.5 11.5H2.5v-5h11v5h-2M4.5 9.5h7V14h-7z"/></svg><span class="lb">Imprimer…</span><span class="sc">Ctrl+P</span></div>
+  <div class="it" data-cmd="devtools"><svg viewBox="0 0 16 16"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg><span class="lb">Outils de développement</span><span class="sc">F12</span></div>
+  <hr>
+  <div class="it" data-cmd="settings"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg><span class="lb">Paramètres</span></div>
+  <div class="it" data-cmd="quit"><svg viewBox="0 0 16 16"><path d="M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6"/></svg><span class="lb">Quitter</span></div>
+<script>
+  const send = (m) => window.ipc.postMessage(m);
+  let closing = false;
+  const close = () => { if (!closing) { closing = true; send("menuclose"); } };
+  document.body.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-cmd]"); if (!el) return;
+    send(el.dataset.cmd);
+    if (!("keep" in el.dataset)) close();
+  });
+  function setZoom(z) { document.getElementById("zv").textContent = z + " %"; }
+
+  // Clavier : flèches, Entrée, Échap
+  const items = [...document.querySelectorAll(".it")];
+  let sel = -1;
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      sel = (sel + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      items.forEach((it, i) => it.classList.toggle("kb", i === sel));
+    }
+    if (e.key === "Enter" && sel >= 0) items[sel].click();
+  });
+  // Un clic en dehors du menu le ferme.
+  addEventListener("blur", close);
+  addEventListener("load", () => { send("menusize:" + Math.ceil(document.body.getBoundingClientRect().height)); window.focus(); });
+</script>
+</body>
+</html>

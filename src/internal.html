@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Nouvel onglet</title>
+<style>
+  :root { color-scheme: dark; --bg:#252523; --card:#3a3a36; --line:#45453f; --muted:#a8a69f; --fg:#f4f3ee; --acc:#00ddff; --fox:#ff7139; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; color: inherit; background: var(--card); border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover { background: var(--line); }
+  button.danger { background: #5c2a2a; } button.danger:hover { background: #7a3333; }
+  input { font: inherit; color: inherit; background: var(--card); border: 2px solid transparent; border-radius: 8px; outline: 0; }
+  input:focus { border-color: var(--acc); }
+  .hidden { display: none !important; }
+
+  /* Nouvel onglet */
+  #newtab { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 40px 20px; }
+  h1.logo { font-size: 42px; letter-spacing: -1px; } h1.logo span { color: var(--fox); }
+  #newtab form { width: min(640px, 90vw); }
+  #q { width: 100%; height: 52px; padding: 0 20px; font-size: 17px; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, 96px); gap: 14px; justify-content: center; width: min(760px, 92vw); }
+  .tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border-radius: 10px; }
+  .tile:hover { background: #2e2e2b; }
+  .tile .ic { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; font-weight: 700; color: #1d1d1b; }
+  .tile .nm { font-size: 12px; color: var(--muted); max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hint { color: var(--muted); font-size: 13px; }
+
+  /* Listes */
+  .page { max-width: 860px; margin: 0 auto; padding: 36px 24px 60px; }
+  .head { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  .head h2 { font-size: 24px; flex: 1; }
+  .search { width: 100%; height: 40px; padding: 0 14px; margin-bottom: 18px; }
+  .day { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; margin: 22px 0 6px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; }
+  .row:hover { background: #2e2e2b; }
+  .row .time { color: var(--muted); font-size: 12px; width: 42px; flex: none; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .row .u { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .row .x { background: transparent; color: var(--muted); padding: 4px 8px; visibility: hidden; }
+  .row:hover .x { visibility: visible; } .row .x:hover { background: var(--line); color: var(--fg); }
+  .empty { color: var(--muted); text-align: center; padding: 60px 0; }
+
+  /* Téléchargements */
+  .dl { background: #2e2e2b; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; display: flex; gap: 14px; align-items: center; }
+  .dl .fi { width: 40px; height: 40px; border-radius: 8px; background: var(--card); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--fox); flex: none; text-transform: uppercase; }
+  .dl .main { flex: 1; min-width: 0; }
+  .dl .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dl .st { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .bar { height: 6px; background: var(--card); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--acc); border-radius: 3px; transition: width .3s; }
+  .bar.indet > div { width: 30% !important; animation: slide 1.2s infinite ease-in-out; }
+  @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+  .dl .acts { display: flex; gap: 6px; flex: none; }
+  .failed .nm { color: var(--muted); text-decoration: line-through; }
+
+  /* Paramètres */
+  .card { background: #2e2e2b; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .card h3 { font-size: 15px; margin-bottom: 6px; color: var(--fox); }
+  .opt { display: flex; align-items: center; gap: 20px; padding: 12px 0; border-top: 1px solid #3a3a36; }
+  .card h3 + .opt { border-top: 0; }
+  .opt > div { flex: 1; } .opt > button + button { margin-left: -12px; } .opt p { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.4; }
+  .about { color: var(--muted); line-height: 1.5; } .about b { color: var(--fg); }
+  .card select { -webkit-appearance: none; appearance: none; height: 32px; border: 0; border-radius: 6px; padding: 0 30px 0 10px; font: inherit; color: inherit;
+    background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23f4f3ee'/%3E%3C/svg%3E") no-repeat right 10px center; cursor: pointer; }
+  .switch { position: relative; width: 42px; height: 24px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 12px; cursor: pointer; transition: .2s; }
+  .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+  .switch input:checked + span { background: var(--acc); } .switch input:checked + span::before { transform: translateX(18px); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const PAGE = "{{PAGE}}", TOKEN = "{{TOKEN}}";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const api = (p) => fetch("/api/" + p, { headers: { "x-token": TOKEN } }).then(r => r.json());
+const act = (body) => fetch("/api/action", { method: "POST", headers: { "x-token": TOKEN, "content-type": "application/json" }, body: JSON.stringify(body) });
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+
+function dayLabel(t) {
+  const d = new Date(t * 1000), today = new Date(); today.setHours(0,0,0,0);
+  const diff = Math.round((today - new Date(d).setHours(0,0,0,0)) / 864e5);
+  if (diff === 0) return "Aujourd'hui";
+  if (diff === 1) return "Hier";
+  return d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+const hhmm = (t) => new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+function size(b) {
+  if (b < 1024) return b + " o";
+  const u = ["Ko", "Mo", "Go", "To"]; let i = -1;
+  do { b /= 1024; i++; } while (b >= 1024 && i < u.length - 1);
+  return b.toLocaleString("fr-FR", { maximumFractionDigits: b < 10 ? 1 : 0 }) + " " + u[i];
+}
+
+// Bouton qui demande un second clic pour confirmer.
+function confirmButton(btn, label, fn) {
+  let armed = false;
+  btn.onclick = () => {
+    if (!armed) { armed = true; btn.textContent = "Cliquer encore pour confirmer"; setTimeout(() => { armed = false; btn.textContent = label; }, 3000); return; }
+    fn();
+  };
+}
+
+// ---------- Nouvel onglet ----------
+async function newtab() {
+  document.title = "Nouvel onglet";
+  const d = await api("newtab");
+  $("#app").innerHTML = `
+    <div id="newtab">
+      <h1 class="logo">Rust<span>Fox</span></h1>
+      <form id="f"><input id="q" autofocus autocomplete="off" placeholder="Rechercher avec ${esc(d.engine.name)}"></form>
+      <div class="tiles">${d.bookmarks.map(b => `
+        <a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
+          ${b.icon ? `<div class="ic" style="background:#3a3a36"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
+          <div class="nm">${esc(b.title)}</div>
+        </a>`).join("")}</div>
+      <p class="hint">${d.bookmarks.length ? "" : "Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici · "}Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé</p>
+    </div>`;
+  $("#f").onsubmit = (e) => {
+    e.preventDefault();
+    const q = $("#q").value.trim();
+    if (q) location.href = d.engine.url + encodeURIComponent(q).replace(/%20/g, "+");
+  };
+  $("#q").focus();
+}
+
+// ---------- Historique ----------
+async function history() {
+  document.title = "Historique";
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Historique</h2><button class="danger" id="clear">Effacer tout l'historique</button></div>
+      <input class="search" id="filter" placeholder="Rechercher dans l'historique">
+      <div id="list"></div>
+    </div>`;
+  let items = await api("history");
+  const render = () => {
+    const f = $("#filter").value.toLowerCase();
+    const shown = items.filter(v => !f || v.title.toLowerCase().includes(f) || v.url.toLowerCase().includes(f));
+    if (!shown.length) { $("#list").innerHTML = `<p class="empty">${items.length ? "Aucun résultat" : "Ton historique est vide"}</p>`; return; }
+    let html = "", last = "";
+    for (const v of shown.slice(0, 1000)) {
+      const day = dayLabel(v.time);
+      if (day !== last) { html += `<div class="day">${esc(day)}</div>`; last = day; }
+      html += `<div class="row"><span class="time">${hhmm(v.time)}</span>
+        <a class="main" href="${esc(v.url)}"><span class="t">${esc(v.title || v.url)}</span><span class="u">${esc(host(v.url))}</span></a>
+        <button class="x" data-url="${esc(v.url)}" data-time="${v.time}" title="Supprimer">✕</button></div>`;
+    }
+    $("#list").innerHTML = html;
+  };
+  $("#filter").oninput = render;
+  $("#list").onclick = async (e) => {
+    const b = e.target.closest(".x"); if (!b) return;
+    await act({ cmd: "delete-visit", url: b.dataset.url, time: +b.dataset.time });
+    items = items.filter(v => !(v.url === b.dataset.url && v.time === +b.dataset.time)); render();
+  };
+  confirmButton($("#clear"), "Effacer tout l'historique", async () => { await act({ cmd: "clear-history" }); items = []; render(); });
+  render();
+  $("#filter").focus();
+}
+
+// ---------- Favoris ----------
+async function bookmarks() {
+  document.title = "Favoris";
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Favoris</h2></div>
+      <input class="search" id="filter" placeholder="Rechercher dans les favoris">
+      <div id="list"></div>
+    </div>`;
+  let items = await api("bookmarks");
+  const render = () => {
+    const f = $("#filter").value.toLowerCase();
+    const shown = items.filter(b => !f || b.title.toLowerCase().includes(f) || b.url.toLowerCase().includes(f));
+    $("#list").innerHTML = shown.length ? shown.map(b => `
+      <div class="row">
+        <div class="ic" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-weight:700;color:#1d1d1b;background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>
+        <a class="main" href="${esc(b.url)}"><span class="t">${esc(b.title)}</span><span class="u">${esc(b.url)}</span></a>
+        <button class="x" data-url="${esc(b.url)}" title="Retirer des favoris">✕</button>
+      </div>`).join("") : `<p class="empty">${items.length ? "Aucun résultat" : "Aucun favori pour l'instant. Clique sur ☆ dans la barre d'adresse pour en ajouter."}</p>`;
+  };
+  $("#filter").oninput = render;
+  $("#list").onclick = async (e) => {
+    const b = e.target.closest(".x"); if (!b) return;
+    await act({ cmd: "remove-bookmark", url: b.dataset.url });
+    items = items.filter(x => x.url !== b.dataset.url); render();
+  };
+  render();
+}
+
+// ---------- Téléchargements ----------
+async function downloads() {
+  document.title = "Téléchargements";
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Téléchargements</h2><button id="clear">Effacer la liste</button></div>
+      <div id="list"></div>
+    </div>`;
+  $("#clear").onclick = async () => { await act({ cmd: "clear-downloads" }); refresh(); };
+  $("#list").onclick = (e) => {
+    const b = e.target.closest("button[data-cmd]"); if (!b) return;
+    act({ cmd: b.dataset.cmd, id: +b.dataset.id }).then(refresh);
+  };
+  let timer = null;
+  async function refresh() {
+    const items = await api("downloads");
+    $("#list").innerHTML = items.length ? items.map(d => {
+      const ext = (d.file.split(".").pop() || "").slice(0, 4);
+      const pct = d.total > 0 ? Math.round(d.received / d.total * 100) : 0;
+      let st, bar = "", acts = "";
+      if (d.state === "progress") {
+        st = d.total > 0 ? `${size(d.received)} sur ${size(d.total)} · ${pct} %` : `${size(d.received)} téléchargés`;
+        bar = `<div class="bar ${d.total > 0 ? "" : "indet"}"><div style="width:${pct}%"></div></div>`;
+        acts = `<button data-cmd="cancel" data-id="${d.id}">Annuler</button>`;
+      } else if (d.state === "done") {
+        st = `${size(d.total > 0 ? d.total : d.received)} · ${host(d.url)} · ${dayLabel(d.time)}`;
+        acts = `<button data-cmd="open" data-id="${d.id}">Ouvrir</button><button data-cmd="show" data-id="${d.id}">Afficher dans le dossier</button>`;
+      } else {
+        st = d.state === "canceled" ? "Annulé" : "Échec du téléchargement";
+        acts = `<button data-cmd="retry" data-id="${d.id}">Réessayer</button>`;
+      }
+      return `<div class="dl ${d.state === "done" || d.state === "progress" ? "" : "failed"}">
+        <div class="fi">${esc(ext)}</div>
+        <div class="main"><div class="nm" title="${esc(d.path)}">${esc(d.file)}</div><div class="st">${esc(st)}</div>${bar}</div>
+        <div class="acts">${acts}</div></div>`;
+    }).join("") : `<p class="empty">Aucun téléchargement</p>`;
+    clearTimeout(timer);
+    if (items.some(d => d.state === "progress")) timer = setTimeout(refresh, 500);
+  }
+  refresh();
+  window.__refresh = refresh; // appelé par RustFox quand un téléchargement commence
+}
+
+// ---------- Paramètres ----------
+async function settings() {
+  document.title = "Paramètres";
+  const d = await api("settings"), st = d.settings;
+  const sw = (key) => `<label class="switch"><input type="checkbox" data-key="${key}" ${st[key] ? "checked" : ""}><span></span></label>`;
+  const sleepOpts = [[0, "Jamais"], [5, "Après 5 minutes"], [10, "Après 10 minutes"], [30, "Après 30 minutes"], [60, "Après 1 heure"]];
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Paramètres</h2></div>
+
+      <section class="card">
+        <h3>Recherche</h3>
+        <div class="opt"><div><b>Moteur de recherche</b><p>Utilisé par la barre d'adresse et la page Nouvel onglet.</p></div>
+          <select id="engine">${d.engines.map(e => `<option value="${e.id}" ${e.id === st.engine ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select></div>
+      </section>
+
+      <section class="card">
+        <h3>Performances et mémoire</h3>
+        <div class="opt"><div><b>Mettre en veille les onglets inactifs</b><p>Un onglet que tu ne regardes pas est mis en pause pour libérer de la mémoire. Il se réveille dès que tu cliques dessus. Les onglets qui jouent du son ne sont jamais mis en veille.</p></div>
+          <select id="sleep">${sleepOpts.map(([v, l]) => `<option value="${v}" ${v === st.sleep_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de RustFox.</p></div>
+          ${sw("eco")}</div>
+      </section>
+
+      <section class="card">
+        <h3>Démarrage et barre d'adresse</h3>
+        <div class="opt"><div><b>Rouvrir les onglets de la dernière fois</b><p>Les onglets se rechargent seulement quand tu cliques dessus, pour un démarrage rapide. Ctrl+Maj+T rouvre le dernier onglet fermé.</p></div>
+          ${sw("restore_session")}</div>
+        <div class="opt"><div><b>Suggestions du moteur de recherche</b><p>Propose des recherches pendant que tu tapes. Ce que tu tapes est envoyé au moteur choisi (jamais dans un onglet privé).</p></div>
+          ${sw("suggest")}</div>
+      </section>
+
+      <section class="card">
+        <h3>Bloqueur de pubs et de traqueurs</h3>
+        <div class="opt"><div><b>Bloquer les pubs et les traqueurs</b><p>Environ 47 000 domaines de pub, de pistage et de logiciels malveillants (liste StevenBlack). Sur YouTube, les pubs vidéo sont sautées automatiquement.</p></div>
+          ${sw("adblock")}</div>
+        <div class="opt"><div><b>Sites où le bloqueur est désactivé</b><p id="allow">${st.adblock_allow.length ? "" : "Aucun. Clique sur le bouclier dans la barre d'adresse pour le désactiver sur un site."}</p></div></div>
+      </section>
+
+      <section class="card">
+        <h3>Mots de passe et formulaires</h3>
+        <div class="opt"><div><b>Proposer d'enregistrer les mots de passe</b><p>Ils sont chiffrés par Windows dans ton profil RustFox et remplis automatiquement à la connexion.</p></div>
+          ${sw("passwords")}</div>
+        <div class="opt"><div><b>Remplissage automatique des formulaires</b><p>Nom, adresse, e-mail, téléphone…</p></div>
+          ${sw("autofill")}</div>
+        <div class="opt"><div><b>Effacer ce qui est enregistré</b><p>Le moteur WebView2 ne permet pas d'afficher la liste des mots de passe, seulement de les effacer.</p></div>
+          <button class="danger" id="clearpw">Effacer les mots de passe</button><button id="clearaf">Effacer les formulaires</button></div>
+      </section>
+
+      <section class="card">
+        <h3>Vie privée</h3>
+        <div class="opt"><div><b>Historique et favoris</b><p>${d.counts.history} pages dans l'historique, ${d.counts.bookmarks} favoris.</p></div>
+          <a href="${location.origin}/history"><button>Gérer l'historique</button></a></div>
+        <div class="opt"><div><b>Cookies et données des sites</b><p>Te déconnecte de tous les sites et vide le cache.</p></div>
+          <button class="danger" id="clear">Effacer les données</button></div>
+      </section>
+
+      <section class="card">
+        <h3>À propos</h3>
+        <p class="about"><b>RustFox ${esc(d.version)}</b> — navigateur léger écrit en Rust, moteur d'affichage Microsoft Edge WebView2, moteurs de recherche de Firefox. Liste de blocage : StevenBlack/hosts (licence MIT).</p>
+      </section>
+      <p id="saved" class="hint" style="text-align:center;margin-top:16px;opacity:0;transition:opacity .3s">Enregistré</p>
+    </div>`;
+  const saved = () => { $("#saved").style.opacity = 1; setTimeout(() => $("#saved").style.opacity = 0, 1200); };
+  $("#engine").onchange = (e) => act({ cmd: "set-engine", value: e.target.value }).then(saved);
+  $("#sleep").onchange = (e) => act({ cmd: "set-sleep", value: +e.target.value }).then(saved);
+  for (const el of document.querySelectorAll("input[data-key]"))
+    el.onchange = (e) => act({ cmd: "set-bool", key: e.target.dataset.key, value: e.target.checked }).then(saved);
+  const allow = $("#allow");
+  for (const h of st.adblock_allow) {
+    const b = document.createElement("button");
+    b.textContent = h + "  ✕"; b.title = "Réactiver le bloqueur sur ce site"; b.style.margin = "6px 6px 0 0";
+    b.onclick = () => act({ cmd: "allow-remove", value: h }).then(() => { b.remove(); saved(); });
+    allow.appendChild(b);
+  }
+  confirmButton($("#clearpw"), "Effacer les mots de passe", async () => { await act({ cmd: "clear-passwords" }); $("#clearpw").textContent = "Mots de passe effacés"; });
+  confirmButton($("#clearaf"), "Effacer les formulaires", async () => { await act({ cmd: "clear-autofill" }); $("#clearaf").textContent = "Formulaires effacés"; });
+  confirmButton($("#clear"), "Effacer les données", async () => { await act({ cmd: "clear-data" }); $("#clear").textContent = "Données effacées"; });
+}
+
+({ newtab, history, bookmarks, downloads, settings })[PAGE]();
+</script>
+</body>
+</html>
