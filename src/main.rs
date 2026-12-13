@@ -1133,7 +1133,12 @@ impl App {
             .with_document_title_changed_handler(move |title| {
                 let _ = p3.send_event(UserEvent::Title(id, title));
             })
-            .with_new_window_req_handler(move |url, _| {
+            .with_new_window_req_handler(move |url, features| {
+                // Une vraie fenêtre popup (window.open avec une taille), comme « Se connecter avec Google » :
+                // elle doit rester liée à la page qui l'ouvre (window.opener), sinon elle reste grise.
+                if features.size.is_some() && (url.starts_with("https://") || url.is_empty() || url == "about:blank") {
+                    return wry::NewWindowResponse::Allow;
+                }
                 let _ = p4.send_event(UserEvent::NewTab(id, url));
                 wry::NewWindowResponse::Deny
             });
