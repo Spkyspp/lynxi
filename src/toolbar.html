@@ -161,7 +161,7 @@
     <button id="reload" title="Actualiser (F5)"></button>
     <button id="home" title="Accueil (Alt+Début)"><svg viewBox="0 0 16 16"><path d="M2.5 7.5L8 2.5l5.5 5M4 6.5V13.5h3v-4h2v4h3V6.5"/></svg></button>
     <div id="bar">
-      <span id="privbadge" title="Onglet privé : rien n'est enregistré"><svg viewBox="0 0 16 16"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg></span>
+      <span id="privbadge" title="Onglet privé : rien n'est enregistré"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></svg></span>
       <input id="url" spellcheck="false" autocomplete="off" placeholder="Rechercher ou saisir une adresse">
       <button id="zoom" title="Réinitialiser le zoom (Ctrl+0)">100 %</button>
       <button id="reader" title="Mode lecture (F9)"><svg viewBox="0 0 16 16"><path d="M2 3.5h4.5A1.5 1.5 0 0 1 8 5v8a1.5 1.5 0 0 0-1.5-1.5H2zM14 3.5H9.5A1.5 1.5 0 0 0 8 5v8a1.5 1.5 0 0 1 1.5-1.5H14z"/></svg></button>
@@ -177,7 +177,7 @@
       <svg class="ring" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12.5" stroke="var(--c3)" stroke-width="2"/><circle id="ringfg" cx="14" cy="14" r="12.5" stroke="var(--acc)" stroke-width="2" stroke-dasharray="78.5" stroke-dashoffset="78.5"/></svg>
     </button>
     <div class="sep"></div>
-    <button id="private" title="Nouvel onglet privé (Ctrl+Maj+N)" style="color:var(--priv)"><svg viewBox="0 0 16 16"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg></button>
+    <button id="private" title="Nouvel onglet privé (Ctrl+Maj+N)" style="color:var(--priv)"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></svg></button>
     <button id="fs" title="Plein écran (F11)"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
     <button id="menu" title="Ouvrir le menu"><svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r=".6" fill="currentColor"/><circle cx="8" cy="8" r=".6" fill="currentColor"/><circle cx="8" cy="12.5" r=".6" fill="currentColor"/></svg></button>
   </div>
@@ -204,7 +204,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;"
 const ICON_RELOAD = '<svg viewBox="0 0 16 16"><path d="M13 3v3.5H9.5"/><path d="M12.7 6.5A5 5 0 1 0 13 9"/></svg>';
 const ICON_STOP = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 const ICON_CLOSE = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
-const ICON_MASK = '<svg viewBox="0 0 16 16"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg>';
+const ICON_MASK = '<svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></svg>';
 let S = { tabs: [], loading: false, dl: { count: 0 } }, lastDlCount = 0, editing = false;
 
 // ----- Boutons -----

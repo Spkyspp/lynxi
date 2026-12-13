@@ -5,7 +5,8 @@
 <script>{{I18N}}</script>
 <style>
   * { box-sizing: border-box; margin: 0; }
-  html, body { overflow: hidden; background: var(--c1); }
+  html { height: 100%; overflow-y: auto; scrollbar-width: thin; background: var(--c1); }
+  body { background: var(--c1); }
   body { color: var(--fg); font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none;
          border: 1px solid var(--c5); padding: 6px; }
   .it { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border-radius: 4px; cursor: default; }

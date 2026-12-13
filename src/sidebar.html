@@ -54,7 +54,7 @@ window.__rfPip = () => send("pip");
 const send = (m) => window.ipc.postMessage(m);
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 const ICON_CLOSE = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
-const ICON_MASK = '<svg viewBox="0 0 16 16" style="color:var(--priv)"><path d="M1.5 7c2-1.5 4.5-1.5 6.5 0 2-1.5 4.5-1.5 6.5 0-.5 3-2 4-3.5 4S8.5 9.5 8 8.5C7.5 9.5 6.5 11 5 11S2 10 1.5 7z"/></svg>';
+const ICON_MASK = '<svg viewBox="0 0 16 16" style="color:var(--priv)"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></svg>';
 const ICON_AUDIO = '<svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9"/></svg>';
 const ICON_MUTED = '<svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z"/><path d="M11 6l4 4M15 6l-4 4"/></svg>';
 const ARROW = '<svg class="arr" viewBox="0 0 16 16" style="width:12px;height:12px"><path d="M4 6l4 4 4-4"/></svg>';

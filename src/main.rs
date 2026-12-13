@@ -1824,7 +1824,10 @@ impl App {
             "popupclose" | "menuclose" => self.close_popup(),
             "popupsize" | "menusize" => {
                 if let (Some(p), Ok(h)) = (&self.popup, arg.parse::<f64>()) {
-                    let _ = p.view.set_bounds(rect(p.x, p.y, p.w, h));
+                    // Fenêtre trop petite : le menu s'arrête au bas de la fenêtre et défile.
+                    let w = &self.host.window;
+                    let max = w.inner_size().to_logical::<f64>(w.scale_factor()).height - p.y - self.border() - 4.0;
+                    let _ = p.view.set_bounds(rect(p.x, p.y, p.w, h.min(max.max(120.0))));
                 }
             }
             "newright" => {
