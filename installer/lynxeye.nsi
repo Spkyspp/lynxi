@@ -124,17 +124,6 @@ Section "$(SecMainName)" SecMain
   SectionIn RO
   nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme Lynxeye s'il est ouvert (mise à jour)
 
-  ; Ancienne version nommée RustFox : on la retire. Ses données (favoris, mots de passe,
-  ; historique) sont reprises automatiquement par Lynxeye au premier lancement.
-  nsExec::Exec 'taskkill /F /IM rustfox.exe'
-  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustFox" "InstallLocation"
-  ${If} $1 != ""
-    RMDir /r "$1"
-  ${EndIf}
-  Delete "$DESKTOP\RustFox.lnk"
-  Delete "$SMPROGRAMS\RustFox.lnk"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustFox"
-  DeleteRegKey HKCU "Software\RustFox"
 
   SetOutPath "$INSTDIR"
   File "${EXE_DIR}\${EXE}"
