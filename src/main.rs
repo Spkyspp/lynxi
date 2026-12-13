@@ -10,6 +10,7 @@ mod i18n;
 mod importer;
 mod pages;
 mod passwords;
+mod profiles;
 mod store;
 mod suggest;
 mod sync;
@@ -376,6 +377,8 @@ struct App {
     ticks: u64,
     /// Synchronisation en cours.
     syncing: bool,
+    /// Profil ouvert (nom, couleur, nombre de profils).
+    profile_state: serde_json::Value,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
     strip: Option<WebView>,
     panel_views: std::collections::HashMap<u32, WebView>,
@@ -549,6 +552,11 @@ const COOKIE_JS: &str = r##"(() => {
 "##;
 
 fn main() -> wry::Result<()> {
+    profiles::init_from_args();
+    // Ce profil est déjà ouvert dans une autre fenêtre : on ne mélange pas ses données.
+    if !profiles::lock(&data_dir()) {
+        return Ok(());
+    }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -639,6 +647,7 @@ fn main() -> wry::Result<()> {
         keys_js: keys_script.clone(),
         ticks: 0,
         syncing: false,
+        profile_state: App::read_profile_state(),
         strip: None,
         panel_views: std::collections::HashMap::new(),
         panel_open: None,
@@ -792,7 +801,8 @@ fn wipe_web_data(dir: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
             let name = e.file_name();
-            if name == "profil" || name == "extensions" {
+            // Données de Lynxeye à garder (profil, extensions, autres profils).
+            if ["profil", "extensions", "profiles", "profiles.json", "lynxeye.lock"].iter().any(|k| name == *k) {
                 continue;
             }
             let p = e.path();
@@ -1208,11 +1218,47 @@ impl App {
     }
 
     fn update_title(&self) {
+        // Profil autre que celui de base : son nom apparaît dans le titre (barre des tâches).
+        let app = match self.profile_name() {
+            Some(n) => format!("Lynxeye ({n})"),
+            None => "Lynxeye".into(),
+        };
         let title = match self.current() {
-            Some(t) if !t.title.trim().is_empty() => format!("{} — Lynxeye", t.title),
-            _ => "Lynxeye".into(),
+            Some(t) if !t.title.trim().is_empty() => format!("{} — {app}", t.title),
+            _ => app,
         };
         self.host.window.set_title(&title);
+    }
+
+    /// Profil ouvert, pour le bouton de la barre d'outils (relu quand les profils changent).
+    fn read_profile_state() -> serde_json::Value {
+        let list = profiles::list(&base_dir());
+        let me = list.iter().find(|p| p.id == profiles::current()).cloned();
+        json!({ "count": list.len(), "name": me.as_ref().map(|p| p.name.clone()), "color": me.map(|p| p.color) })
+    }
+
+    /// Nom du profil ouvert, s'il y en a plusieurs.
+    fn profile_name(&self) -> Option<String> {
+        if profiles::current() == profiles::DEFAULT {
+            return None;
+        }
+        profiles::list(&base_dir()).into_iter().find(|p| p.id == profiles::current()).map(|p| p.name)
+    }
+
+    /// Menu du bouton de profil : changer de profil, gérer les profils.
+    fn profile_menu(&mut self, arg: &str) {
+        let args: Vec<&str> = std::iter::once("0").chain(arg.split(',')).collect();
+        let mut items = Vec::new();
+        for p in profiles::list(&base_dir()) {
+            let me = p.id == profiles::current();
+            let name = if p.id == profiles::DEFAULT && p.name == "Personnel" { self.tr("Personnel", &[]) } else { p.name.clone() };
+            let label = if me { format!("{name} ✓") } else { name };
+            items.push(json!({ "label": label, "cmd": if me { "popupclose".to_string() } else { format!("profileopen:{}", p.id) }, "dot": p.color }));
+        }
+        items.push(json!({ "sep": true }));
+        items.push(json!({ "label": self.tr("Gérer les profils", &[]), "cmd": "profiles" }));
+        let (x, y) = self.popup_pos(&args);
+        self.open_ctx("profmenu", json!(items), x - 250.0, y);
     }
 
     /// Envoie l'état complet à la barre d'outils.
@@ -1247,6 +1293,7 @@ impl App {
         let url = cur.map(|t| t.url.clone()).unwrap_or_default();
         let web = url.starts_with("http") && internal_page(&url).is_none();
         let (dl_count, dl_progress) = st.download_summary();
+        let profile = self.profile_state.clone();
         let state = json!({
             "tabs": tabs,
             "active": self.active,
@@ -1270,6 +1317,7 @@ impl App {
             })).collect::<Vec<_>>(),
             "vertical": st.settings.vertical_tabs,
             "exts": st.ext_loaded.iter().filter(|e| e.2).count(),
+            "profile": profile,
             "maximized": self.host.window.is_maximized(),
             "info": self.info.as_ref().map(|i| json!({
                 "text": i.text,
@@ -2744,6 +2792,14 @@ impl App {
                 }
             }
             "exts" => self.ext_menu(arg),
+            "profmenu" => self.profile_menu(arg),
+            "profiles" => self.open_internal("profiles"),
+            "profileopen" => {
+                if let Err(e) = profiles::open(arg) {
+                    let text = self.tr("Impossible d'ouvrir ce profil : {0}", &[&e]);
+                    self.show_info(text, vec![], Some(6));
+                }
+            }
             "extpopup" => self.ext_popup(arg),
             "extensions" => self.open_internal("extensions"),
             "tasks" => self.open_internal("tasks"),
@@ -2959,6 +3015,11 @@ impl App {
                     let buttons = vec![(self.tr("Traduire", &[]), format!("translatego:{}", self.active), true)];
                     self.show_info(text, buttons, Some(20));
                 }
+            }
+            "profilechanged" => {
+                self.profile_state = App::read_profile_state();
+                self.update_title();
+                self.sync();
             }
             "readingopen" => {
                 // Ouvre un article de la liste dans un nouvel onglet et le marque comme lu.
@@ -3230,7 +3291,15 @@ fn dirs_download() -> Option<std::path::PathBuf> {
 }
 
 /// Dossier des données : %LOCALAPPDATA%\Lynxeye sous Windows, ~/.local/share/lynxeye ailleurs.
+/// Dossier des données du profil ouvert.
 fn data_dir() -> std::path::PathBuf {
+    let dir = profiles::dir_of(&base_dir(), profiles::current());
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Dossier principal de Lynxeye (profil de base, liste des profils).
+fn base_dir() -> std::path::PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))

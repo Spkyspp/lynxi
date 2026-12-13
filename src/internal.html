@@ -108,6 +108,15 @@
   .extst { margin-top: 10px; color: var(--acc); } .extst.error { color: var(--miss, #e66); }
   .task .mem { width: 90px; text-align: end; font-variant-numeric: tabular-nums; color: var(--muted); }
   .task { gap: 14px; }
+  /* Profils */
+  .prof { gap: 14px; }
+  .pdot { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #111; font-weight: 700; flex: none; }
+  .pname { background: transparent; border: 1px solid transparent; border-radius: 6px; color: inherit; font: inherit; font-weight: 600; padding: 4px 6px; margin-left: -7px; width: 100%; max-width: 260px; }
+  .pname:hover, .pname:focus { border-color: var(--c5); background: var(--c2); outline: none; }
+  .pcolors { display: flex; gap: 6px; margin-top: 6px; }
+  .pc { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
+  .pc.on { border-color: var(--fg); }
+  #newname { background: var(--c2); border: 1px solid var(--c5); border-radius: 8px; color: inherit; font: inherit; padding: 8px 12px; width: 100%; max-width: 320px; }
   /* Liste de lecture (aussi affichée dans le panneau latéral, étroit) */
   .rd .main { cursor: pointer; }
   .rd.done .t { color: var(--muted); }
@@ -807,6 +816,50 @@ async function welcome() {
   $("#go").onclick = () => { location.href = location.origin + "/newtab"; };
 }
 
+// ---------- Profils ----------
+async function profiles() {
+  document.title = "Profils";
+  const d = await api("profiles");
+  const nm = (p) => p.id === "default" && p.name === "Personnel" ? T("Personnel") : p.name;
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Profils</h2></div>
+      <p class="hint" style="margin:-10px 0 18px">${esc(T("Chaque profil a ses propres favoris, historique, mots de passe, cookies et extensions. Pratique pour séparer le perso et le travail."))}</p>
+      <section class="card">
+        ${d.list.map(p => `<div class="opt prof" data-id="${esc(p.id)}">
+          <span class="pdot" style="background:${esc(p.color)}">${esc(nm(p).charAt(0).toUpperCase())}</span>
+          <div><input class="pname" value="${esc(nm(p))}" maxlength="30" dir="auto">
+            <div class="pcolors">${d.colors.map(c => `<button class="pc ${c === p.color ? "on" : ""}" data-c="${c}" style="background:${c}"></button>`).join("")}</div></div>
+          ${p.id === d.current ? `<span class="pill on">${esc(T("Profil actuel"))}</span>` : `<button class="primary" data-open>${esc(T("Ouvrir"))}</button>`}
+          ${p.id === "default" || p.id === d.current ? "" : `<button class="danger" data-del>${esc(T("Supprimer"))}</button>`}
+        </div>`).join("")}
+      </section>
+      <section class="card">
+        <h3>Nouveau profil</h3>
+        <div class="opt"><div><input id="newname" placeholder="Nom du profil (ex. Travail)" maxlength="30"></div>
+          <button class="primary" id="create">Créer et ouvrir</button></div>
+      </section>
+      <p class="help">${esc(T("Supprimer un profil efface toutes ses données. Le profil de base ne peut pas être supprimé."))}</p>
+    </div>`;
+  for (const row of document.querySelectorAll(".prof")) {
+    const id = row.dataset.id;
+    const inp = row.querySelector(".pname");
+    inp.onchange = () => act({ cmd: "profile-update", id, name: inp.value }).then(saved);
+    for (const b of row.querySelectorAll(".pc")) b.onclick = () => act({ cmd: "profile-update", id, color: b.dataset.c }).then(profiles);
+    const o = row.querySelector("[data-open]"); if (o) o.onclick = () => act({ cmd: "profile-open", id });
+    const del = row.querySelector("[data-del]");
+    if (del) confirmButton(del, T("Supprimer"), async () => {
+      const r = await act({ cmd: "profile-delete", id });
+      if (!r.ok) alert(T(await r.text()));
+      profiles();
+    });
+  }
+  $("#create").onclick = async () => {
+    await act({ cmd: "profile-create", name: $("#newname").value, open: true });
+    profiles();
+  };
+}
+
 // ---------- Liste de lecture ----------
 async function reading() {
   document.title = "Liste de lecture";
@@ -834,7 +887,7 @@ async function reading() {
 }
 
 window.refresh = () => { if (PAGE === "extensions") extensions(); else if (PAGE === "settings") settings(); else if (PAGE === "reading") reading(); };
-({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading })[PAGE]();
+({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading, profiles })[PAGE]();
 </script>
 </body>
 </html>

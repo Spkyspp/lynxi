@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "lynxeye";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://lynxeye.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -112,6 +112,11 @@ pub fn handler(
                 "history" => json_resp(json!(st.history)),
                 "tasks" => json_resp(st.tasks.clone()),
                 "reading" => json_resp(json!(st.reading)),
+                "profiles" => json_resp(json!({
+                    "list": crate::profiles::list(&crate::base_dir()),
+                    "current": crate::profiles::current(),
+                    "colors": crate::profiles::COLORS,
+                })),
                 "extensions" => {
                     let lang = crate::i18n::resolve(&st.settings.language);
                     let list: Vec<_> = crate::extensions::installed(&crate::extensions_dir(), &lang)
@@ -266,6 +271,32 @@ pub fn handler(
                         "reading-read" => st.set_read(&s("url"), a.get("read").and_then(|v| v.as_bool()).unwrap_or(true)),
                         "reading-remove" => st.remove_reading(&s("url")),
                         "reading-clear-read" => st.clear_read(),
+                        "profile-create" => {
+                            let p = crate::profiles::create(&crate::base_dir(), &s("name"), &s("color"));
+                            if a.get("open").and_then(|v| v.as_bool()) == Some(true) {
+                                let _ = crate::profiles::open(&p.id);
+                            }
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("profilechanged:0".into()));
+                        }
+                        "profile-update" => {
+                            let (name, color) = (s("name"), s("color"));
+                            crate::profiles::update(&crate::base_dir(), &s("id"), (!name.is_empty()).then_some(name.as_str()), (!color.is_empty()).then_some(color.as_str()));
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("profilechanged:0".into()));
+                        }
+                        "profile-delete" => {
+                            if let Err(e) = crate::profiles::delete(&crate::base_dir(), &s("id")) {
+                                return respond(400, "text/plain", e.into_bytes());
+                            }
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("profilechanged:0".into()));
+                        }
+                        "profile-open" => {
+                            if let Err(e) = crate::profiles::open(&s("id")) {
+                                return respond(500, "text/plain", e.into_bytes());
+                            }
+                        }
                         "reading-open" => {
                             let url = s("url");
                             drop(st);
