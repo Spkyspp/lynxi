@@ -2,6 +2,7 @@
 // Tout est enregistré en JSON dans %LOCALAPPDATA%\RustFox.
 
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -43,6 +44,54 @@ pub struct Settings {
     pub reader_size: u32,
     /// Onglets verticaux (dans une colonne à gauche).
     pub vertical_tabs: bool,
+
+    // ----- Vie privée -----
+    /// Protection contre le pistage de WebView2 : "strict", "balanced", "basic" ou "off".
+    pub tracking: String,
+    /// Bloquer les cookies tiers (redémarrage nécessaire).
+    pub block_third_party_cookies: bool,
+    /// Passer automatiquement les sites en HTTPS.
+    pub https_only: bool,
+    /// DNS sécurisé (DNS over HTTPS) : "off", "cloudflare", "quad9", "mullvad" ou "adguard" (redémarrage nécessaire).
+    pub doh: String,
+    /// Ne pas révéler l'adresse IP locale via WebRTC (redémarrage nécessaire).
+    pub webrtc_protect: bool,
+    /// Refuser automatiquement les bandeaux de cookies.
+    pub cookie_banners: bool,
+    /// Envoyer Global Privacy Control et Do Not Track.
+    pub gpc: bool,
+    /// Effacer cookies, cache et historique à la fermeture.
+    pub clear_on_exit: bool,
+    /// Autorisations données (ou refusées) aux sites : caméra, micro, position, notifications…
+    pub site_perms: Vec<SitePerm>,
+    /// Thème demandé aux sites : "auto", "light" ou "dark".
+    pub color_scheme: String,
+    /// Forcer le mode sombre sur tous les sites (redémarrage nécessaire).
+    pub force_dark: bool,
+}
+
+/// Choix de l'utilisateur pour une autorisation d'un site.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SitePerm {
+    pub origin: String,
+    pub kind: String,
+    pub allow: bool,
+}
+
+/// Statistiques du rapport de confidentialité.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Privacy {
+    /// Date de début des statistiques.
+    pub since: u64,
+    /// Pubs et traqueurs bloqués.
+    pub blocked: u64,
+    /// Bloqués par domaine.
+    pub hosts: HashMap<String, u64>,
+    /// Pages passées en HTTPS.
+    pub upgrades: u64,
+    /// Bandeaux de cookies refusés.
+    pub banners: u64,
 }
 
 impl Default for Settings {
@@ -65,6 +114,17 @@ impl Default for Settings {
             reader_theme: String::new(),
             reader_size: 20,
             vertical_tabs: false,
+            tracking: "strict".into(),
+            block_third_party_cookies: true,
+            https_only: true,
+            doh: "quad9".into(),
+            webrtc_protect: true,
+            cookie_banners: true,
+            gpc: true,
+            clear_on_exit: false,
+            site_perms: Vec::new(),
+            color_scheme: "auto".into(),
+            force_dark: false,
         }
     }
 }
@@ -135,6 +195,10 @@ pub struct Store {
     pub history: Vec<Visit>,
     pub downloads: Vec<Download>,
     next_download: u32,
+    pub privacy: Privacy,
+    privacy_dirty: bool,
+    /// Sites pour lesquels l'utilisateur a choisi de continuer en HTTP (jusqu'à la fermeture).
+    pub http_ok: HashSet<String>,
 }
 
 pub fn now() -> u64 {
@@ -168,7 +232,14 @@ impl Store {
             }
         }
         let next_download = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        let mut privacy: Privacy = load(&dir.join("privacy.json"));
+        if privacy.since == 0 {
+            privacy.since = now();
+        }
         Store {
+            privacy,
+            privacy_dirty: false,
+            http_ok: HashSet::new(),
             settings: load(&dir.join("settings.json")),
             bookmarks: load(&dir.join("bookmarks.json")),
             history: load(&dir.join("history.json")),
@@ -349,6 +420,55 @@ impl Store {
     pub fn clear_history(&mut self) {
         self.history.clear();
         self.save_history();
+    }
+
+    // ----- Vie privée -----
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn record_block(&mut self, host: &str) {
+        self.privacy.blocked += 1;
+        let key = crate::adblock::base_domain(host).to_string();
+        *self.privacy.hosts.entry(key).or_insert(0) += 1;
+        // On garde les 300 domaines les plus bloqués.
+        if self.privacy.hosts.len() > 400 {
+            let mut v: Vec<_> = self.privacy.hosts.drain().collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1));
+            v.truncate(300);
+            self.privacy.hosts = v.into_iter().collect();
+        }
+        self.privacy_dirty = true;
+    }
+    pub fn record_upgrade(&mut self) {
+        self.privacy.upgrades += 1;
+        self.privacy_dirty = true;
+    }
+    pub fn record_banner(&mut self) {
+        self.privacy.banners += 1;
+        self.privacy_dirty = true;
+    }
+    pub fn save_privacy(&mut self) {
+        if self.privacy_dirty {
+            self.privacy_dirty = false;
+            save(&self.dir.join("privacy.json"), &self.privacy);
+        }
+    }
+    pub fn reset_privacy(&mut self) {
+        self.privacy = Privacy { since: now(), ..Default::default() };
+        self.privacy_dirty = true;
+        self.save_privacy();
+    }
+
+    /// Décision enregistrée pour cette autorisation (None = demander).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn perm(&self, origin: &str, kind: &str) -> Option<bool> {
+        self.settings.site_perms.iter().find(|p| p.origin == origin && p.kind == kind).map(|p| p.allow)
+    }
+    pub fn set_perm(&mut self, origin: &str, kind: &str, allow: Option<bool>) {
+        self.settings.site_perms.retain(|p| !(p.origin == origin && p.kind == kind));
+        if let Some(allow) = allow {
+            self.settings.site_perms.push(SitePerm { origin: origin.into(), kind: kind.into(), allow });
+        }
+        self.save_settings();
     }
 
     // ----- Téléchargements -----

@@ -100,6 +100,19 @@
   .switch input { opacity: 0; width: 0; height: 0; }
   .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 12px; cursor: pointer; transition: .2s; }
   .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: .2s; }
+  /* Rapport de confidentialité */
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--c2); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 4px; }
+  .stat b { font-size: 30px; color: var(--acc); } .stat span { color: var(--muted); font-size: 13px; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 10px; background: var(--c4); color: var(--muted); }
+  .pill.on { background: var(--acc); color: var(--on-acc); font-weight: 600; }
+  .trk { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
+  .trk .hn { width: 220px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trk .tb { flex: 1; height: 8px; background: var(--c4); border-radius: 4px; overflow: hidden; }
+  .trk .tb div { height: 100%; background: var(--acc); border-radius: 4px; }
+  .trk .hc { width: 60px; text-align: end; color: var(--muted); font-size: 13px; }
+  .shieldline { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .shieldline b { color: var(--acc); }
   .switch input:checked + span { background: var(--acc); } .switch input:checked + span::before { transform: translateX(18px); }
 </style>
 </head>
@@ -158,6 +171,7 @@ async function newtab() {
           ${b.icon ? `<div class="ic" style="background:var(--c4)"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
           <div class="nm">${esc(b.title)}</div>
         </a>`).join("")}</div>
+      ${d.blocked ? `<a class="shieldline" href="${location.origin}/privacy">🛡 <span>${T("{0} pubs et traqueurs bloqués", `<b>${(d.blocked).toLocaleString(LANG)}</b>`)}</span></a>` : ""}
       <p class="hint">${d.bookmarks.length ? "" : esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici.")) + "<br>"}${esc(T("Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé"))}</p>
     </div>`;
   $("#f").onsubmit = (e) => {
@@ -449,7 +463,35 @@ async function settings() {
       </section>
 
       <section class="card">
-        <h3>Vie privée</h3>
+        <h3>Protection de la vie privée</h3>
+        <div class="opt"><div><b>Rapport de confidentialité</b><p>${esc(T("{0} pubs et traqueurs bloqués jusqu'ici.", (d.blocked || 0).toLocaleString(LANG)))}</p></div>
+          <a href="${location.origin}/privacy"><button>Voir le rapport</button></a></div>
+        <div class="opt"><div><b>Protection contre le pistage</b><p>Bloque les traqueurs qui te suivent de site en site. « Stricte » bloque le plus, mais quelques sites peuvent mal s'afficher.</p></div>
+          <select id="tracking">${[["strict", "Stricte"], ["balanced", "Équilibrée"], ["basic", "De base"], ["off", "Désactivée"]].map(([v, l]) => `<option value="${v}" ${v === st.tracking ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Bloquer les cookies tiers</b><p>Les cookies déposés par d'autres sites que celui que tu visites (pubs, réseaux sociaux) sont bloqués. Prend effet au prochain démarrage.</p></div>
+          ${sw("block_third_party_cookies")}</div>
+        <div class="opt"><div><b>HTTPS uniquement</b><p>Les pages s'ouvrent toujours en connexion sécurisée. Si un site ne le permet pas, RustFox te propose de continuer en HTTP.</p></div>
+          ${sw("https_only")}</div>
+        <div class="opt"><div><b>DNS sécurisé (DNS over HTTPS)</b><p>Chiffre les adresses des sites que tu visites : ton fournisseur d'accès ne les voit plus. Prend effet au prochain démarrage.</p></div>
+          <select id="doh">${d.doh.map(([v, l]) => `<option value="${v}" ${v === st.doh ? "selected" : ""}>${esc(T(l))}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Protéger mon adresse IP (WebRTC)</b><p>Empêche les sites de connaître l'adresse IP de ton réseau local, même derrière un VPN. Prend effet au prochain démarrage.</p></div>
+          ${sw("webrtc_protect")}</div>
+        <div class="opt"><div><b>Refuser les bandeaux de cookies</b><p>Clique automatiquement sur « Tout refuser » dans les bandeaux de consentement.</p></div>
+          ${sw("cookie_banners")}</div>
+        <div class="opt"><div><b>Global Privacy Control</b><p>Demande aux sites de ne pas vendre ni partager tes données (signal GPC et Do Not Track).</p></div>
+          ${sw("gpc")}</div>
+        <div class="opt"><div><b>Effacer les données à la fermeture</b><p>Cookies, cache et historique sont supprimés quand tu fermes RustFox. Tu seras déconnecté des sites. Les favoris et les mots de passe sont gardés.</p></div>
+          ${sw("clear_on_exit")}</div>
+      </section>
+
+      <section class="card">
+        <h3>Autorisations des sites</h3>
+        <div class="opt"><div><b>Caméra, micro, position, notifications…</b><p>RustFox te demande à chaque fois qu'un site veut y accéder, et retient ta réponse.</p>
+          <div id="perms" style="margin-top:8px"></div></div></div>
+      </section>
+
+      <section class="card">
+        <h3>Historique et données</h3>
         <div class="opt"><div><b>Historique et favoris</b><p>${esc(T("{0} pages dans l'historique, {1} favoris.", d.counts.history, d.counts.bookmarks))}</p></div>
           <a href="${location.origin}/history"><button>Gérer l'historique</button></a></div>
         <div class="opt"><div><b>Cookies et données des sites</b><p>Te déconnecte de tous les sites et vide le cache.</p></div>
@@ -485,11 +527,53 @@ async function settings() {
     b.onclick = () => act({ cmd: "allow-remove", value: h }).then(() => { b.remove(); saved(); });
     allow.appendChild(b);
   }
+  $("#tracking").onchange = (e) => act({ cmd: "set-tracking", value: e.target.value }).then(saved);
+  $("#doh").onchange = (e) => act({ cmd: "set-doh", value: e.target.value }).then(saved);
+  const PERM = { camera: "Caméra", microphone: "Micro", geolocation: "Position", notifications: "Notifications", clipboard: "Presse-papiers",
+    midi: "Appareils MIDI", downloads: "Téléchargements multiples", files: "Fichiers", fonts: "Polices", windows: "Fenêtres" };
+  const perms = $("#perms");
+  if (!st.site_perms.length) perms.innerHTML = `<p>${esc(T("Aucun site pour l'instant."))}</p>`;
+  for (const p of st.site_perms) {
+    const r = document.createElement("div"); r.className = "row";
+    r.innerHTML = `<div class="main"><span class="t">${esc(host(p.origin))}</span><span class="u">${esc(T(PERM[p.kind] || p.kind))} · ${esc(T(p.allow ? "Autorisé" : "Bloqué"))}</span></div><button class="x" title="${esc(T("Oublier"))}">✕</button>`;
+    r.querySelector("button").onclick = () => act({ cmd: "perm-remove", origin: p.origin, kind: p.kind }).then(() => { r.remove(); saved(); });
+    perms.appendChild(r);
+  }
   confirmButton($("#clearaf"), "Effacer les formulaires", async () => { await act({ cmd: "clear-autofill" }); $("#clearaf").textContent = "Formulaires effacés"; });
   confirmButton($("#clear"), "Effacer les données", async () => { await act({ cmd: "clear-data" }); $("#clear").textContent = "Données effacées"; });
 }
 
-({ newtab, history, bookmarks, downloads, settings, passwords })[PAGE]();
+// ---------- Rapport de confidentialité ----------
+async function privacy() {
+  document.title = "Rapport de confidentialité";
+  const d = await api("privacy");
+  const since = new Date(d.since * 1000).toLocaleDateString(LANG, { day: "numeric", month: "long", year: "numeric" });
+  const max = Math.max(1, ...d.hosts.map(h => h[1]));
+  const n = (v) => (v || 0).toLocaleString(LANG);
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Rapport de confidentialité</h2><button id="reset">Remettre à zéro</button></div>
+      <p class="hint" style="margin:-10px 0 18px">${esc(T("Depuis le {0}", since))}</p>
+      <div class="stats">
+        <div class="stat"><b>${n(d.blocked)}</b><span>pubs et traqueurs bloqués</span></div>
+        <div class="stat"><b>${n(d.upgrades)}</b><span>pages passées en HTTPS</span></div>
+        <div class="stat"><b>${n(d.banners)}</b><span>bandeaux de cookies refusés</span></div>
+      </div>
+      <section class="card">
+        <h3>Protections actives</h3>
+        ${d.protections.map(([l, on]) => `<div class="opt"><div>${esc(T(l.split(" : ")[0]))}${l.includes(" : ") ? " : " + esc(T(l.split(" : ")[1])) : ""}</div><span class="pill ${on ? "on" : ""}">${esc(T(on ? "Activée" : "Désactivée"))}</span></div>`).join("")}
+        <div class="opt"><div></div><a href="${location.origin}/settings"><button>Modifier les protections</button></a></div>
+      </section>
+      <section class="card">
+        <h3>Traqueurs les plus bloqués</h3>
+        ${d.hosts.length ? d.hosts.map(([h, c]) => `<div class="trk"><span class="hn">${esc(h)}</span><div class="tb"><div style="width:${(c / max * 100).toFixed(1)}%"></div></div><span class="hc">${n(c)}</span></div>`).join("")
+          : `<p class="hint">${esc(T("Rien n'a encore été bloqué."))}</p>`}
+      </section>
+    </div>`;
+  confirmButton($("#reset"), "Remettre à zéro", async () => { await act({ cmd: "privacy-reset" }); location.reload(); });
+}
+
+({ newtab, history, bookmarks, downloads, settings, passwords, privacy })[PAGE]();
 </script>
 </body>
 </html>

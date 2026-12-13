@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "rustfox";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://rustfox.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -95,9 +95,31 @@ pub fn handler(
                 "newtab" => {
                     let e = ENGINES.iter().find(|e| e.id == st.settings.engine).unwrap_or(&ENGINES[0]);
                     let bm: Vec<_> = st.bookmarks.iter().take(12).collect();
-                    json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm }))
+                    json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm, "blocked": st.privacy.blocked }))
                 }
                 "history" => json_resp(json!(st.history)),
+                "privacy" => {
+                    let mut hosts: Vec<_> = st.privacy.hosts.iter().collect();
+                    hosts.sort_by(|a, b| b.1.cmp(a.1));
+                    hosts.truncate(15);
+                    let s = &st.settings;
+                    let doh = crate::DOH.iter().find(|d| d.0 == s.doh).map(|d| d.1).unwrap_or("");
+                    json_resp(json!({
+                        "since": st.privacy.since, "blocked": st.privacy.blocked, "upgrades": st.privacy.upgrades,
+                        "banners": st.privacy.banners, "hosts": hosts,
+                        "protections": [
+                            ["Bloqueur de pubs et de traqueurs", s.adblock],
+                            [format!("Protection contre le pistage : {}", match s.tracking.as_str() { "balanced" => "Équilibrée", "basic" => "De base", "off" => "Désactivée", _ => "Stricte" }), s.tracking != "off"],
+                            ["Cookies tiers bloqués", s.block_third_party_cookies],
+                            ["HTTPS uniquement", s.https_only],
+                            [format!("DNS sécurisé : {doh}"), s.doh != "off"],
+                            ["Adresse IP protégée (WebRTC)", s.webrtc_protect],
+                            ["Bandeaux de cookies refusés automatiquement", s.cookie_banners],
+                            ["Global Privacy Control envoyé", s.gpc],
+                            ["Données effacées à la fermeture", s.clear_on_exit],
+                        ],
+                    }))
+                }
                 "passwords" => {
                     let v = vault.lock().unwrap();
                     let mut list: Vec<_> = v.logins.iter().collect();
@@ -118,6 +140,8 @@ pub fn handler(
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
                         "counts": { "history": st.history.len(), "bookmarks": st.bookmarks.len() },
+                        "doh": crate::DOH.iter().map(|d| json!([d.0, d.1])).collect::<Vec<_>>(),
+                        "blocked": st.privacy.blocked,
                     }))
                 }
                 "action" => {
@@ -192,6 +216,22 @@ pub fn handler(
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action("language:0".into()));
                         }
+                        "set-tracking" | "set-doh" | "set-scheme" => {
+                            let v = s("value");
+                            match s("cmd").as_str() {
+                                "set-tracking" if ["strict", "balanced", "basic", "off"].contains(&v.as_str()) => st.settings.tracking = v,
+                                "set-scheme" if ["auto", "light", "dark"].contains(&v.as_str()) => st.settings.color_scheme = v,
+                                "set-doh" if crate::DOH.iter().any(|d| d.0 == v) => st.settings.doh = v,
+                                _ => return respond(400, "text/plain", b"valeur inconnue".to_vec()),
+                            }
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("profile:0".into()));
+                        }
+                        "perm-remove" => {
+                            st.set_perm(&s("origin"), &s("kind"), None);
+                        }
+                        "privacy-reset" => st.reset_privacy(),
                         "set-sleep" => {
                             st.settings.sleep_minutes = n("value").min(240) as u32;
                             st.save_settings();
@@ -205,6 +245,13 @@ pub fn handler(
                                 "suggest" => st.settings.suggest = v,
                                 "bookmarks_bar" => st.settings.bookmarks_bar = v,
                                 "vertical_tabs" => st.settings.vertical_tabs = v,
+                                "block_third_party_cookies" => st.settings.block_third_party_cookies = v,
+                                "https_only" => st.settings.https_only = v,
+                                "webrtc_protect" => st.settings.webrtc_protect = v,
+                                "cookie_banners" => st.settings.cookie_banners = v,
+                                "gpc" => st.settings.gpc = v,
+                                "clear_on_exit" => st.settings.clear_on_exit = v,
+                                "force_dark" => st.settings.force_dark = v,
                                 "adblock" => st.settings.adblock = v,
                                 "passwords" => st.settings.passwords = v,
                                 "autofill" => st.settings.autofill = v,

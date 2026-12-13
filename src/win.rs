@@ -19,6 +19,92 @@ use wry::WebViewExtWindows;
 thread_local! {
     /// Téléchargements en cours, pour pouvoir les annuler.
     static OPERATIONS: RefCell<HashMap<u32, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
+    /// Autorisations en attente de la réponse de l'utilisateur.
+    static PERMS: RefCell<HashMap<u64, (ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
+}
+static NEXT_PERM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Réglages communs au profil : protection contre le pistage et thème des sites.
+pub fn apply_profile(view: &wry::WebView, tracking: &str, scheme: &str) {
+    unsafe {
+        let Ok(profile) = view.webview().cast::<ICoreWebView2_13>().and_then(|w| w.Profile()) else { return };
+        if let Ok(p3) = profile.cast::<ICoreWebView2Profile3>() {
+            let level = match tracking {
+                "off" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
+                "basic" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC,
+                "balanced" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+                _ => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
+            };
+            let _ = p3.SetPreferredTrackingPreventionLevel(level);
+        }
+        let scheme = match scheme {
+            "light" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+            "dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+            _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+        };
+        let _ = profile.SetPreferredColorScheme(scheme);
+    }
+}
+
+/// Répond à une autorisation demandée par un site.
+pub fn answer_permission(id: u64, allow: bool) {
+    if let Some((args, deferral)) = PERMS.with(|p| p.borrow_mut().remove(&id)) {
+        unsafe {
+            let state = if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+            let _ = args.SetState(state);
+            let _ = deferral.Complete();
+        }
+    }
+}
+
+/// Caméra, micro, position, notifications… : RustFox demande à l'utilisateur et retient son choix par site.
+fn setup_permissions(
+    view: &wry::WebView,
+    tab: u32,
+    proxy: EventLoopProxy<UserEvent>,
+    store: Arc<Mutex<Store>>,
+) -> windows_core::Result<()> {
+    let wv = view.webview();
+    let mut token = 0i64;
+    unsafe {
+        wv.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut kind)?;
+                let kind = match kind {
+                    COREWEBVIEW2_PERMISSION_KIND_CAMERA => "camera",
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => "microphone",
+                    COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => "geolocation",
+                    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => "notifications",
+                    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "clipboard",
+                    COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => "midi",
+                    COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => "downloads",
+                    COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => "files",
+                    COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => "fonts",
+                    COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => "windows",
+                    _ => return Ok(()), // autres : comportement par défaut de WebView2
+                };
+                let Some(origin) = crate::passwords::origin_of(&pwstr(|u| args.Uri(u))) else { return Ok(()) };
+                // RustFox retient lui-même les choix (WebView2 ne doit pas les enregistrer en plus).
+                if let Ok(a3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                    let _ = a3.SetSavesInProfile(false);
+                }
+                let saved = store.lock().unwrap().perm(&origin, kind);
+                if let Some(allow) = saved {
+                    args.SetState(if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })?;
+                    return Ok(());
+                }
+                let deferral = args.GetDeferral()?;
+                let id = NEXT_PERM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                PERMS.with(|p| p.borrow_mut().insert(id, (args.clone(), deferral)));
+                let _ = proxy.send_event(UserEvent::Permission(tab, id, origin, kind.to_string()));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
 }
 
 pub fn cancel_download(id: u32) -> bool {
@@ -91,6 +177,34 @@ pub fn setup(
             )?;
         }
 
+        // Protection contre le pistage (niveau choisi dans les paramètres) et thème clair/sombre des sites.
+        let (level, scheme) = {
+            let st = store.lock().unwrap();
+            (st.settings.tracking.clone(), st.settings.color_scheme.clone())
+        };
+        apply_profile(view, &level, &scheme);
+
+        // Fin de navigation : sert à proposer HTTP quand un site ne répond pas en HTTPS.
+        let p = proxy.clone();
+        let mut tn = 0i64;
+        wv.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut ok = BOOL::default();
+                    args.IsSuccess(&mut ok)?;
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                    let _ = args.WebErrorStatus(&mut status);
+                    let cancelled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+                        || status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED
+                        || status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED;
+                    let _ = p.send_event(UserEvent::NavDone(tab, ok.as_bool(), !ok.as_bool() && cancelled));
+                }
+                Ok(())
+            })),
+            &mut tn,
+        )?;
+
+        setup_permissions(view, tab, proxy.clone(), store.clone())?;
         setup_adblock(view, tab, proxy.clone(), store.clone())?;
 
         // Téléchargements.
@@ -249,6 +363,7 @@ fn setup_adblock(
     let env = view.environment();
     let blocked = Rc::new(Cell::new(0u32));
     let main_nav = Rc::new(RefCell::new(String::new()));
+    let gpc = store.lock().unwrap().settings.gpc;
     unsafe {
         for ctx in [
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
@@ -285,9 +400,17 @@ fn setup_adblock(
         wv.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
                 let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
-                let uri = pwstr(|u| args.Request()?.Uri(u));
+                let request = args.Request()?;
+                let uri = pwstr(|u| request.Uri(u));
                 if !uri.starts_with("http") {
                     return Ok(());
+                }
+                // Global Privacy Control et Do Not Track : « ne vendez pas et ne partagez pas mes données ».
+                if gpc {
+                    if let Ok(h) = request.Headers() {
+                        let _ = h.SetHeader(w!("Sec-GPC"), w!("1"));
+                        let _ = h.SetHeader(w!("DNT"), w!("1"));
+                    }
                 }
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut ctx)?;
@@ -299,8 +422,12 @@ fn setup_adblock(
                 if adblock::same_site(&host, &top_host) || !adblock::is_blocked(&host) {
                     return Ok(());
                 }
-                if !store.lock().unwrap().adblock_on(&top_host) {
-                    return Ok(());
+                {
+                    let mut st = store.lock().unwrap();
+                    if !st.adblock_on(&top_host) {
+                        return Ok(());
+                    }
+                    st.record_block(&host);
                 }
                 let resp = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
                 args.SetResponse(&resp)?;

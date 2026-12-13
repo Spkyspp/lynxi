@@ -170,7 +170,7 @@ const PW_JS: &str = r#"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -192,6 +192,9 @@ pub enum UserEvent {
     Screenshot(Result<String, String>), // capture d'écran enregistrée (chemin) ou erreur
     Reader(String),              // résultat du mode lecture : "open", "closed" ou "none"
     Audio(u32, bool),            // l'onglet joue du son (ou plus)
+    Upgrade(u32, String, String), // passage en HTTPS : (onglet, adresse http, adresse https)
+    NavDone(u32, bool, bool),    // fin de navigation : (onglet, réussie, annulée)
+    Permission(u32, u64, String, String), // un site demande une autorisation : (onglet, id, origine, type)
 }
 
 /// Fenêtre surgissante (menu ⋮, menu d'un onglet, recherche d'onglets…).
@@ -241,6 +244,8 @@ struct Tab {
     group: Option<u32>,
     muted: bool,
     audible: bool,
+    /// Adresse http d'origine si la page a été passée en HTTPS (pour proposer de revenir en HTTP).
+    upgraded: Option<String>,
 }
 
 /// Fenêtre + conteneur où sont placées les webviews.
@@ -278,6 +283,12 @@ struct App {
     find_open: bool,
     fullscreen: bool,
     page_fullscreen: bool,
+    /// Options du moteur (fixées au démarrage).
+    engine_args: String,
+    /// Script de vie privée injecté dans les pages.
+    privacy_js: String,
+    /// Autorisation en attente de réponse (identifiant, site, type).
+    pending_perm: Option<(u64, String, String)>,
     popup: Option<Popup>,
     /// Dernière fenêtre surgissante fermée (pour qu'un clic sur son bouton ne la rouvre pas aussitôt).
     popup_closed: (String, Instant),
@@ -289,7 +300,6 @@ struct App {
     sidebar: Option<WebView>,
     /// Sens de redimensionnement sous le pointeur (bordure de la fenêtre).
     resize_dir: Option<ResizeDirection>,
-    eco: bool,
     next_tick: Instant,
     /// Onglets fermés récemment (adresse, titre, position) pour Ctrl+Maj+T.
     closed: Vec<(String, String, usize)>,
@@ -312,29 +322,131 @@ struct App {
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
-fn with_engine_options(builder: WebViewBuilder, eco: bool) -> WebViewBuilder {
+/// Serveurs de DNS sécurisé proposés.
+pub const DOH: &[(&str, &str, &str)] = &[
+    ("off", "Désactivé (DNS de ta connexion)", ""),
+    ("quad9", "Quad9 (Suisse, sans journal)", "https://dns.quad9.net/dns-query"),
+    ("cloudflare", "Cloudflare (1.1.1.1)", "https://cloudflare-dns.com/dns-query"),
+    ("mullvad", "Mullvad (Suède, sans journal)", "https://dns.mullvad.net/dns-query"),
+    ("adguard", "AdGuard (bloque aussi les pubs)", "https://dns.adguard-dns.com/dns-query"),
+];
+
+/// Options du moteur WebView2, fixées au démarrage (toutes les vues doivent avoir les mêmes).
+fn engine_args(st: &store::Settings) -> String {
+    // Fonctions inutiles coupées : mini-menu Edge, SmartScreen, Cast, traduction, processus de réserve…
+    let disable = vec![
+        "msWebOOUI", "msPdfOOUI", "msSmartScreenProtection", "MediaRouter", "OptimizationHints",
+        "SpareRendererForSitePerProcess", "Translate", "msEdgeTranslate", "InterestFeedContentSuggestions",
+    ];
+    let mut enable: Vec<String> = Vec::new();
+    let mut args = String::from(
+        "--disable-background-networking --disable-component-update --disable-domain-reliability \
+         --disable-sync --no-pings --disable-breakpad --metrics-recording-only",
+    );
+    if st.eco {
+        // Moins de processus de rendu : les onglets d'un même site partagent le leur.
+        args.push_str(" --process-per-site --renderer-process-limit=4");
+    }
+    if st.webrtc_protect {
+        // WebRTC n'utilise que l'interface publique : l'adresse IP locale n'est pas révélée.
+        args.push_str(" --force-webrtc-ip-handling-policy=default_public_interface_only");
+    }
+    if st.block_third_party_cookies {
+        args.push_str(" --test-third-party-cookie-phaseout");
+        enable.push("ThirdPartyStoragePartitioning".into());
+    }
+    if let Some((_, _, url)) = DOH.iter().find(|d| d.0 == st.doh && !d.2.is_empty()) {
+        let enc: String = url.chars().map(|c| match c { ':' => "%3A".into(), '/' => "%2F".into(), c => c.to_string() }).collect();
+        enable.push(format!("DnsOverHttps:Fallback/true/Templates/{enc}"));
+    }
+    if st.force_dark {
+        enable.push("WebContentsForceDark".into());
+    }
+    args.push_str(&format!(" --disable-features={}", disable.join(",")));
+    if !enable.is_empty() {
+        args.push_str(&format!(" --enable-features={}", enable.join(",")));
+    }
+    args
+}
+
+fn with_engine_options<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBuilder<'a> {
     #[cfg(windows)]
     {
         use wry::WebViewBuilderExtWindows;
-        // Fonctions inutiles coupées : mini-menu Edge, SmartScreen, Cast, traduction, processus de réserve…
-        let mut args = String::from(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,MediaRouter,OptimizationHints,\
-             SpareRendererForSitePerProcess,Translate,msEdgeTranslate \
-             --disable-background-networking --disable-component-update --disable-domain-reliability \
-             --disable-sync --no-pings",
-        );
-        if eco {
-            // Moins de processus de rendu : les onglets d'un même site partagent le leur.
-            args.push_str(" --process-per-site --renderer-process-limit=4");
-        }
         builder.with_additional_browser_args(args)
     }
     #[cfg(not(windows))]
     {
-        let _ = eco;
+        let _ = args;
         builder
     }
 }
+
+/// Adresse locale (pas de passage forcé en HTTPS).
+fn is_local_host(url: &str) -> bool {
+    let rest = url.split_once("://").map(|x| x.1).unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    if host.starts_with('[') || host.contains(':') {
+        return true; // IPv6 ou port explicite
+    }
+    let h = host.to_ascii_lowercase();
+    h.is_empty()
+        || h == "localhost"
+        || [".localhost", ".local", ".lan", ".home", ".internal", ".test", ".arpa"].iter().any(|s| h.ends_with(s))
+        || !h.contains('.')
+        || h.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// Script injecté pour la vie privée : Global Privacy Control et refus des bandeaux de cookies.
+fn privacy_js(st: &store::Settings) -> String {
+    let mut js = String::new();
+    if st.gpc {
+        js.push_str(r#"try { Object.defineProperty(Navigator.prototype, "globalPrivacyControl", { get: () => true, configurable: true });
+  Object.defineProperty(Navigator.prototype, "doNotTrack", { get: () => "1", configurable: true }); } catch (e) {}
+"#);
+    }
+    if st.cookie_banners {
+        js.push_str(COOKIE_JS);
+    }
+    js
+}
+
+/// Refuse les bandeaux de cookies : boutons des outils de consentement connus, puis boutons « Tout refuser ».
+const COOKIE_JS: &str = r##"(() => {
+  if (window.__rfCk || !location.protocol.startsWith("http")) return; window.__rfCk = 1;
+  const SEL = ["#onetrust-reject-all-handler", "#didomi-notice-disagree-button", ".didomi-continue-without-agreeing",
+    "#CybotCookiebotDialogBodyButtonDecline", "#CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll",
+    ".qc-cmp2-summary-buttons button[mode=secondary]", "#axeptio_btn_dismiss", "#truste-consent-required",
+    "button.sp_choice_type_REJECT_ALL", ".cm-btn-decline", ".cmplz-deny", ".cky-btn-reject", ".osano-cm-denyAll",
+    "#tarteaucitronAllDenied2", ".fc-cta-do-not-consent", "[data-testid=uc-deny-all-button]", "#sd-cmp button[data-action=reject]",
+    ".iubenda-cs-reject-btn", "#cookiescript_reject", ".cc-deny", ".js-cookie-consent-reject", "#onetrust-pc-btn-handler ~ #onetrust-reject-all-handler"];
+  const WORDS = /^(tout refuser|refuser tout|tout rejeter|rejeter tout|refuser|refuser et fermer|continuer sans accepter|reject all|reject|decline all|decline|deny all|deny|refuse all|only necessary|necessary only|use necessary cookies only|accept only essential|nur notwendige|alle ablehnen|ablehnen|rechazar todo|rechazar|rifiuta tutto|rifiuta|rejeitar tudo|rejeitar|recusar|отклонить все|отклонить|全部拒绝|拒绝|すべて拒否|拒否|رفض الكل|رفض|uniquement les cookies nécessaires|seulement les cookies nécessaires|cookies nécessaires uniquement)$/i;
+  const ZONE = /cookie|consent|gdpr|rgpd|cmp|privacy|didomi|onetrust|banner|tarteaucitron|axeptio|sp_message|usercentrics/i;
+  let done = false, tries = 0;
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const click = (el) => { done = true; el.click(); try { window.ipc && window.ipc.postMessage("key:banner"); } catch (e) {} };
+  const zoneOf = (el) => { for (let p = el, i = 0; p && i < 12; p = p.parentElement, i++) if (ZONE.test((p.id || "") + " " + (typeof p.className === "string" ? p.className : "") + " " + (p.getAttribute && (p.getAttribute("aria-label") || "")))) return true; return false; };
+  const scan = (root) => {
+    for (const s of SEL) { const el = root.querySelector(s); if (el && visible(el)) { click(el); return true; } }
+    for (const el of root.querySelectorAll("button, [role=button], a.button, a[class*=btn], input[type=button], input[type=submit]")) {
+      const t = (el.innerText || el.value || "").trim().replace(/\s+/g, " ");
+      if (t.length < 40 && WORDS.test(t) && visible(el) && zoneOf(el)) { click(el); return true; }
+    }
+    for (const host of root.querySelectorAll("#usercentrics-root, #cmpwrapper, [id*=consent]")) if (host.shadowRoot && scan(host.shadowRoot)) return true;
+    return false;
+  };
+  const run = () => { if (done || tries++ > 40) { obs && obs.disconnect(); return; } scan(document); };
+  let obs = null, timer = 0;
+  const start = () => {
+    run();
+    obs = new MutationObserver(() => { if (!timer) timer = setTimeout(() => { timer = 0; run(); }, 400); });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+    setTimeout(() => obs && obs.disconnect(), 15000);
+  };
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", start); else start();
+})();
+"##;
 
 fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -377,8 +489,13 @@ fn main() -> wry::Result<()> {
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
     let vault = Arc::new(Mutex::new(Vault::open(dir.join("profil"))));
 
+    // « Effacer à la fermeture » : cookies, cache et données des sites sont supprimés au démarrage suivant.
+    if store.lock().unwrap().settings.clear_on_exit {
+        wipe_web_data(&dir);
+    }
+    let engine_args = engine_args(&store.lock().unwrap().settings);
+    let privacy_script = privacy_js(&store.lock().unwrap().settings);
     let mut context = WebContext::new(Some(dir));
-    let eco = store.lock().unwrap().settings.eco;
     let lang = i18n::resolve(&store.lock().unwrap().settings.language);
     let head = theme::head(&store.lock().unwrap().settings);
     {
@@ -388,7 +505,7 @@ fn main() -> wry::Result<()> {
 
     let p = proxy.clone();
     let toolbar = host.build(
-        with_engine_options(WebViewBuilder::new_with_web_context(&mut context), eco)
+        with_engine_options(WebViewBuilder::new_with_web_context(&mut context), &engine_args)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
             .with_html(toolbar_html(&head))
             .with_background_color({
@@ -416,6 +533,9 @@ fn main() -> wry::Result<()> {
         find_open: false,
         fullscreen: false,
         page_fullscreen: false,
+        engine_args: engine_args.clone(),
+        privacy_js: privacy_script,
+        pending_perm: None,
         popup: None,
         popup_closed: (String::new(), Instant::now()),
         groups: Vec::new(),
@@ -423,7 +543,6 @@ fn main() -> wry::Result<()> {
         split: None,
         sidebar: None,
         resize_dir: None,
-        eco,
         next_tick: Instant::now() + Duration::from_secs(30),
         closed: Vec::new(),
         suggest_view: None,
@@ -468,6 +587,7 @@ fn main() -> wry::Result<()> {
         if Instant::now() >= app.next_tick {
             app.next_tick = Instant::now() + Duration::from_secs(30);
             app.sleep_tick();
+            app.store.lock().unwrap().save_privacy();
         }
         *control_flow = ControlFlow::WaitUntil(app.next_tick);
         let exit = match event {
@@ -500,10 +620,31 @@ fn main() -> wry::Result<()> {
         };
         if exit {
             app.save_session();
-            app.store.lock().unwrap().save_history();
+            let mut st = app.store.lock().unwrap();
+            st.save_history();
+            st.save_privacy();
+            if st.settings.clear_on_exit {
+                st.clear_history();
+                st.clear_finished_downloads();
+            }
+            drop(st);
             *control_flow = ControlFlow::Exit;
         }
     });
+}
+
+/// Supprime les données des sites (cookies, cache, stockage) en gardant le profil RustFox.
+fn wipe_web_data(dir: &std::path::Path) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            if name == "profil" || name == "extensions" {
+                continue;
+            }
+            let p = e.path();
+            let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        }
+    }
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -673,7 +814,7 @@ impl App {
         self.next_id += 1;
         let tab = Tab {
             id, view: None, icon: String::new(), blocked: 0, title, url, private, zoom: 1.0, loading: false,
-            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false,
+            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, upgraded: None,
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
@@ -693,7 +834,7 @@ impl App {
         } else {
             WebViewBuilder::new_with_web_context(&mut self.context)
         };
-        let mut builder = with_engine_options(base, self.eco)
+        let mut builder = with_engine_options(base, &self.engine_args)
             .with_bounds(bounds)
             .with_url(&target)
             .with_visible(false)
@@ -701,6 +842,25 @@ impl App {
             .with_devtools(true)
             .with_initialization_script(KEYS_JS)
             .with_initialization_script(PW_JS)
+            .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
+            .with_navigation_handler({
+                let (st, px) = (self.store.clone(), self.proxy.clone());
+                move |url| {
+                    // Mode HTTPS uniquement : http:// devient https:// (sauf adresses locales et exceptions).
+                    if let Some(rest) = url.strip_prefix("http://") {
+                        if !is_local_host(&url) {
+                            let host = adblock::host_of(&url);
+                            let s = st.lock().unwrap();
+                            if s.settings.https_only && !s.http_ok.contains(&host) {
+                                drop(s);
+                                let _ = px.send_event(UserEvent::Upgrade(id, url.clone(), format!("https://{rest}")));
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                }
+            })
             .with_ipc_handler(move |req| {
                 let body = req.body();
                 if let Some(prefs) = body.strip_prefix("key:readerprefs:") {
@@ -981,6 +1141,7 @@ impl App {
 
     /// Affiche un message dans la barre d'information. `ttl` : fermeture automatique (secondes).
     fn show_info(&mut self, text: String, buttons: Vec<(String, String, bool)>, ttl: Option<u64>) {
+        self.answer_perm(None);
         self.info_seq += 1;
         let id = self.info_seq;
         self.info = Some(Info { id, text, buttons });
@@ -995,7 +1156,20 @@ impl App {
         self.sync();
     }
 
+    /// Répond à l'autorisation en attente (None : refus sans mémoriser).
+    fn answer_perm(&mut self, allow: Option<bool>) {
+        let Some((req, origin, kind)) = self.pending_perm.take() else { return };
+        #[cfg(windows)]
+        win::answer_permission(req, allow.unwrap_or(false));
+        #[cfg(not(windows))]
+        let _ = req;
+        if allow.is_some() {
+            self.store.lock().unwrap().set_perm(&origin, &kind, allow);
+        }
+    }
+
     fn close_info(&mut self) {
+        self.answer_perm(None);
         if self.info.take().is_some() {
             self.layout();
             self.sync();
@@ -1163,7 +1337,7 @@ impl App {
         if self.suggest_view.is_none() {
             let p = self.proxy.clone();
             let html = include_str!("suggest.html").replace("{{I18N}}", &self.head());
-            let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
+            let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
                 .with_bounds(bounds)
                 .with_html(html)
                 .with_focused(false)
@@ -1235,7 +1409,7 @@ impl App {
         let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
         let x = x.min(size.width - w - 4.0).max(0.0);
         let p = self.proxy.clone();
-        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
+        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(x, y, w, h))
             .with_html(html)
             .with_focused(true)
@@ -1381,7 +1555,7 @@ impl App {
         let p = self.proxy.clone();
         let html = include_str!("sidebar.html").replace("{{I18N}}", &self.head()).replace("{{KEYS}}", KEYS_JS);
         let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
-        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
+        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(0.0, TABS_H + NAV_H, SIDEBAR_W, 400.0))
             .with_html(html)
             .with_background_color((r, g, b, 255))
@@ -1673,6 +1847,10 @@ impl App {
                     }
                     return false;
                 }
+                if cmd == "banner" {
+                    self.store.lock().unwrap().record_banner();
+                    return false;
+                }
                 if cmd == "focused" {
                     // Écran partagé : le côté cliqué devient l'onglet actif.
                     if id != self.active && self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
@@ -1807,6 +1985,56 @@ impl App {
                 }
             }
             UserEvent::Action(a) => self.page_action(&a),
+            UserEvent::Upgrade(id, http, https) => {
+                self.store.lock().unwrap().record_upgrade();
+                if let Some(t) = self.tab_mut(id) {
+                    t.upgraded = Some(http);
+                    t.url = https.clone();
+                    if let Some(v) = &t.view { let _ = v.load_url(&https); }
+                }
+            }
+            UserEvent::NavDone(id, ok, cancelled) => {
+                if cancelled {
+                    return false;
+                }
+                let http = self.tab_mut(id).and_then(|t| t.upgraded.take());
+                if let (false, Some(http)) = (ok, http) {
+                    // Le site ne répond pas en HTTPS : on propose de continuer en HTTP.
+                    if id == self.active {
+                        let host = adblock::host_of(&http);
+                        let text = self.tr("{0} ne prend pas en charge une connexion sécurisée (HTTPS).", &[&host]);
+                        let buttons = vec![(self.tr("Continuer en HTTP", &[]), format!("httpcontinue:{id}|{http}"), false)];
+                        self.show_info(text, buttons, None);
+                    }
+                }
+            }
+            UserEvent::Permission(id, req, origin, kind) => {
+                let what = match kind.as_str() {
+                    "camera" => "ta caméra",
+                    "microphone" => "ton micro",
+                    "geolocation" => "ta position",
+                    "notifications" => "t'envoyer des notifications",
+                    "clipboard" => "lire ton presse-papiers",
+                    "midi" => "tes appareils MIDI",
+                    "downloads" => "télécharger plusieurs fichiers",
+                    "files" => "modifier des fichiers",
+                    "fonts" => "tes polices installées",
+                    "windows" => "gérer les fenêtres",
+                    _ => "une autorisation",
+                };
+                let host = origin.split("://").nth(1).unwrap_or(&origin).to_string();
+                let what = self.tr(what, &[]);
+                let text = self.tr("{0} demande l'accès à {1}.", &[&host, &what]);
+                let buttons = vec![
+                    (self.tr("Autoriser", &[]), format!("permallow:{req}"), true),
+                    (self.tr("Bloquer", &[]), format!("permdeny:{req}"), false),
+                ];
+                self.show_info(text, buttons, None);
+                self.pending_perm = Some((req, origin, kind));
+                if id != self.active {
+                    self.select(id);
+                }
+            }
             UserEvent::Audio(id, on) => {
                 if let Some(t) = self.tab_mut(id) { t.audible = on; }
                 self.sync();
@@ -1988,6 +2216,22 @@ impl App {
                 self.pending_pw = None;
                 self.close_info();
             }
+            "permallow" | "permdeny" => {
+                if self.pending_perm.as_ref().map(|p| p.0.to_string()) == Some(arg.to_string()) {
+                    self.answer_perm(Some(name == "permallow"));
+                }
+                self.close_info();
+            }
+            "httpcontinue" => {
+                if let Some((id, http)) = arg.split_once('|').and_then(|(i, u)| Some((i.parse::<u32>().ok()?, u.to_string()))) {
+                    if http.starts_with("http://") {
+                        self.store.lock().unwrap().http_ok.insert(adblock::host_of(&http));
+                        if let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) { let _ = v.load_url(&http); }
+                    }
+                }
+                self.close_info();
+            }
+            "privacy" => self.open_internal("privacy"),
             "pwsave" => {
                 if let Some((o, u, p)) = self.pending_pw.take() {
                     self.vault.lock().unwrap().upsert(&o, &u, &p);
@@ -2058,7 +2302,22 @@ impl App {
                 }
                 return;
             }
+            "profile" => {
+                // Protection contre le pistage et thème des sites : appliqués tout de suite.
+                #[cfg(windows)]
+                {
+                    let (level, scheme) = {
+                        let st = self.store.lock().unwrap();
+                        (st.settings.tracking.clone(), st.settings.color_scheme.clone())
+                    };
+                    for t in &self.tabs {
+                        if let Some(v) = &t.view { win::apply_profile(v, &level, &scheme); }
+                    }
+                }
+                return;
+            }
             "refresh" => {
+                self.privacy_js = privacy_js(&self.store.lock().unwrap().settings);
                 self.bar_sent.set(0);
                 self.ensure_sidebar();
                 self.layout();
@@ -2232,6 +2491,30 @@ fn toolbar_html(head: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adresses_locales() {
+        assert!(is_local_host("http://localhost/x"));
+        assert!(is_local_host("http://192.168.1.1/"));
+        assert!(is_local_host("http://example.com:8080/"));
+        assert!(is_local_host("http://nas.local/"));
+        assert!(is_local_host("http://rustfox.localhost/settings"));
+        assert!(is_local_host("http://router/"));
+        assert!(!is_local_host("http://example.com/page"));
+        assert!(!is_local_host("http://user@www.wikipedia.org/"));
+    }
+
+    #[test]
+    fn options_du_moteur() {
+        let mut s = store::Settings::default();
+        let a = engine_args(&s);
+        assert!(a.contains("--force-webrtc-ip-handling-policy=default_public_interface_only"));
+        assert!(a.contains("DnsOverHttps:Fallback/true/Templates/https%3A%2F%2Fdns.quad9.net%2Fdns-query"));
+        assert_eq!(a.matches("--enable-features=").count(), 1);
+        s.doh = "off".into();
+        s.block_third_party_cookies = false;
+        assert!(!engine_args(&s).contains("--enable-features"));
+    }
 
     #[test]
     fn adresses_et_recherches() {
