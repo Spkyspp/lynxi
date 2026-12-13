@@ -88,6 +88,7 @@
   #url::placeholder { color: var(--muted); }
   #bar button { width: 28px; height: 28px; }
   #star.on { color: var(--fox); } #star.on svg { fill: var(--fox); }
+  #readlater.on { color: var(--acc); }
   #zoom { width: auto !important; height: 24px; padding: 0 8px; white-space: nowrap; border-radius: 12px; background: var(--hover); font-size: 12px; display: none; }
   #zoom.show { display: grid; }
   select { -webkit-appearance: none; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--fg) 50%), linear-gradient(135deg, var(--fg) 50%, transparent 50%); background-position: calc(100% - 12px) 50%, calc(100% - 8px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; height: 26px; border: 0; border-radius: 4px; padding: 0 22px 0 8px;
@@ -166,6 +167,7 @@
       <button id="zoom" title="Réinitialiser le zoom (Ctrl+0)">100 %</button>
       <button id="reader" title="Mode lecture (F9)"><svg viewBox="0 0 16 16"><path d="M2 3.5h4.5A1.5 1.5 0 0 1 8 5v8a1.5 1.5 0 0 0-1.5-1.5H2zM14 3.5H9.5A1.5 1.5 0 0 0 8 5v8a1.5 1.5 0 0 1 1.5-1.5H14z"/></svg></button>
       <button id="shield" title="Bloqueur de pubs"><svg viewBox="0 0 16 16"><path d="M8 1.8l5 1.8v4c0 3.2-2.2 5.6-5 6.6-2.8-1-5-3.4-5-6.6v-4z"/></svg><span class="n"></span></button>
+      <button id="readlater" title="Ajouter à la liste de lecture"><svg viewBox="0 0 16 16"><path d="M3.5 2.5h9v11L8 10.8l-4.5 2.7z"/><path d="M8 5v4M6 7h4"/></svg></button>
       <button id="star" title="Ajouter aux favoris (Ctrl+D)"><svg viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg></button>
       <select id="engine" title="Moteur de recherche">{{ENGINES}}</select>
     </div>
@@ -226,6 +228,7 @@ $("bmitems").addEventListener("auxclick", (e) => e.preventDefault());
 document.querySelector("#info .x").onclick = () => send("infoclose");
 document.querySelector("#info .btns").onclick = (e) => { const b = e.target.closest("button"); if (b) send(b.dataset.cmd); };
 $("star").onclick = () => send("star");
+$("readlater").onclick = () => send("readlater");
 $("zoom").onclick = () => send("zoomreset");
 $("shield").onclick = () => send("adblocksite");
 $("reader").onclick = () => send("reader");
@@ -409,6 +412,9 @@ function render(s) {
   $("reload").innerHTML = s.loading ? ICON_STOP : ICON_RELOAD;
   $("reload").title = s.loading ? "Arrêter le chargement" : "Actualiser (F5)";
   $("star").classList.toggle("on", s.star);
+  $("readlater").classList.toggle("on", s.reading);
+  $("readlater").disabled = !s.web;
+  $("readlater").title = s.reading ? T("Retirer de la liste de lecture") : T("Ajouter à la liste de lecture");
   $("star").disabled = !s.web;
   $("star").title = s.star ? "Retirer des favoris (Ctrl+D)" : "Ajouter aux favoris (Ctrl+D)";
   $("reader").style.display = s.web ? "" : "none";

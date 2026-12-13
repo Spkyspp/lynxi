@@ -80,6 +80,22 @@ pub struct Settings {
     pub sync_dir: String,
     /// Date de la dernière synchronisation réussie.
     pub sync_last: u64,
+    /// Afficher la barre du panneau latéral (à droite).
+    pub panel_bar: bool,
+    /// Sites du panneau latéral.
+    pub panels: Vec<PanelSite>,
+    /// Largeur du panneau ouvert.
+    pub panel_width: f64,
+}
+
+/// Site gardé dans le panneau latéral (Discord, Spotify…).
+#[derive(Serialize, Deserialize, Clone)]
+pub struct PanelSite {
+    pub id: u32,
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon: String,
 }
 
 /// Choix de l'utilisateur pour une autorisation d'un site.
@@ -143,8 +159,32 @@ impl Default for Settings {
             shortcuts: HashMap::new(),
             sync_dir: String::new(),
             sync_last: 0,
+            panel_bar: true,
+            panels: [
+                ("https://chatgpt.com/", "ChatGPT"),
+                ("https://discord.com/app", "Discord"),
+                ("https://open.spotify.com/", "Spotify"),
+                ("https://web.whatsapp.com/", "WhatsApp"),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, (u, t))| PanelSite { id: i as u32 + 1, url: u.to_string(), title: t.to_string(), icon: String::new() })
+            .collect(),
+            panel_width: 420.0,
         }
     }
+}
+
+/// Article gardé dans la liste de lecture.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ReadingItem {
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon: String,
+    pub time: u64,
+    #[serde(default)]
+    pub read: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -227,6 +267,8 @@ pub struct Store {
     pub removed_bookmarks: Vec<(String, u64)>,
     /// État de la synchronisation (affiché dans les paramètres).
     pub sync_status: String,
+    /// Liste de lecture.
+    pub reading: Vec<ReadingItem>,
 }
 
 pub fn now() -> u64 {
@@ -273,6 +315,7 @@ impl Store {
             tasks: serde_json::Value::Null,
             removed_bookmarks: load(&dir.join("bookmarks-removed.json")),
             sync_status: String::new(),
+            reading: load(&dir.join("reading.json")),
             settings: load(&dir.join("settings.json")),
             bookmarks: load(&dir.join("bookmarks.json")),
             history: load(&dir.join("history.json")),
@@ -360,6 +403,42 @@ impl Store {
     }
 
     // ----- Favoris -----
+
+    // ----- Liste de lecture -----
+
+    pub fn in_reading(&self, url: &str) -> bool {
+        self.reading.iter().any(|r| r.url == url)
+    }
+    /// Ajoute ou retire la page de la liste de lecture. Renvoie true si elle a été ajoutée.
+    pub fn toggle_reading(&mut self, url: &str, title: &str, icon: &str) -> bool {
+        let added = if self.in_reading(url) {
+            self.reading.retain(|r| r.url != url);
+            false
+        } else {
+            let icon = if icon.len() < 2048 { icon.to_string() } else { String::new() };
+            self.reading.insert(0, ReadingItem { url: url.into(), title: title.into(), icon, time: now(), read: false });
+            true
+        };
+        self.save_reading();
+        added
+    }
+    pub fn set_read(&mut self, url: &str, read: bool) {
+        if let Some(r) = self.reading.iter_mut().find(|r| r.url == url) {
+            r.read = read;
+            self.save_reading();
+        }
+    }
+    pub fn remove_reading(&mut self, url: &str) {
+        self.reading.retain(|r| r.url != url);
+        self.save_reading();
+    }
+    pub fn clear_read(&mut self) {
+        self.reading.retain(|r| !r.read);
+        self.save_reading();
+    }
+    fn save_reading(&self) {
+        save(&self.dir.join("reading.json"), &self.reading);
+    }
 
     pub fn is_bookmarked(&self, url: &str) -> bool {
         self.bookmarks.iter().any(|b| b.url == url)

@@ -39,6 +39,10 @@ const INFO_H: f64 = 40.0;
 const MENU_W: f64 = 290.0;
 /// Largeur de la colonne des onglets verticaux.
 const SIDEBAR_W: f64 = 250.0;
+/// Largeur de la barre du panneau latéral (à droite).
+const STRIP_W: f64 = 46.0;
+/// Identifiant réservé aux vues du panneau latéral (ajouté à l'identifiant du site).
+const PANEL_BASE: u32 = 1_000_000;
 /// Bordure invisible qui permet de redimensionner la fenêtre (sans cadre Windows).
 const BORDER: f64 = 4.0;
 /// Couleurs des groupes d'onglets (comme Chrome).
@@ -187,7 +191,7 @@ const PW_JS: &str = r#"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tasks", "translate", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tasks", "translate", "readlater", "readinglist", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -242,6 +246,8 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("forward", "Suivant", "Alt+→"),
     ("home", "Accueil", "Alt+Début"),
     ("star", "Ajouter aux favoris", "Ctrl+D"),
+    ("readlater", "Ajouter à la liste de lecture", ""),
+    ("readinglist", "Liste de lecture", ""),
     ("bookmarks", "Favoris", "Ctrl+B"),
     ("togglebar", "Afficher la barre de favoris", "Ctrl+Maj+B"),
     ("history", "Historique", "Ctrl+H"),
@@ -370,6 +376,10 @@ struct App {
     ticks: u64,
     /// Synchronisation en cours.
     syncing: bool,
+    /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
+    strip: Option<WebView>,
+    panel_views: std::collections::HashMap<u32, WebView>,
+    panel_open: Option<u32>,
     /// Carte d'aperçu d'un onglet (survol) et l'onglet affiché.
     hover: Option<WebView>,
     hover_tab: Option<u32>,
@@ -629,6 +639,9 @@ fn main() -> wry::Result<()> {
         keys_js: keys_script.clone(),
         ticks: 0,
         syncing: false,
+        strip: None,
+        panel_views: std::collections::HashMap::new(),
+        panel_open: None,
         hover: None,
         hover_tab: None,
         hover_pos: (0.0, 0.0),
@@ -832,12 +845,23 @@ impl App {
         if self.vertical() && !(self.fullscreen || self.page_fullscreen) { SIDEBAR_W } else { 0.0 }
     }
 
+    /// Largeur occupée à droite : barre du panneau + panneau ouvert.
+    fn right_width(&self) -> f64 {
+        if self.fullscreen || self.page_fullscreen {
+            return 0.0;
+        }
+        let st = self.store.lock().unwrap();
+        let strip = if st.settings.panel_bar { STRIP_W } else { 0.0 };
+        let panel = if self.panel_open.is_some() { st.settings.panel_width + 1.0 } else { 0.0 };
+        strip + panel
+    }
+
     /// Zone des pages : (x, y, largeur, hauteur) en pixels logiques.
     fn content_box(&self) -> (f64, f64, f64, f64) {
         let w = &self.host.window;
         let size = w.inner_size().to_logical::<f64>(w.scale_factor());
-        let (b, top, side) = (self.border(), self.toolbar_height(), self.sidebar_width());
-        (b + side, top, size.width - 2.0 * b - side, size.height - top - b)
+        let (b, top, side, right) = (self.border(), self.toolbar_height(), self.sidebar_width(), self.right_width());
+        (b + side, top, (size.width - 2.0 * b - side - right).max(100.0), size.height - top - b)
     }
 
     fn content_rect(&self) -> Rect {
@@ -866,6 +890,23 @@ impl App {
         if let Some(s) = &self.sidebar {
             let _ = s.set_visible(side > 0.0);
             let _ = s.set_bounds(rect(b, th, side, size.height - th - b));
+        }
+        // Panneau latéral à droite.
+        let (bar, pw) = {
+            let st = self.store.lock().unwrap();
+            (st.settings.panel_bar && th > 0.0, st.settings.panel_width)
+        };
+        let strip_x = size.width - b - if bar { STRIP_W } else { 0.0 };
+        if let Some(s) = &self.strip {
+            let _ = s.set_visible(bar);
+            let _ = s.set_bounds(rect(strip_x, th, STRIP_W, size.height - th - b));
+        }
+        for (pid, v) in &self.panel_views {
+            let open = self.panel_open == Some(*pid) && th > 0.0;
+            let _ = v.set_visible(open);
+            if open {
+                let _ = v.set_bounds(rect(strip_x - pw, th, pw, size.height - th - b));
+            }
         }
         let content = self.content_rect();
         let split = self.split_active();
@@ -1212,6 +1253,7 @@ impl App {
             "url": display_url(&url),
             "web": web,
             "star": web && st.is_bookmarked(&url),
+            "reading": web && st.in_reading(&url),
             "zoom": cur.map(|t| t.zoom).unwrap_or(1.0),
             "private": cur.map(|t| t.private).unwrap_or(false),
             "loading": cur.map(|t| t.loading).unwrap_or(false),
@@ -1698,6 +1740,144 @@ impl App {
             self.border() + 6.0
         };
         self.open_popup("tabsearch", html, x, TABS_H, 370.0, 460.0);
+    }
+
+    /// Crée la barre du panneau latéral si elle est activée.
+    fn ensure_strip(&mut self) {
+        let on = self.store.lock().unwrap().settings.panel_bar;
+        if !on {
+            self.strip = None;
+            self.panel_open = None;
+            return;
+        }
+        if self.strip.is_some() {
+            return;
+        }
+        let p = self.proxy.clone();
+        let html = include_str!("sidepanel.html").replace("{{I18N}}", &self.head());
+        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
+        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
+            .with_bounds(rect(0.0, TABS_H + NAV_H, STRIP_W, 400.0))
+            .with_html(html)
+            .with_background_color((r, g, b, 255))
+            .with_ipc_handler(move |req| {
+                let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+            });
+        self.strip = self.host.build(builder).ok();
+    }
+
+    /// Envoie la liste des sites à la barre du panneau.
+    fn sync_panels(&self) {
+        if let Some(s) = &self.strip {
+            let items = self.store.lock().unwrap().settings.panels.clone();
+            let state = json!({ "items": items, "open": self.panel_open });
+            let _ = s.evaluate_script(&format!("render({state})"));
+        }
+    }
+
+    /// Ouvre (ou referme) un site dans le panneau. 0 = liste de lecture.
+    fn toggle_panel(&mut self, pid: u32) {
+        if self.panel_open == Some(pid) {
+            self.panel_open = None;
+        } else {
+            let url = if pid == 0 {
+                Some(internal_url("reading"))
+            } else {
+                self.store.lock().unwrap().settings.panels.iter().find(|p| p.id == pid).map(|p| p.url.clone())
+            };
+            let Some(url) = url else { return };
+            if !self.panel_views.contains_key(&pid) {
+                if let Some(v) = self.create_view(PANEL_BASE + pid, url, false) {
+                    self.panel_views.insert(pid, v);
+                }
+            } else if pid == 0 {
+                if let Some(v) = self.panel_views.get(&0) { let _ = v.reload(); }
+            }
+            self.panel_open = Some(pid);
+        }
+        self.layout();
+        if let Some(v) = self.panel_open.and_then(|p| self.panel_views.get(&p)) {
+            let _ = v.focus();
+        }
+        self.sync_panels();
+    }
+
+    /// Menu d'un site du panneau (clic droit).
+    fn panel_menu(&mut self, arg: &str) {
+        let args: Vec<&str> = arg.split(',').collect();
+        let Some(pid) = args.first().and_then(|v| v.parse::<u32>().ok()) else { return };
+        let tr = |s: &str| i18n::tr(&self.lang, s, &[]);
+        let items = json!([
+            { "label": tr("Actualiser"), "cmd": format!("panelreload:{pid}") },
+            { "label": tr("Ouvrir dans un onglet"), "cmd": format!("panelnewtab:{pid}") },
+            { "sep": true },
+            { "label": tr("Retirer du panneau"), "cmd": format!("panelremove:{pid}") },
+        ]);
+        let w = &self.host.window;
+        let size = w.inner_size().to_logical::<f64>(w.scale_factor());
+        let x: f64 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let y: f64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let strip_x = size.width - self.border() - STRIP_W;
+        self.open_ctx("panelctx", items, strip_x + x - 280.0, self.toolbar_height() + y);
+    }
+
+    /// Commandes du panneau latéral.
+    fn panel_command(&mut self, name: &str, arg: &str) -> bool {
+        let pid: u32 = arg.split(',').next().and_then(|v| v.parse().ok()).unwrap_or(0);
+        match name {
+            "panelready" => self.sync_panels(),
+            "panel" => self.toggle_panel(pid),
+            "panelctx" => self.panel_menu(arg),
+            "paneladd" => {
+                // Ajoute le site de l'onglet actuel.
+                let Some((url, title)) = self.current().filter(|t| t.url.starts_with("http") && internal_page(&t.url).is_none() && !t.private)
+                    .map(|t| (t.url.clone(), t.title.clone())) else {
+                    let text = self.tr("Ouvre d'abord le site à ajouter dans l'onglet actuel.", &[]);
+                    self.show_info(text, vec![], Some(5));
+                    return true;
+                };
+                let pid = {
+                    let mut st = self.store.lock().unwrap();
+                    let pid = st.settings.panels.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+                    let title = if title.is_empty() { adblock::host_of(&url) } else { title.chars().take(40).collect() };
+                    st.settings.panels.push(store::PanelSite { id: pid, url, title, icon: String::new() });
+                    st.save_settings();
+                    pid
+                };
+                self.toggle_panel(pid);
+            }
+            "panelreload" => {
+                if let Some(v) = self.panel_views.get(&pid) { let _ = v.reload(); }
+            }
+            "panelnewtab" => {
+                let url = self.panel_views.get(&pid).and_then(|v| v.url().ok());
+                if let Some(u) = url { self.open_tab(Some(u), false, Some(self.active)); }
+            }
+            "panelremove" => {
+                {
+                    let mut st = self.store.lock().unwrap();
+                    st.settings.panels.retain(|p| p.id != pid);
+                    st.save_settings();
+                }
+                self.panel_views.remove(&pid);
+                if self.panel_open == Some(pid) {
+                    self.panel_open = None;
+                }
+                self.layout();
+                self.sync_panels();
+            }
+            "panelbar" => {
+                {
+                    let mut st = self.store.lock().unwrap();
+                    st.settings.panel_bar = !st.settings.panel_bar;
+                    st.save_settings();
+                }
+                self.ensure_strip();
+                self.layout();
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Miniature de l'onglet (pour l'aperçu au survol). Pas pour les onglets privés.
@@ -2300,6 +2480,7 @@ impl App {
             }
             UserEvent::NewTab(opener, url) => {
                 let private = self.tab(opener).map(|t| t.private).unwrap_or(false);
+                let opener = if opener >= PANEL_BASE { self.active } else { opener };
                 self.open_tab(Some(url), private, Some(opener));
             }
             UserEvent::PageFullscreen(id, on) => {
@@ -2317,6 +2498,19 @@ impl App {
             }
             UserEvent::Refresh => self.sync(),
             UserEvent::Icon(id, icon) => {
+                if id > PANEL_BASE {
+                    // Icône d'un site du panneau : on la garde pour la barre.
+                    let mut st = self.store.lock().unwrap();
+                    if let Some(p) = st.settings.panels.iter_mut().find(|p| p.id == id - PANEL_BASE) {
+                        if p.icon != icon && !icon.starts_with("data:") {
+                            p.icon = icon;
+                            st.save_settings();
+                            drop(st);
+                            self.sync_panels();
+                        }
+                    }
+                    return false;
+                }
                 if let Some(t) = self.tab_mut(id) {
                     t.icon = icon;
                 }
@@ -2378,6 +2572,10 @@ impl App {
                     return false;
                 }
                 self.store.lock().unwrap().record_upgrade();
+                if id >= PANEL_BASE {
+                    if let Some(v) = self.panel_views.get(&(id - PANEL_BASE)) { let _ = v.load_url(&https); }
+                    return false;
+                }
                 if let Some(t) = self.tab_mut(id) {
                     t.upgraded = Some(http);
                     t.url = https.clone();
@@ -2516,6 +2714,9 @@ impl App {
         if let Some(quit) = self.tab_command(name, arg) {
             return quit;
         }
+        if self.panel_command(name, arg) {
+            return false;
+        }
         match name {
             "hover" => self.show_hover(arg),
             "hoverretry" => {
@@ -2552,6 +2753,7 @@ impl App {
                     self.host.window.set_visible(true);
                 }
                 self.ensure_sidebar();
+                self.ensure_strip();
                 self.layout();
                 // La barre vient de (re)charger : on lui renvoie les favoris.
                 self.bar_sent.set(0);
@@ -2637,6 +2839,28 @@ impl App {
                         self.store.lock().unwrap().toggle_bookmark(&url, &title, &icon);
                         self.sync();
                     }
+                }
+            }
+            "readlater" => {
+                if let Some(t) = self.current() {
+                    if t.url.starts_with("http") && internal_page(&t.url).is_none() && !t.private {
+                        let (url, title, icon) = (t.url.clone(), t.title.clone(), t.icon.clone());
+                        let added = self.store.lock().unwrap().toggle_reading(&url, &title, &icon);
+                        let text = self.tr(if added { "Ajouté à la liste de lecture." } else { "Retiré de la liste de lecture." }, &[]);
+                        let buttons = vec![(self.tr("Voir la liste", &[]), "readinglist".to_string(), false)];
+                        self.show_info(text, buttons, Some(4));
+                        if let Some(v) = self.panel_views.get(&0) { let _ = v.evaluate_script("window.refresh && refresh()"); }
+                        self.sync();
+                    }
+                }
+            }
+            "readinglist" => {
+                self.close_info();
+                // Dans le panneau latéral s'il est affiché, sinon dans un onglet.
+                if self.store.lock().unwrap().settings.panel_bar {
+                    if self.panel_open != Some(0) { self.toggle_panel(0); }
+                } else {
+                    self.open_internal("reading");
                 }
             }
             "history" | "bookmarks" | "downloads" | "passwords" => self.open_internal(name),
@@ -2734,6 +2958,14 @@ impl App {
                     let text = self.tr("Traduire cette page avec Google Traduction ? Son adresse sera envoyée à Google.", &[]);
                     let buttons = vec![(self.tr("Traduire", &[]), format!("translatego:{}", self.active), true)];
                     self.show_info(text, buttons, Some(20));
+                }
+            }
+            "readingopen" => {
+                // Ouvre un article de la liste dans un nouvel onglet et le marque comme lu.
+                let url = arg.to_string();
+                if url.starts_with("http") {
+                    self.store.lock().unwrap().set_read(&url, true);
+                    self.open_tab(Some(url), false, Some(self.active));
                 }
             }
             "translatego" => {
@@ -2908,6 +3140,7 @@ impl App {
                 self.privacy_js = privacy_js(&self.store.lock().unwrap().settings);
                 self.bar_sent.set(0);
                 self.ensure_sidebar();
+                self.ensure_strip();
                 self.layout();
                 self.sync();
                 return;
@@ -2921,6 +3154,9 @@ impl App {
                 self.host.window.set_background_color(Some((r, g, b, 255)));
                 self.sidebar = None;
                 self.ensure_sidebar();
+                self.strip = None;
+                self.ensure_strip();
+                if let Some(v) = self.panel_views.get(&0) { let _ = v.reload(); }
                 self.layout();
                 // La barre d'outils repart de zéro : il faudra lui renvoyer la barre de favoris.
                 self.bar_sent.set(0);

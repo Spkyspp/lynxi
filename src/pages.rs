@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "lynxeye";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://lynxeye.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -111,6 +111,7 @@ pub fn handler(
                 }
                 "history" => json_resp(json!(st.history)),
                 "tasks" => json_resp(st.tasks.clone()),
+                "reading" => json_resp(json!(st.reading)),
                 "extensions" => {
                     let lang = crate::i18n::resolve(&st.settings.language);
                     let list: Vec<_> = crate::extensions::installed(&crate::extensions_dir(), &lang)
@@ -262,6 +263,14 @@ pub fn handler(
                             st.set_perm(&s("origin"), &s("kind"), None);
                         }
                         "privacy-reset" => st.reset_privacy(),
+                        "reading-read" => st.set_read(&s("url"), a.get("read").and_then(|v| v.as_bool()).unwrap_or(true)),
+                        "reading-remove" => st.remove_reading(&s("url")),
+                        "reading-clear-read" => st.clear_read(),
+                        "reading-open" => {
+                            let url = s("url");
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(format!("readingopen:{url}")));
+                        }
                         "ext-install" => {
                             let Some(id) = crate::extensions::parse_id(&s("value")) else {
                                 return respond(400, "text/plain", b"identifiant introuvable".to_vec());

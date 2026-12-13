@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<script>{{I18N}}</script>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body { background: var(--c0); color: var(--fg); user-select: none; font: 13px system-ui, -apple-system, "Segoe UI", sans-serif;
+         display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-inline-start: 1px solid var(--c3); }
+  svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
+  button { position: relative; width: 34px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+           display: grid; place-items: center; cursor: pointer; flex: none; padding: 0; }
+  button:hover { background: var(--c3); color: var(--fg); }
+  button.on { background: var(--c1); color: var(--fg); }
+  button.on::before { content: ""; position: absolute; inset-inline-end: -5px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--fox); }
+  img { width: 20px; height: 20px; border-radius: 4px; object-fit: contain; }
+  .letter { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-weight: 700; font-size: 12px; color: #fff; }
+  hr { width: 22px; border: 0; border-top: 1px solid var(--c4); }
+  #list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: none; }
+</style>
+</head>
+<body>
+  <button id="reading" title="Liste de lecture"><svg viewBox="0 0 16 16"><path d="M3 2.5h10v11l-5-3-5 3z"/><path d="M6 6h4"/></svg></button>
+  <hr>
+  <div id="list"></div>
+  <button id="add" title="Ajouter le site actuel au panneau"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+<script>
+const send = (m) => window.ipc.postMessage(m);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const COLORS = ["#e76f51", "#2a9d8f", "#5865f2", "#1db954", "#25d366", "#9b5de5", "#f15bb5", "#00bbf9"];
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return u; } };
+function render(s) {
+  document.getElementById("reading").classList.toggle("on", s.open === 0);
+  document.getElementById("list").innerHTML = s.items.map((p, i) => {
+    const letter = `<span class="letter" style="background:${COLORS[p.id % COLORS.length]}">${esc((p.title || host(p.url)).charAt(0).toUpperCase())}</span>`;
+    const icon = p.icon ? `<img src="${esc(p.icon)}" alt="" onerror="this.outerHTML=this.dataset.l" data-l="${esc(letter)}">` : letter;
+    return `<button data-p="${p.id}" class="${s.open === p.id ? "on" : ""}" title="${esc(p.title || host(p.url))}">${icon}</button>`;
+  }).join("");
+}
+document.getElementById("reading").onclick = () => send("panel:0");
+document.getElementById("add").onclick = () => send("paneladd");
+document.getElementById("list").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b) send("panel:" + b.dataset.p); });
+addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const b = e.target.closest("[data-p]");
+  if (b) send(`panelctx:${b.dataset.p},${Math.round(e.clientX)},${Math.round(e.clientY)},strip`);
+});
+send("panelready");
+</script>
+</body>
+</html>
