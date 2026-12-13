@@ -1,4 +1,4 @@
-// Pages internes lynxeye:// (nouvel onglet, historique, favoris, téléchargements).
+// Pages internes lynxi:// (nouvel onglet, historique, favoris, téléchargements).
 // Elles sont servies par un protocole personnalisé et lisent leurs données
 // via /api/…, protégé par un jeton secret pour que les sites web n'y aient pas accès.
 
@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
-pub const SCHEME: &str = "lynxeye";
+pub const SCHEME: &str = "lynxi";
 pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles", "country"];
 
-/// Adresse réelle d'une page interne (WebView2 la sert en http://lynxeye.localhost/).
+/// Adresse réelle d'une page interne (WebView2 la sert en http://lynxi.localhost/).
 pub fn internal_url(page: &str) -> String {
     if cfg!(windows) {
         format!("http://{SCHEME}.localhost/{page}")
@@ -30,7 +30,9 @@ pub fn internal_page(url: &str) -> Option<&str> {
         .or_else(|| url.strip_prefix(&format!("{SCHEME}://localhost/")))
         // Adresses de l'ancien nom (RustFox), encore présentes dans les sessions enregistrées.
         .or_else(|| url.strip_prefix("http://rustfox.localhost/"))
-        .or_else(|| url.strip_prefix("rustfox://localhost/"))?;
+        .or_else(|| url.strip_prefix("rustfox://localhost/"))
+        .or_else(|| url.strip_prefix("http://lynxeye.localhost/"))
+        .or_else(|| url.strip_prefix("lynxeye://localhost/"))?;
     let page = rest.split(['?', '#']).next().unwrap_or("");
     if page.starts_with("pdfjs/") {
         return Some("pdf");
@@ -38,7 +40,7 @@ pub fn internal_page(url: &str) -> Option<&str> {
     PAGES.iter().find(|p| **p == page).copied()
 }
 
-/// Adresse affichée dans la barre : « lynxeye://history », vide pour le nouvel onglet.
+/// Adresse affichée dans la barre : « lynxi://history », vide pour le nouvel onglet.
 pub fn display_url(url: &str) -> String {
     match internal_page(url) {
         Some("newtab") | Some("country") => String::new(),
@@ -77,7 +79,22 @@ fn suggested_sync_dir() -> String {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join("Documents")))
         .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from));
-    base.map(|b| b.join("Lynxeye Sync").display().to_string()).unwrap_or_default()
+    base.map(|b| b.join("Lynxi Sync").display().to_string()).unwrap_or_default()
+}
+
+/// Type d'une image d'après ses premiers octets.
+fn image_mime(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if b.starts_with(&[0xFF, 0xD8]) {
+        Some("image/jpeg")
+    } else if b.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if b.len() > 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
 }
 
 pub fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
@@ -119,7 +136,13 @@ pub fn handler(
                 "newtab" => {
                     let e = ENGINES.iter().find(|e| e.id == st.settings.engine).unwrap_or(&ENGINES[0]);
                     let bm: Vec<_> = st.bookmarks.iter().take(12).collect();
-                    json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm, "blocked": st.privacy.blocked }))
+                    let s = &st.settings;
+                    let wallpaper = match s.wallpaper.as_str() {
+                        "custom" => format!("url('/wallpaper?v={}') center / cover no-repeat", s.wallpaper_ver),
+                        w => crate::theme::WALLPAPERS.iter().find(|x| x.0 == w).map(|x| x.2.to_string()).unwrap_or_default(),
+                    };
+                    json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm, "blocked": st.privacy.blocked,
+                                      "wallpaper": wallpaper, "dim": s.wallpaper_dim.min(80) }))
                 }
                 "history" => json_resp(json!(st.history)),
                 "tasks" => json_resp(st.tasks.clone()),
@@ -185,6 +208,8 @@ pub fn handler(
                         "themes": crate::theme::themes(),
                         "importSources": crate::importer::detect(),
                         "accents": crate::theme::accents(),
+                        "fonts": crate::theme::FONTS.iter().map(|f| json!([f.0, f.1, f.2])).collect::<Vec<_>>(),
+                        "wallpapers": crate::theme::WALLPAPERS.iter().map(|w| json!([w.0, w.1, w.2])).collect::<Vec<_>>(),
                         "settings": st.settings,
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
@@ -256,6 +281,7 @@ pub fn handler(
                             }
                             if crate::theme::accents().iter().any(|x| x.0 == a) {
                                 st.settings.accent = a;
+                                st.settings.accent_custom.clear();
                             }
                             st.save_settings();
                             drop(st);
@@ -269,6 +295,50 @@ pub fn handler(
                             }
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action("language:0".into()));
+                        }
+                        // Personnalisation (style Opera GX).
+                        "set-style" => {
+                            let key = s("key");
+                            let v = a.get("value").cloned().unwrap_or_default();
+                            let text = v.as_str().unwrap_or("").to_string();
+                            let num = v.as_u64().unwrap_or(0) as u32;
+                            let cfg = &mut st.settings;
+                            // Ce qui change l'interface la recharge ; le reste s'applique aux nouvelles pages.
+                            let reload = match key.as_str() {
+                                "accent_custom" if text.is_empty() || crate::theme::valid_hex(&text) => { cfg.accent_custom = text; "language" }
+                                "theme_custom" if crate::theme::valid_hex(&text) => { cfg.theme_custom = text; cfg.theme = "custom".into(); "language" }
+                                "corners" if ["round", "square"].contains(&text.as_str()) => { cfg.corners = text; "language" }
+                                "ui_font" if crate::theme::FONTS.iter().any(|f| f.0 == text) => { cfg.ui_font = text; "language" }
+                                "ui_sounds" => { cfg.ui_sounds = v.as_bool().unwrap_or(false); "language" }
+                                "ui_volume" => { cfg.ui_volume = num.min(100); "language" }
+                                "wallpaper" if text.is_empty() || text == "custom" || crate::theme::WALLPAPERS.iter().any(|w| w.0 == text) => { cfg.wallpaper = text; "" }
+                                "wallpaper_dim" => { cfg.wallpaper_dim = num.min(80); "" }
+                                "custom_css" => { cfg.custom_css = text.chars().take(100_000).collect(); "refresh" }
+                                _ => return respond(400, "text/plain", b"reglage inconnu".to_vec()),
+                            };
+                            st.save_settings();
+                            drop(st);
+                            if !reload.is_empty() {
+                                let _ = proxy.lock().unwrap().send_event(UserEvent::Action(format!("{reload}:0")));
+                            }
+                        }
+                        "set-wallpaper" => {
+                            // Image envoyée par la page (data: URL).
+                            let data = s("data");
+                            let Some(b64) = data.split_once(";base64,").map(|x| x.1) else {
+                                return respond(400, "text/plain", b"image invalide".to_vec());
+                            };
+                            use base64::Engine as _;
+                            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else {
+                                return respond(400, "text/plain", b"image invalide".to_vec());
+                            };
+                            if bytes.len() > 25 << 20 || image_mime(&bytes).is_none() {
+                                return respond(400, "text/plain", b"image trop grosse ou format inconnu".to_vec());
+                            }
+                            let _ = std::fs::write(crate::data_dir().join("profil").join("wallpaper.img"), &bytes);
+                            st.settings.wallpaper = "custom".into();
+                            st.settings.wallpaper_ver = crate::store::now();
+                            st.save_settings();
                         }
                         "set-tracking" | "set-doh" | "set-scheme" => {
                             let v = s("value");
@@ -463,6 +533,13 @@ pub fn handler(
             };
         }
 
+        if path == "wallpaper" {
+            let bytes = std::fs::read(crate::data_dir().join("profil").join("wallpaper.img")).unwrap_or_default();
+            return match image_mime(&bytes) {
+                Some(m) => respond(200, m, bytes),
+                None => respond(404, "text/plain", b"aucune image".to_vec()),
+            };
+        }
         if path == "logo.png" {
             return respond(200, "image/png", include_bytes!("../assets/logo.png").to_vec());
         }

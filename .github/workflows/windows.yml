@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build Lynxeye
+      - name: Build Lynxi
         run: cargo build --release --locked
       - name: Tests
         run: cargo test --release --locked
@@ -36,10 +36,10 @@ jobs:
         run: |
           $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
-          & $nsis /V2 "/DEXE_DIR=..\target\release" "/DTOR_DIR=..\torbundle" installer\lynxeye.nsi
+          & $nsis /V2 "/DEXE_DIR=..\target\release" "/DTOR_DIR=..\torbundle" installer\lynxi.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: Lynxeye-Setup
-          path: installer/Lynxeye-Setup.exe
+          name: Lynxi-Setup
+          path: installer/Lynxi-Setup.exe
           retention-days: 30

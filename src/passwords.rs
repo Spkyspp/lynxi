@@ -1,4 +1,4 @@
-// Gestionnaire de mots de passe de Lynxeye.
+// Gestionnaire de mots de passe de Lynxi.
 // Les identifiants sont stockés dans passwords.bin, chiffré avec DPAPI : Windows le chiffre avec une clé
 // liée à ton compte Windows, donc seul ton compte sur ce PC peut le lire.
 
@@ -270,7 +270,7 @@ fn dpapi(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
     let mut output = CRYPT_INTEGER_BLOB::default();
     unsafe {
         let ok = if encrypt {
-            CryptProtectData(&input, windows_core::w!("Lynxeye"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+            CryptProtectData(&input, windows_core::w!("Lynxi"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output)
         } else {
             CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output)
         };
@@ -310,7 +310,7 @@ mod tests {
     fn coffre() {
         assert_eq!(origin_of("https://Accounts.Google.com/signin?x"), Some("https://accounts.google.com".into()));
         assert_eq!(origin_of("ftp://x"), None);
-        let dir = std::env::temp_dir().join(format!("lynxeye-pw-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lynxi-pw-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let mut v = Vault::open(dir.clone());
         v.upsert("https://a.fr", "moi", "secret");

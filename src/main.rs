@@ -1,4 +1,4 @@
-// Lynxeye — navigateur web léger en Rust.
+// Lynxi — navigateur web léger en Rust.
 // Une barre d'outils (onglets + adresse) et une "webview" par onglet, dans une même fenêtre.
 // Les recherches utilisent les mêmes moteurs (et les mêmes URL) que Firefox.
 
@@ -231,7 +231,7 @@ pub enum UserEvent {
     Synced(bool, Result<(usize, usize), String>), // synchronisation terminée : (première fois, résultat)
     #[allow(dead_code)]
     Thumb(u32, String),          // miniature d'un onglet (data: URL JPEG)
-    Pdf(u32, String),            // un PDF va s'ouvrir : on l'affiche dans le lecteur de Lynxeye
+    Pdf(u32, String),            // un PDF va s'ouvrir : on l'affiche dans le lecteur de Lynxi
     Tor(u8, String),             // connexion à Tor : (avancement en %, erreur éventuelle)
 }
 
@@ -292,7 +292,7 @@ struct Popup {
     w: f64,
 }
 
-/// Mode lecture : Readability (Mozilla) + l'affichage de Lynxeye.
+/// Mode lecture : Readability (Mozilla) + l'affichage de Lynxi.
 const READABILITY_JS: &str = include_str!("vendor/Readability.js");
 const READER_JS: &str = include_str!("reader.js");
 
@@ -520,6 +520,13 @@ fn privacy_js(st: &store::Settings) -> String {
     if st.cookie_banners {
         js.push_str(COOKIE_JS);
     }
+    // « Mods » : CSS personnalisé appliqué à tous les sites.
+    if !st.custom_css.trim().is_empty() {
+        js.push_str(&format!(
+            "(()=>{{const add=()=>{{const s=document.createElement('style');s.id='lynxi-mod';s.textContent={};(document.head||document.documentElement).appendChild(s);}};if(document.documentElement)add();else addEventListener('DOMContentLoaded',add);}})();",
+            serde_json::to_string(&st.custom_css).unwrap_or_default()
+        ));
+    }
     js
 }
 
@@ -572,7 +579,7 @@ fn main() -> wry::Result<()> {
 
     // Fenêtre sans cadre Windows : les onglets prennent la place de la barre de titre (comme Chrome).
     let builder = WindowBuilder::new()
-        .with_title("Lynxeye")
+        .with_title("Lynxi")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(520.0, 320.0))
         .with_decorations(false)
@@ -618,7 +625,7 @@ fn main() -> wry::Result<()> {
     let lang = i18n::resolve(&store.lock().unwrap().settings.language);
     let head = theme::head(&store.lock().unwrap().settings);
     {
-        let (r, g, b) = theme::background(&store.lock().unwrap().settings.theme);
+        let (r, g, b) = theme::background(&store.lock().unwrap().settings);
         host.window.set_background_color(Some((r, g, b, 255)));
     }
 
@@ -628,7 +635,7 @@ fn main() -> wry::Result<()> {
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
             .with_html(toolbar_html(&head, &keys_script))
             .with_background_color({
-                let (r, g, b) = theme::background(&store.lock().unwrap().settings.theme);
+                let (r, g, b) = theme::background(&store.lock().unwrap().settings);
                 (r, g, b, 255)
             })
             .with_ipc_handler(move |req| {
@@ -732,7 +739,10 @@ fn main() -> wry::Result<()> {
     } else {
         for t in &session.tabs {
             // Pages internes enregistrées sous l'ancien nom (rustfox://…) : nouvelle adresse.
-            let url = t.url.replace("http://rustfox.localhost/", &internal_url("")).replace("rustfox://localhost/", &internal_url(""));
+            let mut url = t.url.clone();
+            for old in ["rustfox", "lynxeye"] {
+                url = url.replace(&format!("http://{old}.localhost/"), &internal_url("")).replace(&format!("{old}://localhost/"), &internal_url(""));
+            }
             let id = app.add_tab(url, t.title.clone(), false, None);
             if let Some(tab) = app.tab_mut(id) {
                 tab.pinned = t.pinned;
@@ -813,13 +823,13 @@ fn t_view_exists(app: &App, id: u32) -> bool {
     app.tab(id).map(|t| t.view.is_some()).unwrap_or(false)
 }
 
-/// Supprime les données des sites (cookies, cache, stockage) en gardant le profil Lynxeye.
+/// Supprime les données des sites (cookies, cache, stockage) en gardant le profil Lynxi.
 fn wipe_web_data(dir: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
             let name = e.file_name();
-            // Données de Lynxeye à garder (profil, extensions, autres profils).
-            if ["profil", "extensions", "profiles", "profiles.json", "lynxeye.lock"].iter().any(|k| name == *k) {
+            // Données de Lynxi à garder (profil, extensions, autres profils).
+            if ["profil", "extensions", "profiles", "profiles.json", "lynxi.lock"].iter().any(|k| name == *k) {
                 continue;
             }
             let p = e.path();
@@ -1062,7 +1072,7 @@ impl App {
             WebViewBuilder::new_with_web_context(&mut self.context)
         };
         // Fond de la couleur du thème : pas de flash blanc pendant le chargement d'une page.
-        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
+        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
         let mut builder = with_engine_options(base, &args)
             .with_bounds(bounds)
             .with_url(&target)
@@ -1076,7 +1086,7 @@ impl App {
             .with_navigation_handler({
                 let (st, px) = (self.store.clone(), self.proxy.clone());
                 move |url| {
-                    // PDF : lecteur de Lynxeye (avec annotations).
+                    // PDF : lecteur de Lynxi (avec annotations).
                     if pdfviewer::looks_like_pdf(&url) && st.lock().unwrap().settings.pdf_viewer {
                         let _ = px.send_event(UserEvent::Pdf(id, url.clone()));
                         return false;
@@ -1293,8 +1303,8 @@ impl App {
     fn update_title(&self) {
         // Profil autre que celui de base : son nom apparaît dans le titre (barre des tâches).
         let app = match self.profile_name() {
-            Some(n) => format!("Lynxeye ({n})"),
-            None => "Lynxeye".into(),
+            Some(n) => format!("Lynxi ({n})"),
+            None => "Lynxi".into(),
         };
         let title = match self.current() {
             Some(t) if !t.title.trim().is_empty() => format!("{} — {app}", t.title),
@@ -1552,11 +1562,11 @@ impl App {
         let (rt, size, accent) = {
             let st = self.store.lock().unwrap();
             let rt = if st.settings.reader_theme.is_empty() {
-                if theme::is_light(&st.settings.theme) { "light".to_string() } else { "dark".to_string() }
+                if theme::is_light(&st.settings) { "light".to_string() } else { "dark".to_string() }
             } else {
                 st.settings.reader_theme.clone()
             };
-            (rt, st.settings.reader_size, theme::accent_hex(&st.settings.accent, true))
+            (rt, st.settings.reader_size, &theme::accent_hex(&st.settings, true))
         };
         let opts = json!({
             "theme": rt, "size": size, "accent": accent,
@@ -1912,7 +1922,7 @@ impl App {
             return;
         }
         if !tor::available() {
-            let text = self.tr("Tor est introuvable. Réinstalle Lynxeye pour utiliser les onglets dans un autre pays.", &[]);
+            let text = self.tr("Tor est introuvable. Réinstalle Lynxi pour utiliser les onglets dans un autre pays.", &[]);
             self.show_info(text, vec![], Some(8));
             return;
         }
@@ -1967,7 +1977,7 @@ impl App {
         }
         let p = self.proxy.clone();
         let html = include_str!("sidepanel.html").replace("{{I18N}}", &self.head());
-        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
+        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(0.0, TABS_H + NAV_H, STRIP_W, 400.0))
             .with_html(html)
@@ -2248,7 +2258,7 @@ impl App {
         }
     }
 
-    /// Tableau du gestionnaire des tâches : un rang par onglet, puis les processus de Lynxeye.
+    /// Tableau du gestionnaire des tâches : un rang par onglet, puis les processus de Lynxi.
     fn tasks_json(&self, procs: Vec<(u32, String, Vec<String>, u64)>) -> serde_json::Value {
         let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
         let mut rows = Vec::new();
@@ -2291,7 +2301,7 @@ impl App {
         }
         let p = self.proxy.clone();
         let html = include_str!("sidebar.html").replace("{{I18N}}", &self.head()).replace("{{KEYS}}", &self.keys_js);
-        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
+        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(0.0, TABS_H + NAV_H, SIDEBAR_W, 400.0))
             .with_html(html)
@@ -2943,7 +2953,7 @@ impl App {
 
     /// Commandes de la barre d'outils et des raccourcis. Renvoie true pour quitter.
     fn command(&mut self, cmd: &str) -> bool {
-        if std::env::var_os("LYNXEYE_DEBUG").is_some() { eprintln!("cmd: {cmd}"); }
+        if std::env::var_os("LYNXI_DEBUG").is_some() { eprintln!("cmd: {cmd}"); }
         let (name, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
         let active = self.active;
         if let Some(quit) = self.tab_command(name, arg) {
@@ -3411,7 +3421,7 @@ impl App {
                 self.lang = i18n::resolve(&self.store.lock().unwrap().settings.language);
                 self.keys_js = keys_js(&self.store.lock().unwrap().settings);
                 let _ = self.toolbar.load_html(&toolbar_html(&self.head(), &self.keys_js));
-                let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
+                let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
                 self.host.window.set_background_color(Some((r, g, b, 255)));
                 self.sidebar = None;
                 self.ensure_sidebar();
@@ -3490,7 +3500,7 @@ fn dirs_download() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Downloads"))
 }
 
-/// Dossier des données : %LOCALAPPDATA%\Lynxeye sous Windows, ~/.local/share/lynxeye ailleurs.
+/// Dossier des données : %LOCALAPPDATA%\Lynxi sous Windows, ~/.local/share/lynxi ailleurs.
 /// Dossier des données du profil ouvert.
 fn data_dir() -> std::path::PathBuf {
     let dir = profiles::dir_of(&base_dir(), profiles::current());
@@ -3498,18 +3508,20 @@ fn data_dir() -> std::path::PathBuf {
     dir
 }
 
-/// Dossier principal de Lynxeye (profil de base, liste des profils).
+/// Dossier principal de Lynxi (profil de base, liste des profils).
 fn base_dir() -> std::path::PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(if cfg!(windows) { "Lynxeye" } else { "lynxeye" });
-    // Ancien nom du navigateur (RustFox) : le profil est repris tel quel.
-    let old = base.join(if cfg!(windows) { "RustFox" } else { "rustfox" });
-    if !dir.exists() && old.is_dir() && std::fs::rename(&old, &dir).is_err() {
-        // Dossier encore utilisé (ancienne version ouverte) : on continue avec l'ancien.
-        return old;
+    let dir = base.join(if cfg!(windows) { "Lynxi" } else { "lynxi" });
+    // Anciens noms du navigateur (Lynxeye, RustFox) : le profil est repris tel quel.
+    for name in if cfg!(windows) { ["Lynxeye", "RustFox"] } else { ["lynxeye", "rustfox"] } {
+        let old = base.join(name);
+        if !dir.exists() && old.is_dir() && std::fs::rename(&old, &dir).is_err() {
+            // Dossier encore utilisé (ancienne version ouverte) : on continue avec l'ancien.
+            return old;
+        }
     }
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -3535,7 +3547,7 @@ fn resolve_input(input: &str, engine: &Engine) -> String {
         return String::new();
     }
     let lower = s.to_ascii_lowercase();
-    if let Some(page) = lower.strip_prefix("lynxeye://") {
+    if let Some(page) = lower.strip_prefix("lynxi://") {
         let page = page.trim_end_matches('/');
         if pages::PAGES.contains(&page) {
             return internal_url(page);
@@ -3598,7 +3610,7 @@ mod tests {
         assert!(is_local_host("http://192.168.1.1/"));
         assert!(is_local_host("http://example.com:8080/"));
         assert!(is_local_host("http://nas.local/"));
-        assert!(is_local_host("http://lynxeye.localhost/settings"));
+        assert!(is_local_host("http://lynxi.localhost/settings"));
         assert!(is_local_host("http://router/"));
         assert!(!is_local_host("http://example.com/page"));
         assert!(!is_local_host("http://user@www.wikipedia.org/"));
@@ -3622,21 +3634,21 @@ mod tests {
         assert_eq!(resolve_input("rust-lang.org", g), "https://rust-lang.org");
         assert_eq!(resolve_input("https://a.fr/x", g), "https://a.fr/x");
         assert_eq!(resolve_input("localhost:8080", g), "http://localhost:8080");
-        assert_eq!(resolve_input("lynxeye://history", g), internal_url("history"));
+        assert_eq!(resolve_input("lynxi://history", g), internal_url("history"));
         assert_eq!(
             resolve_input("météo paris", g),
             "https://www.google.com/search?client=firefox-b-d&q=m%C3%A9t%C3%A9o+paris"
         );
         assert_eq!(js_str("a\"b</script>"), "\"a\\\"b\\u003c/script>\"");
         assert_eq!(display_url(&internal_url("newtab")), "");
-        assert_eq!(display_url(&internal_url("downloads")), "lynxeye://downloads");
+        assert_eq!(display_url(&internal_url("downloads")), "lynxi://downloads");
         // Anciennes adresses (RustFox) encore reconnues.
         assert_eq!(internal_page("http://rustfox.localhost/settings"), Some("settings"));
     }
 
     #[test]
     fn stockage() {
-        let dir = std::env::temp_dir().join(format!("lynxeye-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lynxi-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let mut s = Store::open(dir.clone());
         assert!(s.toggle_bookmark("https://a.fr", "A", ""));

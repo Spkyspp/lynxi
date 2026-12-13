@@ -389,7 +389,11 @@ function tabHtml(t, s, g, hidden) {
       <button class="cls" title="Fermer l'onglet (Ctrl+W)">${ICON_CLOSE}</button>
     </div>`;
 }
+let tabCount = null;
 function render(s) {
+  // Sons de l'interface : ouverture et fermeture d'onglet.
+  if (window.__rfSound && tabCount !== null && s.tabs.length !== tabCount) (s.tabs.length > tabCount ? window.__rfSound.open : window.__rfSound.close)();
+  tabCount = s.tabs.length;
   S = s;
   document.body.classList.toggle("bmbar", !!s.barOn);
   if (s.bar && JSON.stringify(s.bar) !== lastBar) { lastBar = JSON.stringify(s.bar); renderBar(s.bar); }

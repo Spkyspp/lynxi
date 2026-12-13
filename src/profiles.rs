@@ -1,12 +1,12 @@
 // Profils (perso, travail…) : chacun a ses favoris, son historique, ses mots de passe,
 // ses cookies et ses extensions, dans son propre dossier. Chaque profil s'ouvre dans sa
-// propre fenêtre (un processus Lynxeye par profil).
+// propre fenêtre (un processus Lynxi par profil).
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Identifiant du profil de base (dossier principal de Lynxeye).
+/// Identifiant du profil de base (dossier principal de Lynxi).
 pub const DEFAULT: &str = "default";
 /// Couleurs proposées pour les profils.
 pub const COLORS: &[&str] = &["#f58a3b", "#4d8ff7", "#3fb56b", "#a77bf3", "#f06ba8", "#2bb8c9", "#ee5a52", "#f5b400"];
@@ -48,7 +48,7 @@ pub fn dir_of(base: &Path, id: &str) -> PathBuf {
 /// Renvoie false si le profil est déjà ouvert dans une autre fenêtre.
 pub fn lock(dir: &Path) -> bool {
     let _ = std::fs::create_dir_all(dir);
-    let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lynxeye.lock")) else { return true };
+    let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lynxi.lock")) else { return true };
     match f.try_lock() {
         Ok(()) => {
             let _ = LOCK.set(f);
@@ -116,7 +116,7 @@ pub fn delete(base: &Path, id: &str) -> Result<(), String> {
 }
 
 fn lock_free(dir: &Path) -> bool {
-    match std::fs::OpenOptions::new().write(true).open(dir.join("lynxeye.lock")) {
+    match std::fs::OpenOptions::new().write(true).open(dir.join("lynxi.lock")) {
         Ok(f) => f.try_lock().is_ok(),
         Err(_) => true,
     }
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn profils() {
-        let base = std::env::temp_dir().join(format!("lynxeye-prof-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("lynxi-prof-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         assert_eq!(list(&base).len(), 1);

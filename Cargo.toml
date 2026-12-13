@@ -1,6 +1,6 @@
 [package]
-name = "lynxeye"
-version = "0.8.0"
+name = "lynxi"
+version = "0.9.0"
 edition = "2021"
 description = "Navigateur web léger écrit en Rust, avec les moteurs de recherche de Firefox"
 

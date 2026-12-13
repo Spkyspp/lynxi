@@ -68,7 +68,7 @@ pub fn detect() -> Vec<(&'static str, &'static str)> {
 
 /// Copie une base SQLite (et son journal -wal) dans un dossier temporaire, puis l'ouvre.
 fn open_copy(db: &Path) -> Result<(rusqlite::Connection, PathBuf), String> {
-    let tmp = std::env::temp_dir().join(format!("lynxeye-import-{}-{}", std::process::id(), crate::store::now()));
+    let tmp = std::env::temp_dir().join(format!("lynxi-import-{}-{}", std::process::id(), crate::store::now()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let name = db.file_name().ok_or("nom de fichier")?;
     let dest = tmp.join(name);

@@ -1,5 +1,5 @@
 // Données persistantes : réglages, favoris, historique, téléchargements.
-// Tout est enregistré en JSON dans %LOCALAPPDATA%\Lynxeye.
+// Tout est enregistré en JSON dans %LOCALAPPDATA%\Lynxi.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -88,8 +88,29 @@ pub struct Settings {
     pub panels: Vec<PanelSite>,
     /// Largeur du panneau ouvert.
     pub panel_width: f64,
-    /// Ouvrir les PDF dans le lecteur de Lynxeye (avec annotations).
+    /// Ouvrir les PDF dans le lecteur de Lynxi (avec annotations).
     pub pdf_viewer: bool,
+
+    // ----- Personnalisation (style Opera GX) -----
+    /// Couleur d'accent libre (« #rrggbb », vide = couleur prédéfinie).
+    pub accent_custom: String,
+    /// Couleur de base du thème personnalisé.
+    pub theme_custom: String,
+    /// Coins : "round" ou "square".
+    pub corners: String,
+    /// Police de l'interface (voir theme::FONTS).
+    pub ui_font: String,
+    /// Sons de l'interface et leur volume (0 à 100).
+    pub ui_sounds: bool,
+    pub ui_volume: u32,
+    /// Fond de la page Nouvel onglet : "", un fond prédéfini ou "custom" (image).
+    pub wallpaper: String,
+    /// Assombrissement du fond (0 à 80 %).
+    pub wallpaper_dim: u32,
+    /// Version de l'image de fond (pour recharger après un changement).
+    pub wallpaper_ver: u64,
+    /// CSS personnalisé appliqué à tous les sites (« mods »).
+    pub custom_css: String,
 }
 
 /// Site gardé dans le panneau latéral (Discord, Spotify…).
@@ -176,6 +197,16 @@ impl Default for Settings {
             .collect(),
             panel_width: 420.0,
             pdf_viewer: true,
+            accent_custom: String::new(),
+            theme_custom: "#1b2a3a".into(),
+            corners: "round".into(),
+            ui_font: "system".into(),
+            ui_sounds: false,
+            ui_volume: 50,
+            wallpaper: String::new(),
+            wallpaper_dim: 30,
+            wallpaper_ver: 0,
+            custom_css: String::new(),
         }
     }
 }

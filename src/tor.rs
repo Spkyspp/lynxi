@@ -1,7 +1,7 @@
 // « Onglet dans un autre pays » : les onglets de ce type passent par le réseau Tor,
 // avec une sortie dans le pays choisi. Les sites voient une adresse IP de ce pays.
 //
-// Tor (programme officiel du Tor Project) est installé avec Lynxeye dans le dossier tor\.
+// Tor (programme officiel du Tor Project) est installé avec Lynxi dans le dossier tor\.
 // Il n'est lancé que quand on ouvre un onglet de ce type, et arrêté à la fermeture.
 
 use crate::UserEvent;
@@ -47,7 +47,7 @@ pub struct Tor {
     pub progress: u8,
 }
 
-/// Programme Tor : dans le dossier de Lynxeye sous Windows, celui du système ailleurs.
+/// Programme Tor : dans le dossier de Lynxi sous Windows, celui du système ailleurs.
 fn tor_paths() -> Option<(PathBuf, Option<PathBuf>)> {
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     if cfg!(windows) {
@@ -90,7 +90,7 @@ impl Tor {
             .args(["--ExitNodes", &format!("{{{country}}}")])
             .args(["--StrictNodes", "1"])
             .args(["--ClientOnly", "1"])
-            // Tor s'arrête tout seul si Lynxeye se ferme brutalement.
+            // Tor s'arrête tout seul si Lynxi se ferme brutalement.
             .args(["--__OwningControllerProcess", &std::process::id().to_string()])
             .args(["--Log", "notice stdout"])
             .stdin(Stdio::null())

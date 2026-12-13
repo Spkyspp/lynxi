@@ -17,6 +17,8 @@
   .hidden { display: none !important; }
 
   /* Nouvel onglet */
+  body.wall h1.logo, body.wall .hint, body.wall .shieldline { color: #fff; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
+  body.wall #q { background: rgba(20,20,20,.55); color: #fff; backdrop-filter: blur(8px); border-color: rgba(255,255,255,.18); }
   #newtab { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 40px 20px; }
   .logo-img { width: 112px; height: 112px; margin-bottom: -14px; filter: drop-shadow(0 6px 18px rgba(0,0,0,.25)); }
   h1.logo { font-size: 42px; letter-spacing: -1px; } h1.logo span { color: var(--fox); }
@@ -90,6 +92,19 @@
   .pv { display: block; width: 64px; height: 40px; border-radius: 6px; overflow: hidden; border: 1px solid var(--c5); }
   .pv i { display: block; height: 14px; } .pv i + i { height: 26px; }
   .pv-warm i { background: #1d1d1b; } .pv-warm i + i { background: #252523; }
+  .pv-custom { background: conic-gradient(#ff5e5e, #ffd23f, #3ddc84, #00ddff, #b38cff, #ff5e5e); }
+  .pv-custom i { background: transparent !important; }
+  .cpk { display: flex; gap: 14px; align-items: center; flex: none; }
+  .cpk label { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+  .cpk label.switch { display: inline-block; }
+  input[type=color] { width: 44px; height: 30px; border: 1px solid var(--c5); border-radius: 6px; background: var(--c2); padding: 2px; cursor: pointer; }
+  input[type=range] { accent-color: var(--acc); width: 160px; }
+  .wps { display: flex; flex-wrap: wrap; gap: 8px; max-width: 360px; justify-content: flex-end; }
+  .wp { width: 46px; height: 32px; padding: 2px; border-radius: 8px; border: 2px solid transparent; background: none; cursor: pointer; }
+  .wp span { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 5px; border: 1px solid var(--c5); font-size: 14px; }
+  .wp.on { border-color: var(--acc); }
+  #mods { width: 100%; min-height: 90px; margin-top: 8px; background: var(--c2); color: inherit; border: 1px solid var(--c5); border-radius: 8px; padding: 8px 10px; font: 12.5px "Cascadia Code", Consolas, monospace; resize: vertical; }
+  code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; background: var(--c3); padding: 1px 5px; border-radius: 4px; }
   .pv-black i { background: #0b0b0c; } .pv-black i + i { background: #141416; }
   .pv-night i { background: #1c1b22; } .pv-night i + i { background: #2b2a33; }
   .pv-light i { background: #e9e8e3; } .pv-light i + i { background: #f9f9f7; }
@@ -210,10 +225,16 @@ function confirmButton(btn, label, fn) {
 async function newtab() {
   document.title = "Nouvel onglet";
   const d = await api("newtab");
+  // Fond personnalisé (dégradé ou image), assombri selon le réglage.
+  if (d.wallpaper) {
+    document.body.style.background = `linear-gradient(rgba(0,0,0,${d.dim / 100}), rgba(0,0,0,${d.dim / 100})), ${d.wallpaper}`;
+    document.body.style.backgroundAttachment = "fixed";
+    document.body.classList.add("wall");
+  }
   $("#app").innerHTML = `
     <div id="newtab">
       <img class="logo-img" src="/logo.png" alt="">
-      <h1 class="logo">Lynx<span>eye</span></h1>
+      <h1 class="logo">Lynx<span>i</span></h1>
       <form id="f"><input id="q" autofocus autocomplete="off" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}"></form>
       <div class="tiles">${d.bookmarks.map(b => `
         <a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
@@ -335,7 +356,7 @@ async function downloads() {
     if (items.some(d => d.state === "progress")) timer = setTimeout(refresh, 500);
   }
   refresh();
-  window.__refresh = refresh; // appelé par Lynxeye quand un téléchargement commence
+  window.__refresh = refresh; // appelé par Lynxi quand un téléchargement commence
 }
 
 // ---------- Mots de passe ----------
@@ -374,7 +395,7 @@ async function passwords() {
         <button class="sm" data-a="edit" title="${esc(T("Modifier"))}">${ICO.edit}</button>
         <button class="sm" data-a="del" title="${esc(T("Supprimer"))}">${ICO.del}</button>
       </div>`).join("")
-      : `<p class="empty">${esc(T(data.logins.length ? "Aucun résultat" : "Aucun mot de passe enregistré. Lynxeye te proposera de les enregistrer quand tu te connectes à un site, ou importe-les depuis un autre navigateur."))}</p>`;
+      : `<p class="empty">${esc(T(data.logins.length ? "Aucun résultat" : "Aucun mot de passe enregistré. Lynxi te proposera de les enregistrer quand tu te connectes à un site, ou importe-les depuis un autre navigateur."))}</p>`;
     $("#never").innerHTML = data.never.length ? `<div class="day">${esc(T("Jamais proposé pour ces sites"))}</div>` + data.never.map(o =>
       `<div class="row"><span class="main"><span class="t">${esc(host(o))}</span></span><button class="sm" data-never="${esc(o)}" title="${esc(T("Supprimer"))}">✕</button></div>`).join("") : "";
   };
@@ -411,7 +432,7 @@ async function passwords() {
   $("#exp").onclick = async () => {
     const csv = await fetch("/api/pwexport", { headers: { "x-token": TOKEN } }).then(r => r.text());
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "Lynxeye-passwords.csv"; a.click();
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "Lynxi-passwords.csv"; a.click();
     toast(T("Fichier enregistré dans Téléchargements. Attention : il n'est pas chiffré."));
   };
   $("#app").addEventListener("click", async (e) => {
@@ -445,6 +466,9 @@ async function settings() {
           <div class="swatches">${d.themes.map(([id, name]) => `<button class="theme ${id === st.theme ? "on" : ""}" data-theme="${id}" title="${esc(name)}"><span class="pv pv-${id}"><i></i><i></i></span><span>${esc(name)}</span></button>`).join("")}</div></div>
         <div class="opt"><div><b>Couleur d'accent</b></div>
           <div class="swatches">${d.accents.map(([id, name, col]) => `<button class="accent ${id === st.accent ? "on" : ""}" data-accent="${id}" title="${esc(name)}" style="background:${col}"></button>`).join("")}</div></div>
+        <div class="opt"><div><b>Couleurs personnalisées</b><p>Choisis n'importe quelle couleur pour l'accent et pour le fond (thème « Personnalisé »).</p></div>
+          <div class="cpk"><label>${esc(T("Accent"))}<input type="color" id="acccustom" value="${esc(st.accent_custom || "#00ddff")}"></label>
+            <label>${esc(T("Fond"))}<input type="color" id="themecustom" value="${esc(st.theme_custom || "#1b2a3a")}"></label></div></div>
         <div class="opt"><div><b>Barre de favoris</b><p>Affiche tes favoris sous la barre d'adresse (Ctrl+Maj+B).</p></div>
           ${sw("bookmarks_bar")}</div>
         <div class="opt"><div><b>Thème des sites</b><p>Les sites qui ont un mode sombre l'utilisent selon ce choix.</p></div>
@@ -453,10 +477,32 @@ async function settings() {
           ${sw("force_dark")}</div>
         <div class="opt"><div><b>Panneau latéral</b><p>Une barre à droite pour garder des sites ouverts à côté (Discord, Spotify, ChatGPT…) et ta liste de lecture.</p></div>
           ${sw("panel_bar")}</div>
-        <div class="opt"><div><b>Lecteur PDF de Lynxeye</b><p>Ouvre les PDF avec un lecteur qui permet de surligner, écrire, dessiner, signer et enregistrer le document annoté.</p></div>
+        <div class="opt"><div><b>Lecteur PDF de Lynxi</b><p>Ouvre les PDF avec un lecteur qui permet de surligner, écrire, dessiner, signer et enregistrer le document annoté.</p></div>
           ${sw("pdf_viewer")}</div>
         <div class="opt"><div><b>Onglets verticaux</b><p>Affiche les onglets dans une colonne à gauche, pratique avec beaucoup d'onglets.</p></div>
           ${sw("vertical_tabs")}</div>
+      </section>
+
+      <section class="card">
+        <h3>Personnalisation</h3>
+        <div class="opt"><div><b>Fond de la page Nouvel onglet</b><p>Un dégradé, ou ta propre image.</p></div>
+          <div class="wps">
+            <button class="wp ${!st.wallpaper ? "on" : ""}" data-wp="" title="${esc(T("Aucun"))}"><span style="background:var(--c0)"></span></button>
+            ${d.wallpapers.map(([id, name, css]) => `<button class="wp ${st.wallpaper === id ? "on" : ""}" data-wp="${id}" title="${esc(T(name))}"><span style="background:${css}"></span></button>`).join("")}
+            <button class="wp ${st.wallpaper === "custom" ? "on" : ""}" id="wpimg" title="${esc(T("Ma propre image"))}"><span ${st.wallpaper_ver ? `style="background:url('/wallpaper?v=${st.wallpaper_ver}') center/cover"` : ""}>🖼</span></button>
+            <input type="file" id="wpfile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          </div></div>
+        <div class="opt"><div><b>Assombrir le fond</b><p>Pour que la recherche reste lisible sur une image claire.</p></div>
+          <input type="range" id="wpdim" min="0" max="80" step="5" value="${st.wallpaper_dim}"></div>
+        <div class="opt"><div><b>Coins</b></div>
+          <select id="corners">${[["round", "Arrondis"], ["square", "Carrés"]].map(([v, l]) => `<option value="${v}" ${v === st.corners ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Police de l'interface</b></div>
+          <select id="uifont">${d.fonts.map(([v, l, f]) => `<option value="${v}" ${v === st.ui_font ? "selected" : ""} style="font-family:${esc(f)}">${esc(T(l))}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Sons de l'interface</b><p>Petits sons quand tu cliques, tapes, ouvres ou fermes un onglet (comme Opera GX).</p></div>
+          <div class="cpk"><input type="range" id="uivol" min="5" max="100" step="5" value="${st.ui_volume}" ${st.ui_sounds ? "" : "disabled"}><label class="switch"><input type="checkbox" id="uisnd" ${st.ui_sounds ? "checked" : ""}><span></span></label></div></div>
+        <div class="opt"><div><b>Mods (CSS personnalisé)</b><p>Du CSS appliqué à tous les sites, pour changer leur apparence. Exemple : <code>body { filter: hue-rotate(90deg) }</code></p>
+          <textarea id="mods" spellcheck="false" placeholder="/* ${esc(T("Ton CSS ici"))} */">${esc(st.custom_css)}</textarea></div>
+          <button id="modsave">Appliquer</button></div>
       </section>
 
       <section class="card">
@@ -479,7 +525,7 @@ async function settings() {
           <select id="discard">${[[0, "Jamais"], [30, "Après 30 minutes"], [60, "Après 1 heure"], [180, "Après 3 heures"], [720, "Après 12 heures"]].map(([v, l]) => `<option value="${v}" ${v === st.discard_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Gestionnaire des tâches</b><p>Mémoire utilisée par chaque onglet, extension et processus.</p></div>
           <a href="${location.origin}/tasks"><button>Ouvrir</button></a></div>
-        <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxeye.</p></div>
+        <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxi.</p></div>
           ${sw("eco")}</div>
       </section>
 
@@ -500,7 +546,7 @@ async function settings() {
 
       <section class="card">
         <h3>Mots de passe et formulaires</h3>
-        <div class="opt"><div><b>Proposer d'enregistrer les mots de passe</b><p>Ils sont chiffrés par Windows dans ton profil Lynxeye et remplis automatiquement à la connexion.</p></div>
+        <div class="opt"><div><b>Proposer d'enregistrer les mots de passe</b><p>Ils sont chiffrés par Windows dans ton profil Lynxi et remplis automatiquement à la connexion.</p></div>
           ${sw("passwords")}</div>
         <div class="opt"><div><b>Gestionnaire de mots de passe</b><p>Voir, modifier, importer ou exporter tes mots de passe.</p></div>
           <a href="${location.origin}/passwords"><button>Ouvrir</button></a></div>
@@ -525,7 +571,7 @@ async function settings() {
             <label class="chk"><input type="checkbox" id="impbm" checked> <span>Favoris</span></label>
             <label class="chk"><input type="checkbox" id="imphist" checked> <span>Historique</span></label>
             <button class="primary" id="impgo">Importer</button></div>` : ""}</div>
-        <div class="opt"><div><b>Mots de passe</b><p>Exporte-les depuis l'autre navigateur en fichier CSV, puis importe ce fichier dans Lynxeye.</p></div>
+        <div class="opt"><div><b>Mots de passe</b><p>Exporte-les depuis l'autre navigateur en fichier CSV, puis importe ce fichier dans Lynxi.</p></div>
           <a href="${location.origin}/passwords"><button>Importer des mots de passe</button></a></div>
       </section>
 
@@ -537,7 +583,7 @@ async function settings() {
           <select id="tracking">${[["strict", "Stricte"], ["balanced", "Équilibrée"], ["basic", "De base"], ["off", "Désactivée"]].map(([v, l]) => `<option value="${v}" ${v === st.tracking ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Bloquer les cookies tiers</b><p>Les cookies déposés par d'autres sites que celui que tu visites (pubs, réseaux sociaux) sont bloqués. Prend effet au prochain démarrage.</p></div>
           ${sw("block_third_party_cookies")}</div>
-        <div class="opt"><div><b>HTTPS uniquement</b><p>Les pages s'ouvrent toujours en connexion sécurisée. Si un site ne le permet pas, Lynxeye te propose de continuer en HTTP.</p></div>
+        <div class="opt"><div><b>HTTPS uniquement</b><p>Les pages s'ouvrent toujours en connexion sécurisée. Si un site ne le permet pas, Lynxi te propose de continuer en HTTP.</p></div>
           ${sw("https_only")}</div>
         <div class="opt"><div><b>DNS sécurisé (DNS over HTTPS)</b><p>Chiffre les adresses des sites que tu visites : ton fournisseur d'accès ne les voit plus. Prend effet au prochain démarrage.</p></div>
           <select id="doh">${d.doh.map(([v, l]) => `<option value="${v}" ${v === st.doh ? "selected" : ""}>${esc(T(l))}</option>`).join("")}</select></div>
@@ -547,20 +593,20 @@ async function settings() {
           ${sw("cookie_banners")}</div>
         <div class="opt"><div><b>Global Privacy Control</b><p>Demande aux sites de ne pas vendre ni partager tes données (signal GPC et Do Not Track).</p></div>
           ${sw("gpc")}</div>
-        <div class="opt"><div><b>Effacer les données à la fermeture</b><p>Cookies, cache et historique sont supprimés quand tu fermes Lynxeye. Tu seras déconnecté des sites. Les favoris et les mots de passe sont gardés.</p></div>
+        <div class="opt"><div><b>Effacer les données à la fermeture</b><p>Cookies, cache et historique sont supprimés quand tu fermes Lynxi. Tu seras déconnecté des sites. Les favoris et les mots de passe sont gardés.</p></div>
           ${sw("clear_on_exit")}</div>
       </section>
 
       <section class="card">
         <h3>Autorisations des sites</h3>
-        <div class="opt"><div><b>Caméra, micro, position, notifications…</b><p>Lynxeye te demande à chaque fois qu'un site veut y accéder, et retient ta réponse.</p>
+        <div class="opt"><div><b>Caméra, micro, position, notifications…</b><p>Lynxi te demande à chaque fois qu'un site veut y accéder, et retient ta réponse.</p>
           <div id="perms" style="margin-top:8px"></div></div></div>
       </section>
 
       <section class="card">
         <h3>Synchronisation</h3>
         <div class="opt"><div><b>Synchroniser les favoris et les mots de passe entre tes PC</b>
-          <p>Sans serveur ni compte : Lynxeye dépose un fichier chiffré dans un dossier que tu synchronises toi-même (OneDrive, Google Drive, Dropbox, Syncthing, clé USB…). Seule ta phrase secrète peut l'ouvrir.</p>
+          <p>Sans serveur ni compte : Lynxi dépose un fichier chiffré dans un dossier que tu synchronises toi-même (OneDrive, Google Drive, Dropbox, Syncthing, clé USB…). Seule ta phrase secrète peut l'ouvrir.</p>
           ${st.sync_dir ? `<p>${esc(T("Dossier : {0}", st.sync_dir))}</p><p id="syncst"></p>` : `
           <div class="form" style="grid-template-columns:2fr 1fr">
             <label>Dossier synchronisé<input id="syncdir" value="${esc(d.sync.suggested)}"></label>
@@ -586,7 +632,7 @@ async function settings() {
 
       <section class="card">
         <h3>À propos</h3>
-        <p class="about"><b>Lynxeye ${esc(d.version)}</b> — navigateur léger écrit en Rust, moteur d'affichage Microsoft Edge WebView2, moteurs de recherche de Firefox. Liste de blocage : StevenBlack/hosts (licence MIT).</p>
+        <p class="about"><b>Lynxi ${esc(d.version)}</b> — navigateur léger écrit en Rust, moteur d'affichage Microsoft Edge WebView2, moteurs de recherche de Firefox. Liste de blocage : StevenBlack/hosts (licence MIT).</p>
       </section>
       <p id="saved" class="hint" style="text-align:center;margin-top:16px;opacity:0;transition:opacity .3s">Enregistré</p>
     </div>`;
@@ -596,6 +642,27 @@ async function settings() {
     b.onclick = () => act({ cmd: "set-theme", theme: b.dataset.theme, accent: st.accent }).then(() => location.reload());
   for (const b of document.querySelectorAll("button[data-accent]"))
     b.onclick = () => act({ cmd: "set-theme", theme: st.theme, accent: b.dataset.accent }).then(() => location.reload());
+  // Personnalisation
+  const style = (key, value, reload) => act({ cmd: "set-style", key, value }).then(() => reload ? location.reload() : saved());
+  $("#acccustom").onchange = (e) => style("accent_custom", e.target.value, true);
+  $("#themecustom").onchange = (e) => style("theme_custom", e.target.value, true);
+  $("#corners").onchange = (e) => style("corners", e.target.value, true);
+  $("#uifont").onchange = (e) => style("ui_font", e.target.value, true);
+  $("#wpdim").onchange = (e) => style("wallpaper_dim", +e.target.value);
+  $("#uivol").onchange = (e) => style("ui_volume", +e.target.value);
+  $("#uisnd").onchange = (e) => style("ui_sounds", e.target.checked, true);
+  for (const b of document.querySelectorAll("[data-wp]")) b.onclick = () => style("wallpaper", b.dataset.wp, true);
+  // Image perso : un clic la choisit (ou la remet si elle existe déjà), clic droit pour en changer.
+  $("#wpimg").onclick = () => st.wallpaper_ver && st.wallpaper !== "custom" ? style("wallpaper", "custom", true) : $("#wpfile").click();
+  $("#wpimg").oncontextmenu = (e) => { e.preventDefault(); $("#wpfile").click(); };
+  $("#wpfile").onchange = () => {
+    const f = $("#wpfile").files[0]; if (!f) return;
+    if (f.size > 25 * 1048576) { alert(T("Image trop grosse (25 Mo maximum).")); return; }
+    const r = new FileReader();
+    r.onload = () => act({ cmd: "set-wallpaper", data: r.result }).then(async (res) => { if (!res.ok) alert(T(await res.text())); location.reload(); });
+    r.readAsDataURL(f);
+  };
+  $("#modsave").onclick = () => style("custom_css", $("#mods").value);
   if ($("#impgo")) $("#impgo").onclick = async () => {
     $("#impgo").disabled = true; $("#impres").textContent = T("Import en cours…");
     const r = await act({ cmd: "import", source: $("#impsrc").value, bookmarks: $("#impbm").checked, history: $("#imphist").checked }).then(r => r.json());
@@ -751,7 +818,7 @@ async function extensions() {
 async function tasks() {
   document.title = "Gestionnaire des tâches";
   const mb = (b) => b ? (b / 1048576).toLocaleString(LANG, { maximumFractionDigits: b < 104857600 ? 1 : 0 }) + " " + T("Mo") : "—";
-  const KIND = { app: "Lynxeye (interface)", browser: "Moteur WebView2", gpu: "Processeur graphique (GPU)", utility: "Service (réseau, audio, stockage)",
+  const KIND = { app: "Lynxi (interface)", browser: "Moteur WebView2", gpu: "Processeur graphique (GPU)", utility: "Service (réseau, audio, stockage)",
     renderer: "Page", ui: "Barre d'outils et menus", extension: "Extension", other: "Autre processus" };
   const STATE = { active: "Affiché", open: "Ouvert", asleep: "En veille", discarded: "Déchargé" };
   const draw = (d) => {
@@ -785,13 +852,13 @@ async function tasks() {
 
 // ---------- Bienvenue ----------
 async function welcome() {
-  document.title = "Bienvenue dans Lynxeye";
+  document.title = "Bienvenue dans Lynxi";
   const d = await api("settings"), st = d.settings;
   const langOpts = [["auto", "Automatique"], ...d.languages];
   $("#app").innerHTML = `
     <div class="welcome">
       <img class="logo-img" src="/logo.png" alt="">
-      <h1>${T("Bienvenue dans {0}", "Lynx<span>eye</span>")}</h1>
+      <h1>${T("Bienvenue dans {0}", "Lynx<span>i</span>")}</h1>
       <p class="lead">Un navigateur léger, rapide et respectueux de ta vie privée.</p>
       <div class="feats">
         <div class="feat"><b>🛡 Vie privée</b>Pubs, traqueurs et bandeaux de cookies bloqués, HTTPS et DNS sécurisé activés.</div>
@@ -799,7 +866,7 @@ async function welcome() {
         <div class="feat"><b>🧩 Complet</b>Extensions Chrome, mots de passe, mode lecture, onglets verticaux, écran partagé…</div>
       </div>
       <section class="card">
-        <h3>Personnalise Lynxeye</h3>
+        <h3>Personnalise Lynxi</h3>
         <div class="opt"><div><b>Langue</b></div>
           <select id="lang">${langOpts.map(([v, l]) => `<option value="${v}" ${v === st.language ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Thème</b></div>
@@ -838,7 +905,7 @@ async function country() {
     <div id="newtab" class="country">
       <div class="bigflag">${c[2]}</div>
       <h1>${esc(ready ? T("Tu navigues depuis : {0}", c[1]) : d.available ? T("Connexion via {0}…", c[1]) : T("Tor est introuvable"))}</h1>
-      ${!d.available ? `<p class="hint">${esc(T("Réinstalle Lynxeye pour utiliser les onglets dans un autre pays."))}</p>`
+      ${!d.available ? `<p class="hint">${esc(T("Réinstalle Lynxi pour utiliser les onglets dans un autre pays."))}</p>`
         : ready ? `<form id="f"><input id="q" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}" autocomplete="off" autofocus></form>`
         : `<div class="tbar"><div style="width:${d.progress}%"></div></div><p class="hint">${esc(T("Connexion au réseau Tor… {0} %", d.progress))}</p>`}
       ${err ? `<p class="hint" style="color:var(--miss,#e66)">${esc(err)}</p>` : ""}

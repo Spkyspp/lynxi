@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const MAGIC: &[u8; 8] = b"RFSYNC01";
-const FILE: &str = "lynxeye-sync.bin";
+const FILE: &str = "lynxi-sync.bin";
 /// Tours de PBKDF2-HMAC-SHA256 (recommandation OWASP).
 const ROUNDS: u32 = 600_000;
 /// Les suppressions sont oubliées au bout de 180 jours.
@@ -157,7 +157,13 @@ pub fn forget_pass(profile: &Path) {
 }
 
 pub fn sync_file(dir: &str) -> PathBuf {
-    Path::new(dir).join(FILE)
+    let path = Path::new(dir).join(FILE);
+    // Fichier créé sous l'ancien nom (Lynxeye) : on le renomme.
+    let old = Path::new(dir).join("lynxeye-sync.bin");
+    if !path.exists() && old.exists() {
+        let _ = std::fs::rename(&old, &path);
+    }
+    path
 }
 
 /// Synchronise maintenant. Renvoie un résumé (nombre de favoris et de mots de passe).

@@ -1,8 +1,8 @@
-// Lecteur PDF de Lynxeye : PDF.js (Mozilla, Apache-2.0) intégré à l'exécutable.
+// Lecteur PDF de Lynxi : PDF.js (Mozilla, Apache-2.0) intégré à l'exécutable.
 // Permet de lire, surligner, écrire, dessiner, ajouter des images et enregistrer le PDF annoté.
 //
 // Le viewer est servi par les pages internes (/pdfjs/…) et lit le document via /pdf-file,
-// que Lynxeye télécharge lui-même (les sites ne permettent pas de le lire directement).
+// que Lynxi télécharge lui-même (les sites ne permettent pas de le lire directement).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

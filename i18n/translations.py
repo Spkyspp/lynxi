@@ -1,4 +1,4 @@
-# Traductions de l'interface de Lynxeye.
+# Traductions de l'interface de Lynxi.
 # Chaque entrée : le texte français (la clé) et sa traduction dans chaque langue.
 # Pour régénérer src/i18n.json :  python3 i18n/translations.py
 # {0}, {1}… sont remplacés par des nombres ou des noms.
@@ -136,16 +136,16 @@ T = {
   "表示していないタブは一時停止してメモリを解放します。クリックするとすぐに再開します。音声を再生中のタブはスリープしません。",
   "जो टैब आप नहीं देख रहे, उसे मेमोरी बचाने के लिए रोका जाता है। क्लिक करते ही वह फिर चालू हो जाता है। आवाज़ चला रहे टैब कभी स्लीप नहीं होते।"],
 "Économie de mémoire": ["Memory saver", "Ahorro de memoria", "Speichersparmodus", "Risparmio memoria", "Economia de memória", "Экономия памяти", "内存节省", "メモリセーバー", "मेमोरी सेवर"],
-"Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxeye.": [
-  "Groups tabs into fewer processes and turns off background services. Takes effect the next time Lynxeye starts.",
-  "Agrupa las pestañas en menos procesos y desactiva los servicios en segundo plano. Se aplica la próxima vez que se inicie Lynxeye.",
-  "Fasst Tabs in weniger Prozessen zusammen und deaktiviert Hintergrunddienste. Wirkt beim nächsten Start von Lynxeye.",
-  "Raggruppa le schede in meno processi e disattiva i servizi in background. Ha effetto al prossimo avvio di Lynxeye.",
-  "Agrupa as abas em menos processos e desliga serviços em segundo plano. Vale a partir da próxima vez que o Lynxeye abrir.",
-  "Объединяет вкладки в меньшее число процессов и отключает фоновые службы. Вступит в силу при следующем запуске Lynxeye.",
-  "将标签页合并到更少的进程中并关闭后台服务。下次启动 Lynxeye 时生效。",
-  "タブを少ないプロセスにまとめ、バックグラウンドのサービスを停止します。次回 Lynxeye の起動時に有効になります。",
-  "टैब को कम प्रोसेस में समूहित करता है और बैकग्राउंड सेवाएँ बंद करता है। Lynxeye के अगली बार शुरू होने पर लागू होता है।"],
+"Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxi.": [
+  "Groups tabs into fewer processes and turns off background services. Takes effect the next time Lynxi starts.",
+  "Agrupa las pestañas en menos procesos y desactiva los servicios en segundo plano. Se aplica la próxima vez que se inicie Lynxi.",
+  "Fasst Tabs in weniger Prozessen zusammen und deaktiviert Hintergrunddienste. Wirkt beim nächsten Start von Lynxi.",
+  "Raggruppa le schede in meno processi e disattiva i servizi in background. Ha effetto al prossimo avvio di Lynxi.",
+  "Agrupa as abas em menos processos e desliga serviços em segundo plano. Vale a partir da próxima vez que o Lynxi abrir.",
+  "Объединяет вкладки в меньшее число процессов и отключает фоновые службы. Вступит в силу при следующем запуске Lynxi.",
+  "将标签页合并到更少的进程中并关闭后台服务。下次启动 Lynxi 时生效。",
+  "タブを少ないプロセスにまとめ、バックグラウンドのサービスを停止します。次回 Lynxi の起動時に有効になります。",
+  "टैब को कम प्रोसेस में समूहित करता है और बैकग्राउंड सेवाएँ बंद करता है। Lynxi के अगली बार शुरू होने पर लागू होता है।"],
 "Démarrage et barre d'adresse": ["Startup and address bar", "Inicio y barra de direcciones", "Start und Adressleiste", "Avvio e barra degli indirizzi", "Inicialização e barra de endereços", "Запуск и адресная строка", "启动与地址栏", "起動とアドレスバー", "स्टार्टअप और पता बार"],
 "Rouvrir les onglets de la dernière fois": ["Reopen tabs from last time", "Reabrir las pestañas de la última vez", "Tabs der letzten Sitzung wieder öffnen", "Riapri le schede dell'ultima volta", "Reabrir as abas da última vez", "Восстанавливать вкладки прошлого сеанса", "重新打开上次的标签页", "前回のタブを再度開く", "पिछली बार के टैब फिर से खोलें"],
 "Les onglets se rechargent seulement quand tu cliques dessus, pour un démarrage rapide. Ctrl+Maj+T rouvre le dernier onglet fermé.": [
@@ -186,7 +186,7 @@ T = {
 "Réactiver le bloqueur sur ce site": ["Turn the blocker back on for this site", "Reactivar el bloqueador en este sitio", "Blocker für diese Website wieder aktivieren", "Riattiva il blocco su questo sito", "Reativar o bloqueador neste site", "Снова включить блокировщик для этого сайта", "在此网站上重新开启拦截", "このサイトでブロッカーを再び有効にする", "इस साइट के लिए अवरोधक फिर से चालू करें"],
 "Mots de passe et formulaires": ["Passwords and forms", "Contraseñas y formularios", "Passwörter und Formulare", "Password e moduli", "Senhas e formulários", "Пароли и формы", "密码和表单", "パスワードとフォーム", "पासवर्ड और फ़ॉर्म"],
 "Proposer d'enregistrer les mots de passe": ["Offer to save passwords", "Ofrecer guardar contraseñas", "Speichern von Passwörtern anbieten", "Proponi di salvare le password", "Oferecer para salvar senhas", "Предлагать сохранять пароли", "提示保存密码", "パスワードの保存を確認する", "पासवर्ड सहेजने का सुझाव दें"],
-"Ils sont chiffrés par Windows dans ton profil Lynxeye et remplis automatiquement à la connexion.": ["They are encrypted by Windows in your Lynxeye profile and filled in automatically when you sign in.", "Windows las cifra en tu perfil de Lynxeye y se rellenan automáticamente al iniciar sesión.", "Sie werden von Windows in deinem Lynxeye-Profil verschlüsselt und bei der Anmeldung automatisch ausgefüllt.", "Vengono crittografate da Windows nel tuo profilo Lynxeye e compilate automaticamente all'accesso.", "Elas são criptografadas pelo Windows no seu perfil do Lynxeye e preenchidas automaticamente ao entrar.", "Они шифруются Windows в вашем профиле Lynxeye и подставляются автоматически при входе.", "密码由 Windows 加密保存在你的 Lynxeye 配置文件中，登录时自动填写。", "パスワードは Windows によって Lynxeye のプロファイル内で暗号化され、ログイン時に自動入力されます。", "ये Windows द्वारा आपकी Lynxeye प्रोफ़ाइल में एन्क्रिप्ट किए जाते हैं और साइन इन करते समय अपने आप भरे जाते हैं।"],
+"Ils sont chiffrés par Windows dans ton profil Lynxi et remplis automatiquement à la connexion.": ["They are encrypted by Windows in your Lynxi profile and filled in automatically when you sign in.", "Windows las cifra en tu perfil de Lynxi y se rellenan automáticamente al iniciar sesión.", "Sie werden von Windows in deinem Lynxi-Profil verschlüsselt und bei der Anmeldung automatisch ausgefüllt.", "Vengono crittografate da Windows nel tuo profilo Lynxi e compilate automaticamente all'accesso.", "Elas são criptografadas pelo Windows no seu perfil do Lynxi e preenchidas automaticamente ao entrar.", "Они шифруются Windows в вашем профиле Lynxi и подставляются автоматически при входе.", "密码由 Windows 加密保存在你的 Lynxi 配置文件中，登录时自动填写。", "パスワードは Windows によって Lynxi のプロファイル内で暗号化され、ログイン時に自動入力されます。", "ये Windows द्वारा आपकी Lynxi प्रोफ़ाइल में एन्क्रिप्ट किए जाते हैं और साइन इन करते समय अपने आप भरे जाते हैं।"],
 "Remplissage automatique des formulaires": ["Autofill forms", "Autocompletar formularios", "Formulare automatisch ausfüllen", "Compilazione automatica dei moduli", "Preenchimento automático de formulários", "Автозаполнение форм", "自动填写表单", "フォームの自動入力", "फ़ॉर्म अपने आप भरें"],
 "Nom, adresse, e-mail, téléphone…": ["Name, address, email, phone…", "Nombre, dirección, correo, teléfono…", "Name, Adresse, E-Mail, Telefon…", "Nome, indirizzo, e-mail, telefono…", "Nome, endereço, e-mail, telefone…", "Имя, адрес, эл. почта, телефон…", "姓名、地址、电子邮件、电话…", "名前、住所、メール、電話番号…", "नाम, पता, ईमेल, फ़ोन…"],
 "Effacer ce qui est enregistré": ["Clear saved data", "Borrar lo guardado", "Gespeicherte Daten löschen", "Cancella i dati salvati", "Limpar dados salvos", "Удалить сохранённое", "清除已保存的内容", "保存済みの内容を消去", "सहेजा गया डेटा मिटाएँ"],
@@ -252,6 +252,8 @@ def build():
     table.update(V07)
     from v08 import V08
     table.update(V08)
+    from v09 import V09
+    table.update(V09)
     out = {"languages": LANGS, "strings": {code: {} for code, _ in LANGS}}
     for fr, tr in table.items():
         assert len(tr) == len(COLS), fr

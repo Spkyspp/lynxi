@@ -1,26 +1,26 @@
-; Installateur Lynxeye (NSIS)
+; Installateur Lynxi (NSIS)
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 
-!define APP      "Lynxeye"
-!define VERSION  "0.8.0"
-!define EXE      "lynxeye.exe"
+!define APP      "Lynxi"
+!define VERSION  "0.9.0"
+!define EXE      "lynxi.exe"
 !ifndef EXE_DIR
-  !define EXE_DIR "..\target\release"   ; dossier de lynxeye.exe (passé par la compilation)
+  !define EXE_DIR "..\target\release"   ; dossier de lynxi.exe (passé par la compilation)
 !endif
 !define UNINST   "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 !define WV2GUID  "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 Name "${APP}"
-OutFile "Lynxeye-Setup.exe"
+OutFile "Lynxi-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "Software\${APP}" "InstallDir"
 RequestExecutionLevel user          ; pas besoin des droits administrateur
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "0.8.0.0"
+VIProductVersion "0.9.0.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
@@ -122,7 +122,7 @@ FunctionEnd
 
 Section "$(SecMainName)" SecMain
   SectionIn RO
-  nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme Lynxeye s'il est ouvert (mise à jour)
+  nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme Lynxi s'il est ouvert (mise à jour)
 
 
   SetOutPath "$INSTDIR"
