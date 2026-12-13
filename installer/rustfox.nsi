@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP      "RustFox"
-!define VERSION  "0.6.0"
+!define VERSION  "0.7.0"
 !define EXE      "rustfox.exe"
 !ifndef EXE_DIR
   !define EXE_DIR "..\target\release"   ; dossier de rustfox.exe (passé par la compilation)
@@ -20,7 +20,7 @@ RequestExecutionLevel user          ; pas besoin des droits administrateur
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "0.6.0.0"
+VIProductVersion "0.7.0.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"

@@ -248,6 +248,8 @@ def build():
         assert fr in AR, "arabe manquant : " + fr
         table[fr] = tr + [AR[fr]]
     table.update(NEW)
+    from v07 import V07
+    table.update(V07)
     out = {"languages": LANGS, "strings": {code: {} for code, _ in LANGS}}
     for fr, tr in table.items():
         assert len(tr) == len(COLS), fr

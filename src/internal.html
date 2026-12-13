@@ -594,7 +594,7 @@ async function settings() {
   if ($("#syncst")) {
     const s = d.sync.status, last = st.sync_last ? new Date(st.sync_last * 1000).toLocaleString(LANG, { dateStyle: "medium", timeStyle: "short" }) : "";
     $("#syncst").textContent = s === "running" ? T("Synchronisation…")
-      : s.startsWith("error:") ? T("Échec : {0}", s.slice(6))
+      : s.startsWith("error:") ? T("Échec : {0}", T(s.slice(6)))
       : s.startsWith("ok:") ? T("Synchronisé : {0} favoris et {1} mots de passe.", s.split(":")[1], s.split(":")[2]) + (last ? " " + T("Dernière fois : {0}", last) : "")
       : last ? T("Dernière synchronisation : {0}", last) : "";
     if (s.startsWith("error:")) $("#syncst").style.color = "var(--miss, #e66)";
@@ -657,7 +657,7 @@ async function privacy() {
       </div>
       <section class="card">
         <h3>Protections actives</h3>
-        ${d.protections.map(([l, on]) => `<div class="opt"><div>${esc(T(l.split(" : ")[0]))}${l.includes(" : ") ? " : " + esc(T(l.split(" : ")[1])) : ""}</div><span class="pill ${on ? "on" : ""}">${esc(T(on ? "Activée" : "Désactivée"))}</span></div>`).join("")}
+        ${d.protections.map(([l, on]) => `<div class="opt"><div>${esc(T(l.split(" : ")[0]))}${l.includes(" : ") ? (LANG === "fr" ? " : " : ": ") + esc(T(l.split(" : ")[1])) : ""}</div><span class="pill ${on ? "on" : ""}">${esc(T(on ? "Activée" : "Désactivée"))}</span></div>`).join("")}
         <div class="opt"><div></div><a href="${location.origin}/settings"><button>Modifier les protections</button></a></div>
       </section>
       <section class="card">

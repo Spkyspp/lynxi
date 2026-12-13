@@ -504,6 +504,8 @@ const COOKIE_JS: &str = r##"(() => {
   const WORDS = /^(tout refuser|refuser tout|tout rejeter|rejeter tout|refuser|refuser et fermer|continuer sans accepter|reject all|reject|decline all|decline|deny all|deny|refuse all|only necessary|necessary only|use necessary cookies only|accept only essential|nur notwendige|alle ablehnen|ablehnen|rechazar todo|rechazar|rifiuta tutto|rifiuta|rejeitar tudo|rejeitar|recusar|отклонить все|отклонить|全部拒绝|拒绝|すべて拒否|拒否|رفض الكل|رفض|uniquement les cookies nécessaires|seulement les cookies nécessaires|cookies nécessaires uniquement)$/i;
   const ZONE = /cookie|consent|gdpr|rgpd|cmp|privacy|didomi|onetrust|banner|tarteaucitron|axeptio|sp_message|usercentrics/i;
   let done = false, tries = 0;
+  // Pages de consentement dédiées (consent.google.com, consent.youtube.com…).
+  const consentSite = /^consent\./.test(location.hostname);
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const click = (el) => { done = true; el.click(); try { window.ipc && window.ipc.postMessage("key:banner"); } catch (e) {} };
   const zoneOf = (el) => { for (let p = el, i = 0; p && i < 12; p = p.parentElement, i++) if (ZONE.test((p.id || "") + " " + (typeof p.className === "string" ? p.className : "") + " " + (p.getAttribute && (p.getAttribute("aria-label") || "")))) return true; return false; };
@@ -511,7 +513,7 @@ const COOKIE_JS: &str = r##"(() => {
     for (const s of SEL) { const el = root.querySelector(s); if (el && visible(el)) { click(el); return true; } }
     for (const el of root.querySelectorAll("button, [role=button], a.button, a[class*=btn], input[type=button], input[type=submit]")) {
       const t = (el.innerText || el.value || "").trim().replace(/\s+/g, " ");
-      if (t.length < 40 && WORDS.test(t) && visible(el) && zoneOf(el)) { click(el); return true; }
+      if (t.length < 40 && WORDS.test(t) && visible(el) && (consentSite || zoneOf(el))) { click(el); return true; }
     }
     for (const host of root.querySelectorAll("#usercentrics-root, #cmpwrapper, [id*=consent]")) if (host.shadowRoot && scan(host.shadowRoot)) return true;
     return false;
@@ -2109,6 +2111,9 @@ impl App {
                     self.store.lock().unwrap().record_banner();
                     return false;
                 }
+                if cmd == "focused" && self.popup.as_ref().map(|p| p.kind == "extpopup").unwrap_or(false) {
+                    self.close_popup();
+                }
                 if cmd == "focused" {
                     // Écran partagé : le côté cliqué devient l'onglet actif.
                     if id != self.active && self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
@@ -2252,6 +2257,20 @@ impl App {
             }
             UserEvent::Action(a) => self.page_action(&a),
             UserEvent::Upgrade(id, http, https) => {
+                // Le site renvoie en boucle de HTTPS vers HTTP : il ne fonctionne qu'en HTTP.
+                if self.tab(id).and_then(|t| t.upgraded.as_deref()) == Some(http.as_str()) {
+                    let host = adblock::host_of(&http);
+                    self.store.lock().unwrap().http_ok.insert(host.clone());
+                    if let Some(t) = self.tab_mut(id) {
+                        t.upgraded = None;
+                        if let Some(v) = &t.view { let _ = v.load_url(&http); }
+                    }
+                    if id == self.active {
+                        let text = self.tr("{0} ne prend pas en charge une connexion sécurisée (HTTPS).", &[&host]);
+                        self.show_info(text, vec![], Some(6));
+                    }
+                    return false;
+                }
                 self.store.lock().unwrap().record_upgrade();
                 if let Some(t) = self.tab_mut(id) {
                     t.upgraded = Some(http);
@@ -2377,6 +2396,12 @@ impl App {
             return quit;
         }
         match name {
+            "focused" => {
+                // Clic dans la barre d'outils : la fenêtre d'une extension se ferme.
+                if self.popup.as_ref().map(|p| p.kind == "extpopup").unwrap_or(false) {
+                    self.close_popup();
+                }
+            }
             "show" => {
                 if !self.host.window.is_visible() {
                     self.host.window.set_visible(true);
