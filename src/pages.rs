@@ -242,6 +242,9 @@ pub fn handler(
             };
         }
 
+        if path == "logo.png" {
+            return respond(200, "image/png", include_bytes!("../assets/logo.png").to_vec());
+        }
         match PAGES.iter().find(|p| **p == path) {
             Some(page) => {
                 let head = crate::theme::head(&store.lock().unwrap().settings);
