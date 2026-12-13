@@ -44,6 +44,25 @@ pub fn display_url(url: &str) -> String {
 
 type Resp = Response<Cow<'static, [u8]>>;
 
+/// Décodage des %XX d'une adresse.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
     Response::builder()
         .status(status)
@@ -102,7 +121,13 @@ pub fn handler(
                     }))
                 }
                 "action" => {
-                    let a: Value = serde_json::from_slice(req.body()).unwrap_or(Value::Null);
+                    let mut a: Value = serde_json::from_slice(req.body()).unwrap_or(Value::Null);
+                    if a.is_null() {
+                        // Corps vide : paramètres recopiés dans l'adresse (?d=…).
+                        if let Some(d) = req.uri().query().and_then(|q| q.strip_prefix("d=")) {
+                            a = serde_json::from_str(&percent_decode(d)).unwrap_or(Value::Null);
+                        }
+                    }
                     let s = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let n = |k: &str| a.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
                     match s("cmd").as_str() {

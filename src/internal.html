@@ -109,7 +109,13 @@ const PAGE = "{{PAGE}}", TOKEN = "{{TOKEN}}";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 const api = (p) => fetch("/api/" + p, { headers: { "x-token": TOKEN } }).then(r => r.json());
-const act = (body) => fetch("/api/action", { method: "POST", headers: { "x-token": TOKEN, "content-type": "application/json" }, body: JSON.stringify(body) });
+// Les paramètres partent dans le corps de la requête ; les petits sont aussi recopiés dans l'adresse,
+// car certains moteurs (WebKitGTK) ne transmettent pas le corps aux pages internes.
+const act = (body) => {
+  const json = JSON.stringify(body);
+  const q = json.length < 1500 ? "?d=" + encodeURIComponent(json) : "";
+  return fetch("/api/action" + q, { method: "POST", headers: { "x-token": TOKEN, "content-type": "application/json" }, body: json });
+};
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 
@@ -454,9 +460,9 @@ async function settings() {
     </div>`;
   const saved = () => { $("#saved").style.opacity = 1; setTimeout(() => $("#saved").style.opacity = 0, 1200); };
   $("#engine").onchange = (e) => act({ cmd: "set-engine", value: e.target.value }).then(saved);
-  for (const b of document.querySelectorAll("[data-theme]"))
+  for (const b of document.querySelectorAll("button[data-theme]"))
     b.onclick = () => act({ cmd: "set-theme", theme: b.dataset.theme, accent: st.accent }).then(() => location.reload());
-  for (const b of document.querySelectorAll("[data-accent]"))
+  for (const b of document.querySelectorAll("button[data-accent]"))
     b.onclick = () => act({ cmd: "set-theme", theme: st.theme, accent: b.dataset.accent }).then(() => location.reload());
   if ($("#impgo")) $("#impgo").onclick = async () => {
     $("#impgo").disabled = true; $("#impres").textContent = T("Import en cours…");

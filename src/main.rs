@@ -1514,6 +1514,8 @@ impl App {
                 // Nouvelle langue : on recharge la barre d'outils et les pages internes.
                 self.lang = i18n::resolve(&self.store.lock().unwrap().settings.language);
                 let _ = self.toolbar.load_html(&toolbar_html(&self.head()));
+                // La barre d'outils repart de zéro : il faudra lui renvoyer la barre de favoris.
+                self.bar_sent.set(0);
                 for t in &self.tabs {
                     if let (Some(v), Some(_)) = (&t.view, internal_page(&t.url)) {
                         let _ = v.reload();
