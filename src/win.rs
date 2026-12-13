@@ -728,11 +728,9 @@ pub fn process_memory(pid: u32) -> u64 {
 /// Miniature de l'onglet (JPEG d'environ 280 px de large), pour l'aperçu au survol.
 pub fn thumbnail(view: &wry::WebView, tab: u32, width: f64, height: f64, proxy: EventLoopProxy<UserEvent>) {
     let wv = view.webview();
-    let h = (width * 9.0 / 16.0).min(height).max(1.0);
-    let params = serde_json::json!({
-        "format": "jpeg", "quality": 70, "fromSurface": true,
-        "clip": { "x": 0, "y": 0, "width": width.max(1.0), "height": h, "scale": (560.0 / width.max(1.0)).min(1.0) }
-    });
+    // Pas de « clip » avec « scale » : WebView2 garde ce zoom et la page reste rétrécie dans un coin.
+    let _ = (width, height);
+    let params = serde_json::json!({ "format": "jpeg", "quality": 35, "fromSurface": true, "captureBeyondViewport": false });
     unsafe {
         let _ = wv.CallDevToolsProtocolMethod(
             &windows_core::HSTRING::from("Page.captureScreenshot"),
