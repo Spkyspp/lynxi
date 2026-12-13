@@ -80,7 +80,9 @@ pub struct Settings {
     pub sync_dir: String,
     /// Date de la dernière synchronisation réussie.
     pub sync_last: u64,
-    /// Afficher la barre du panneau latéral (à droite).
+    /// Afficher la barre du panneau latéral (à droite). Désactivé par défaut
+    /// (nouveau nom de réglage : l'ancien, activé par défaut en 0.8, est ignoré).
+    #[serde(rename = "side_panel")]
     pub panel_bar: bool,
     /// Sites du panneau latéral.
     pub panels: Vec<PanelSite>,
@@ -161,7 +163,7 @@ impl Default for Settings {
             shortcuts: HashMap::new(),
             sync_dir: String::new(),
             sync_last: 0,
-            panel_bar: true,
+            panel_bar: false,
             panels: [
                 ("https://chatgpt.com/", "ChatGPT"),
                 ("https://discord.com/app", "Discord"),

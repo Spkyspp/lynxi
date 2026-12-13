@@ -1061,9 +1061,12 @@ impl App {
         } else {
             WebViewBuilder::new_with_web_context(&mut self.context)
         };
+        // Fond de la couleur du thème : pas de flash blanc pendant le chargement d'une page.
+        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
         let mut builder = with_engine_options(base, &args)
             .with_bounds(bounds)
             .with_url(&target)
+            .with_background_color((r, g, b, 255))
             .with_visible(false)
             .with_incognito(private)
             .with_devtools(true)
@@ -2950,7 +2953,7 @@ impl App {
             return false;
         }
         match name {
-            "countrytab" if arg.is_empty() => self.country_menu("countrytab", ""),
+            "countrytab" if arg.is_empty() || arg.contains(',') => self.country_menu("countrytab", arg),
             "countrytab" => self.open_country_tab(arg),
             "countrypick" => self.country_menu("setcountry", arg),
             "setcountry" => {

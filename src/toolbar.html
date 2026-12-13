@@ -185,6 +185,7 @@
       <svg class="ring" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12.5" stroke="var(--c3)" stroke-width="2"/><circle id="ringfg" cx="14" cy="14" r="12.5" stroke="var(--acc)" stroke-width="2" stroke-dasharray="78.5" stroke-dashoffset="78.5"/></svg>
     </button>
     <div class="sep"></div>
+    <button id="globe" title="Onglet dans un autre pays"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3"/><path d="M1.8 8h12.4M8 1.7c1.8 1.8 2.7 3.9 2.7 6.3S9.8 12.5 8 14.3C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.7z"/></svg></button>
     <button id="private" title="Nouvel onglet privé (Ctrl+Maj+N)" style="color:var(--priv)"><svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></svg></button>
     <button id="fs" title="Plein écran (F11)"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
     <button id="menu" title="Ouvrir le menu"><svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r=".6" fill="currentColor"/><circle cx="8" cy="8" r=".6" fill="currentColor"/><circle cx="8" cy="12.5" r=".6" fill="currentColor"/></svg></button>
@@ -220,6 +221,7 @@ for (const id of ["back", "forward", "home", "history", "bookmarks"]) $(id).oncl
 $("reload").onclick = () => send(S.loading ? "stop" : "reload");
 $("newtab").onclick = () => send("new");
 $("private").onclick = () => send("newprivate");
+$("globe").onclick = () => { const r = $("globe").getBoundingClientRect(); send(`countrytab:${Math.max(0, Math.round(r.right - 280))},${Math.round(r.bottom + 2)}`); };
 $("dl").onclick = () => send("downloads");
 $("fs").onclick = () => send("fullscreen");
 $("menu").onclick = () => send("menu");
