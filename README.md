@@ -1,6 +1,8 @@
-<p align="center"><img src="assets/icon-128.png" width="96" alt="RustFox"></p>
+<p align="center"><img src="assets/icon-128.png" width="96" alt="Lynxeye"></p>
 
-<h1 align="center">RustFox</h1>
+<h1 align="center">Lynxeye</h1>
+
+<p align="center"><i>Formerly RustFox.</i></p>
 
 <p align="center">A lightweight web browser written in Rust, built on the WebView2 (Chromium) engine, with Firefox's search engines.</p>
 
@@ -22,7 +24,7 @@
 - **Chrome extensions** (Manifest V3) from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader, SponsorBlock…
 - **Import** bookmarks and history from Chrome, Edge, Firefox, Brave, Opera and Opera GX
 - **Bookmarks bar** (`Ctrl+Shift+B`), **reader view** (`F9`, Mozilla [Readability](https://github.com/mozilla/readability), Apache-2.0)
-- **Screenshots** of the visible area (`Ctrl+Shift+S`) or the full page, saved to Pictures\RustFox
+- **Screenshots** of the visible area (`Ctrl+Shift+S`) or the full page, saved to Pictures\Lynxeye
 - **Themes**: warm gray, black, night blue, light — with 5 accent colors; site theme (light / dark / like Windows) and optional **forced dark mode**
 - **Zoom remembered per site**, **find in page** (`Ctrl+F`), **full screen** (`F11`), developer tools (`F12`)
 - **Customizable keyboard shortcuts**
@@ -43,7 +45,7 @@
 - No telemetry: Edge background services, SmartScreen, sync, crash reports and component updates are turned off
 
 ### Performance
-- **Lightweight**: RustFox itself is ~5 MB because it reuses the WebView2 (Chromium) engine already installed on Windows
+- **Lightweight**: Lynxeye itself is ~5 MB because it reuses the WebView2 (Chromium) engine already installed on Windows
 - **Memory saver**: inactive tabs are put to sleep, then fully **discarded** (0 MB) after a while; fewer processes
 - **Task manager** (`Shift+Esc`): memory used by each tab, extension and process
 - The window only appears once the interface is ready (no white flash at startup)
@@ -75,8 +77,8 @@ All shortcuts can be changed in **Settings → Keyboard shortcuts**.
 ```
 src/                 the browser (wry + tao)
   main.rs            window, tabs, commands
-  pages.rs           internal pages (rustfox://history, bookmarks, downloads, settings, privacy, extensions, tasks, welcome)
-  store.rs           settings, bookmarks, history, session (JSON in %LOCALAPPDATA%\RustFox)
+  pages.rs           internal pages (lynxeye://history, bookmarks, downloads, settings, privacy, extensions, tasks, welcome)
+  store.rs           settings, bookmarks, history, session (JSON in %LOCALAPPDATA%\Lynxeye)
   adblock.rs         ad blocker
   passwords.rs       password manager (DPAPI-encrypted vault, CSV import/export)
   importer.rs        import from other browsers
@@ -98,12 +100,12 @@ installer/           NSIS installer script
 ## Building
 
 Every push to `main` builds the Windows installer with GitHub Actions
-(**Actions** tab → latest run → **RustFox-Setup** artifact).
+(**Actions** tab → latest run → **Lynxeye-Setup** artifact).
 
 Local build (Windows, with [Rust](https://rustup.rs) installed):
 
 ```bash
-cargo build --release      # → target/release/rustfox.exe
+cargo build --release      # → target/release/lynxeye.exe
 ```
 
 The release profile uses `opt-level = 3`, fat LTO, `codegen-units = 1`, `panic = "abort"` and `strip`.

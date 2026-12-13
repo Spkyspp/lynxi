@@ -1,0 +1,21 @@
+1 ICON "icon.ico"
+1 VERSIONINFO
+FILEVERSION 0,7,0,0
+PRODUCTVERSION 0,7,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040C04B0"
+    BEGIN
+      VALUE "FileDescription", "Lynxeye"
+      VALUE "ProductName", "Lynxeye"
+      VALUE "FileVersion", "0.7.0"
+      VALUE "ProductVersion", "0.7.0"
+      VALUE "OriginalFilename", "lynxeye.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x040C, 1200
+  END
+END

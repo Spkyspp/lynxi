@@ -1,4 +1,4 @@
-// RustFox — navigateur web léger en Rust.
+// Lynxeye — navigateur web léger en Rust.
 // Une barre d'outils (onglets + adresse) et une "webview" par onglet, dans une même fenêtre.
 // Les recherches utilisent les mêmes moteurs (et les mêmes URL) que Firefox.
 
@@ -279,7 +279,7 @@ struct Popup {
     w: f64,
 }
 
-/// Mode lecture : Readability (Mozilla) + l'affichage de RustFox.
+/// Mode lecture : Readability (Mozilla) + l'affichage de Lynxeye.
 const READABILITY_JS: &str = include_str!("vendor/Readability.js");
 const READER_JS: &str = include_str!("reader.js");
 
@@ -536,7 +536,7 @@ fn main() -> wry::Result<()> {
 
     // Fenêtre sans cadre Windows : les onglets prennent la place de la barre de titre (comme Chrome).
     let builder = WindowBuilder::new()
-        .with_title("RustFox")
+        .with_title("Lynxeye")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(520.0, 320.0))
         .with_decorations(false)
@@ -685,7 +685,9 @@ fn main() -> wry::Result<()> {
         app.open_tab(None, false, None);
     } else {
         for t in &session.tabs {
-            let id = app.add_tab(t.url.clone(), t.title.clone(), false, None);
+            // Pages internes enregistrées sous l'ancien nom (rustfox://…) : nouvelle adresse.
+            let url = internal_page(&t.url).map(internal_url).unwrap_or_else(|| t.url.clone());
+            let id = app.add_tab(url, t.title.clone(), false, None);
             if let Some(tab) = app.tab_mut(id) {
                 tab.pinned = t.pinned;
                 tab.group = t.group;
@@ -756,7 +758,7 @@ fn main() -> wry::Result<()> {
     });
 }
 
-/// Supprime les données des sites (cookies, cache, stockage) en gardant le profil RustFox.
+/// Supprime les données des sites (cookies, cache, stockage) en gardant le profil Lynxeye.
 fn wipe_web_data(dir: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
@@ -1146,8 +1148,8 @@ impl App {
 
     fn update_title(&self) {
         let title = match self.current() {
-            Some(t) if !t.title.trim().is_empty() => format!("{} — RustFox", t.title),
-            _ => "RustFox".into(),
+            Some(t) if !t.title.trim().is_empty() => format!("{} — Lynxeye", t.title),
+            _ => "Lynxeye".into(),
         };
         self.host.window.set_title(&title);
     }
@@ -1756,7 +1758,7 @@ impl App {
         }
     }
 
-    /// Tableau du gestionnaire des tâches : un rang par onglet, puis les processus de RustFox.
+    /// Tableau du gestionnaire des tâches : un rang par onglet, puis les processus de Lynxeye.
     fn tasks_json(&self, procs: Vec<(u32, String, Vec<String>, u64)>) -> serde_json::Value {
         let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
         let mut rows = Vec::new();
@@ -2389,7 +2391,7 @@ impl App {
 
     /// Commandes de la barre d'outils et des raccourcis. Renvoie true pour quitter.
     fn command(&mut self, cmd: &str) -> bool {
-        if std::env::var_os("RUSTFOX_DEBUG").is_some() { eprintln!("cmd: {cmd}"); }
+        if std::env::var_os("LYNXEYE_DEBUG").is_some() { eprintln!("cmd: {cmd}"); }
         let (name, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
         let active = self.active;
         if let Some(quit) = self.tab_command(name, arg) {
@@ -2418,6 +2420,8 @@ impl App {
                 }
                 self.ensure_sidebar();
                 self.layout();
+                // La barre vient de (re)charger : on lui renvoie les favoris.
+                self.bar_sent.set(0);
                 self.sync();
             }
             "new" => self.open_tab(None, false, None),
@@ -2856,13 +2860,19 @@ fn dirs_download() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Downloads"))
 }
 
-/// Dossier des données : %LOCALAPPDATA%\RustFox sous Windows, ~/.local/share/rustfox ailleurs.
+/// Dossier des données : %LOCALAPPDATA%\Lynxeye sous Windows, ~/.local/share/lynxeye ailleurs.
 fn data_dir() -> std::path::PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(if cfg!(windows) { "RustFox" } else { "rustfox" });
+    let dir = base.join(if cfg!(windows) { "Lynxeye" } else { "lynxeye" });
+    // Ancien nom du navigateur (RustFox) : le profil est repris tel quel.
+    let old = base.join(if cfg!(windows) { "RustFox" } else { "rustfox" });
+    if !dir.exists() && old.is_dir() && std::fs::rename(&old, &dir).is_err() {
+        // Dossier encore utilisé (ancienne version ouverte) : on continue avec l'ancien.
+        return old;
+    }
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -2887,7 +2897,7 @@ fn resolve_input(input: &str, engine: &Engine) -> String {
         return String::new();
     }
     let lower = s.to_ascii_lowercase();
-    if let Some(page) = lower.strip_prefix("rustfox://") {
+    if let Some(page) = lower.strip_prefix("lynxeye://") {
         let page = page.trim_end_matches('/');
         if pages::PAGES.contains(&page) {
             return internal_url(page);
@@ -2950,7 +2960,7 @@ mod tests {
         assert!(is_local_host("http://192.168.1.1/"));
         assert!(is_local_host("http://example.com:8080/"));
         assert!(is_local_host("http://nas.local/"));
-        assert!(is_local_host("http://rustfox.localhost/settings"));
+        assert!(is_local_host("http://lynxeye.localhost/settings"));
         assert!(is_local_host("http://router/"));
         assert!(!is_local_host("http://example.com/page"));
         assert!(!is_local_host("http://user@www.wikipedia.org/"));
@@ -2974,19 +2984,21 @@ mod tests {
         assert_eq!(resolve_input("rust-lang.org", g), "https://rust-lang.org");
         assert_eq!(resolve_input("https://a.fr/x", g), "https://a.fr/x");
         assert_eq!(resolve_input("localhost:8080", g), "http://localhost:8080");
-        assert_eq!(resolve_input("rustfox://history", g), internal_url("history"));
+        assert_eq!(resolve_input("lynxeye://history", g), internal_url("history"));
         assert_eq!(
             resolve_input("météo paris", g),
             "https://www.google.com/search?client=firefox-b-d&q=m%C3%A9t%C3%A9o+paris"
         );
         assert_eq!(js_str("a\"b</script>"), "\"a\\\"b\\u003c/script>\"");
         assert_eq!(display_url(&internal_url("newtab")), "");
-        assert_eq!(display_url(&internal_url("downloads")), "rustfox://downloads");
+        assert_eq!(display_url(&internal_url("downloads")), "lynxeye://downloads");
+        // Anciennes adresses (RustFox) encore reconnues.
+        assert_eq!(internal_page("http://rustfox.localhost/settings"), Some("settings"));
     }
 
     #[test]
     fn stockage() {
-        let dir = std::env::temp_dir().join(format!("rustfox-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lynxeye-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let mut s = Store::open(dir.clone());
         assert!(s.toggle_bookmark("https://a.fr", "A", ""));

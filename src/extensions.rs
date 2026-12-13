@@ -1,6 +1,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 // Extensions Chrome (Manifest V3) : téléchargement depuis le Chrome Web Store, décompression
-// dans %LOCALAPPDATA%\RustFox\extensions\<id>, puis chargement par WebView2.
+// dans %LOCALAPPDATA%\Lynxeye\extensions\<id>, puis chargement par WebView2.
 //
 // Le fichier .crx contient un en-tête signé puis une archive zip. On garde la clé publique
 // du développeur dans manifest.json ("key") pour que l'extension garde le même identifiant
@@ -341,7 +341,7 @@ mod tests {
         crx.extend_from_slice(&header);
         crx.extend_from_slice(&z);
 
-        let root = std::env::temp_dir().join(format!("rustfox-ext-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("lynxeye-ext-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let dir = unpack(&id, &crx, &root).unwrap();

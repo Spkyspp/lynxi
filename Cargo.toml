@@ -1,5 +1,5 @@
 [package]
-name = "rustfox"
+name = "lynxeye"
 version = "0.7.0"
 edition = "2021"
 description = "Navigateur web léger écrit en Rust, avec les moteurs de recherche de Firefox"

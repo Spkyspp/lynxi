@@ -1,4 +1,4 @@
-// Pages internes rustfox:// (nouvel onglet, historique, favoris, téléchargements).
+// Pages internes lynxeye:// (nouvel onglet, historique, favoris, téléchargements).
 // Elles sont servies par un protocole personnalisé et lisent leurs données
 // via /api/…, protégé par un jeton secret pour que les sites web n'y aient pas accès.
 
@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
-pub const SCHEME: &str = "rustfox";
+pub const SCHEME: &str = "lynxeye";
 pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome"];
 
-/// Adresse réelle d'une page interne (WebView2 la sert en http://rustfox.localhost/).
+/// Adresse réelle d'une page interne (WebView2 la sert en http://lynxeye.localhost/).
 pub fn internal_url(page: &str) -> String {
     if cfg!(windows) {
         format!("http://{SCHEME}.localhost/{page}")
@@ -27,12 +27,15 @@ pub fn internal_url(page: &str) -> String {
 pub fn internal_page(url: &str) -> Option<&str> {
     let rest = url
         .strip_prefix(&format!("http://{SCHEME}.localhost/"))
-        .or_else(|| url.strip_prefix(&format!("{SCHEME}://localhost/")))?;
+        .or_else(|| url.strip_prefix(&format!("{SCHEME}://localhost/")))
+        // Adresses de l'ancien nom (RustFox), encore présentes dans les sessions enregistrées.
+        .or_else(|| url.strip_prefix("http://rustfox.localhost/"))
+        .or_else(|| url.strip_prefix("rustfox://localhost/"))?;
     let page = rest.split(['?', '#']).next().unwrap_or("");
     PAGES.iter().find(|p| **p == page).copied()
 }
 
-/// Adresse affichée dans la barre : « rustfox://history », vide pour le nouvel onglet.
+/// Adresse affichée dans la barre : « lynxeye://history », vide pour le nouvel onglet.
 pub fn display_url(url: &str) -> String {
     match internal_page(url) {
         Some("newtab") => String::new(),
@@ -69,7 +72,7 @@ fn suggested_sync_dir() -> String {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join("Documents")))
         .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from));
-    base.map(|b| b.join("RustFox Sync").display().to_string()).unwrap_or_default()
+    base.map(|b| b.join("Lynxeye Sync").display().to_string()).unwrap_or_default()
 }
 
 fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {

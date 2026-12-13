@@ -1,5 +1,5 @@
 // Thèmes de l'interface : chaque thème est une palette de variables CSS (--c0 … --c5, --fg…),
-// injectées dans toutes les pages de RustFox (barre d'outils, menus, pages internes).
+// injectées dans toutes les pages de Lynxeye (barre d'outils, menus, pages internes).
 
 use crate::store::Settings;
 

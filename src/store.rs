@@ -1,5 +1,5 @@
 // Données persistantes : réglages, favoris, historique, téléchargements.
-// Tout est enregistré en JSON dans %LOCALAPPDATA%\RustFox.
+// Tout est enregistré en JSON dans %LOCALAPPDATA%\Lynxeye.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

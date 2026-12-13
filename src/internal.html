@@ -184,7 +184,7 @@ async function newtab() {
   $("#app").innerHTML = `
     <div id="newtab">
       <img class="logo-img" src="/logo.png" alt="">
-      <h1 class="logo">Rust<span>Fox</span></h1>
+      <h1 class="logo">Lynx<span>eye</span></h1>
       <form id="f"><input id="q" autofocus autocomplete="off" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}"></form>
       <div class="tiles">${d.bookmarks.map(b => `
         <a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
@@ -306,7 +306,7 @@ async function downloads() {
     if (items.some(d => d.state === "progress")) timer = setTimeout(refresh, 500);
   }
   refresh();
-  window.__refresh = refresh; // appelé par RustFox quand un téléchargement commence
+  window.__refresh = refresh; // appelé par Lynxeye quand un téléchargement commence
 }
 
 // ---------- Mots de passe ----------
@@ -345,7 +345,7 @@ async function passwords() {
         <button class="sm" data-a="edit" title="${esc(T("Modifier"))}">${ICO.edit}</button>
         <button class="sm" data-a="del" title="${esc(T("Supprimer"))}">${ICO.del}</button>
       </div>`).join("")
-      : `<p class="empty">${esc(T(data.logins.length ? "Aucun résultat" : "Aucun mot de passe enregistré. RustFox te proposera de les enregistrer quand tu te connectes à un site, ou importe-les depuis un autre navigateur."))}</p>`;
+      : `<p class="empty">${esc(T(data.logins.length ? "Aucun résultat" : "Aucun mot de passe enregistré. Lynxeye te proposera de les enregistrer quand tu te connectes à un site, ou importe-les depuis un autre navigateur."))}</p>`;
     $("#never").innerHTML = data.never.length ? `<div class="day">${esc(T("Jamais proposé pour ces sites"))}</div>` + data.never.map(o =>
       `<div class="row"><span class="main"><span class="t">${esc(host(o))}</span></span><button class="sm" data-never="${esc(o)}" title="${esc(T("Supprimer"))}">✕</button></div>`).join("") : "";
   };
@@ -382,7 +382,7 @@ async function passwords() {
   $("#exp").onclick = async () => {
     const csv = await fetch("/api/pwexport", { headers: { "x-token": TOKEN } }).then(r => r.text());
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "RustFox-passwords.csv"; a.click();
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "Lynxeye-passwords.csv"; a.click();
     toast(T("Fichier enregistré dans Téléchargements. Attention : il n'est pas chiffré."));
   };
   $("#app").addEventListener("click", async (e) => {
@@ -446,7 +446,7 @@ async function settings() {
           <select id="discard">${[[0, "Jamais"], [30, "Après 30 minutes"], [60, "Après 1 heure"], [180, "Après 3 heures"], [720, "Après 12 heures"]].map(([v, l]) => `<option value="${v}" ${v === st.discard_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Gestionnaire des tâches</b><p>Mémoire utilisée par chaque onglet, extension et processus.</p></div>
           <a href="${location.origin}/tasks"><button>Ouvrir</button></a></div>
-        <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de RustFox.</p></div>
+        <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxeye.</p></div>
           ${sw("eco")}</div>
       </section>
 
@@ -467,7 +467,7 @@ async function settings() {
 
       <section class="card">
         <h3>Mots de passe et formulaires</h3>
-        <div class="opt"><div><b>Proposer d'enregistrer les mots de passe</b><p>Ils sont chiffrés par Windows dans ton profil RustFox et remplis automatiquement à la connexion.</p></div>
+        <div class="opt"><div><b>Proposer d'enregistrer les mots de passe</b><p>Ils sont chiffrés par Windows dans ton profil Lynxeye et remplis automatiquement à la connexion.</p></div>
           ${sw("passwords")}</div>
         <div class="opt"><div><b>Gestionnaire de mots de passe</b><p>Voir, modifier, importer ou exporter tes mots de passe.</p></div>
           <a href="${location.origin}/passwords"><button>Ouvrir</button></a></div>
@@ -492,7 +492,7 @@ async function settings() {
             <label class="chk"><input type="checkbox" id="impbm" checked> <span>Favoris</span></label>
             <label class="chk"><input type="checkbox" id="imphist" checked> <span>Historique</span></label>
             <button class="primary" id="impgo">Importer</button></div>` : ""}</div>
-        <div class="opt"><div><b>Mots de passe</b><p>Exporte-les depuis l'autre navigateur en fichier CSV, puis importe ce fichier dans RustFox.</p></div>
+        <div class="opt"><div><b>Mots de passe</b><p>Exporte-les depuis l'autre navigateur en fichier CSV, puis importe ce fichier dans Lynxeye.</p></div>
           <a href="${location.origin}/passwords"><button>Importer des mots de passe</button></a></div>
       </section>
 
@@ -504,7 +504,7 @@ async function settings() {
           <select id="tracking">${[["strict", "Stricte"], ["balanced", "Équilibrée"], ["basic", "De base"], ["off", "Désactivée"]].map(([v, l]) => `<option value="${v}" ${v === st.tracking ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Bloquer les cookies tiers</b><p>Les cookies déposés par d'autres sites que celui que tu visites (pubs, réseaux sociaux) sont bloqués. Prend effet au prochain démarrage.</p></div>
           ${sw("block_third_party_cookies")}</div>
-        <div class="opt"><div><b>HTTPS uniquement</b><p>Les pages s'ouvrent toujours en connexion sécurisée. Si un site ne le permet pas, RustFox te propose de continuer en HTTP.</p></div>
+        <div class="opt"><div><b>HTTPS uniquement</b><p>Les pages s'ouvrent toujours en connexion sécurisée. Si un site ne le permet pas, Lynxeye te propose de continuer en HTTP.</p></div>
           ${sw("https_only")}</div>
         <div class="opt"><div><b>DNS sécurisé (DNS over HTTPS)</b><p>Chiffre les adresses des sites que tu visites : ton fournisseur d'accès ne les voit plus. Prend effet au prochain démarrage.</p></div>
           <select id="doh">${d.doh.map(([v, l]) => `<option value="${v}" ${v === st.doh ? "selected" : ""}>${esc(T(l))}</option>`).join("")}</select></div>
@@ -514,20 +514,20 @@ async function settings() {
           ${sw("cookie_banners")}</div>
         <div class="opt"><div><b>Global Privacy Control</b><p>Demande aux sites de ne pas vendre ni partager tes données (signal GPC et Do Not Track).</p></div>
           ${sw("gpc")}</div>
-        <div class="opt"><div><b>Effacer les données à la fermeture</b><p>Cookies, cache et historique sont supprimés quand tu fermes RustFox. Tu seras déconnecté des sites. Les favoris et les mots de passe sont gardés.</p></div>
+        <div class="opt"><div><b>Effacer les données à la fermeture</b><p>Cookies, cache et historique sont supprimés quand tu fermes Lynxeye. Tu seras déconnecté des sites. Les favoris et les mots de passe sont gardés.</p></div>
           ${sw("clear_on_exit")}</div>
       </section>
 
       <section class="card">
         <h3>Autorisations des sites</h3>
-        <div class="opt"><div><b>Caméra, micro, position, notifications…</b><p>RustFox te demande à chaque fois qu'un site veut y accéder, et retient ta réponse.</p>
+        <div class="opt"><div><b>Caméra, micro, position, notifications…</b><p>Lynxeye te demande à chaque fois qu'un site veut y accéder, et retient ta réponse.</p>
           <div id="perms" style="margin-top:8px"></div></div></div>
       </section>
 
       <section class="card">
         <h3>Synchronisation</h3>
         <div class="opt"><div><b>Synchroniser les favoris et les mots de passe entre tes PC</b>
-          <p>Sans serveur ni compte : RustFox dépose un fichier chiffré dans un dossier que tu synchronises toi-même (OneDrive, Google Drive, Dropbox, Syncthing, clé USB…). Seule ta phrase secrète peut l'ouvrir.</p>
+          <p>Sans serveur ni compte : Lynxeye dépose un fichier chiffré dans un dossier que tu synchronises toi-même (OneDrive, Google Drive, Dropbox, Syncthing, clé USB…). Seule ta phrase secrète peut l'ouvrir.</p>
           ${st.sync_dir ? `<p>${esc(T("Dossier : {0}", st.sync_dir))}</p><p id="syncst"></p>` : `
           <div class="form" style="grid-template-columns:2fr 1fr">
             <label>Dossier synchronisé<input id="syncdir" value="${esc(d.sync.suggested)}"></label>
@@ -553,7 +553,7 @@ async function settings() {
 
       <section class="card">
         <h3>À propos</h3>
-        <p class="about"><b>RustFox ${esc(d.version)}</b> — navigateur léger écrit en Rust, moteur d'affichage Microsoft Edge WebView2, moteurs de recherche de Firefox. Liste de blocage : StevenBlack/hosts (licence MIT).</p>
+        <p class="about"><b>Lynxeye ${esc(d.version)}</b> — navigateur léger écrit en Rust, moteur d'affichage Microsoft Edge WebView2, moteurs de recherche de Firefox. Liste de blocage : StevenBlack/hosts (licence MIT).</p>
       </section>
       <p id="saved" class="hint" style="text-align:center;margin-top:16px;opacity:0;transition:opacity .3s">Enregistré</p>
     </div>`;
@@ -718,7 +718,7 @@ async function extensions() {
 async function tasks() {
   document.title = "Gestionnaire des tâches";
   const mb = (b) => b ? (b / 1048576).toLocaleString(LANG, { maximumFractionDigits: b < 104857600 ? 1 : 0 }) + " " + T("Mo") : "—";
-  const KIND = { app: "RustFox (interface)", browser: "Moteur WebView2", gpu: "Processeur graphique (GPU)", utility: "Service (réseau, audio, stockage)",
+  const KIND = { app: "Lynxeye (interface)", browser: "Moteur WebView2", gpu: "Processeur graphique (GPU)", utility: "Service (réseau, audio, stockage)",
     renderer: "Page", ui: "Barre d'outils et menus", extension: "Extension", other: "Autre processus" };
   const STATE = { active: "Affiché", open: "Ouvert", asleep: "En veille", discarded: "Déchargé" };
   const draw = (d) => {
@@ -752,13 +752,13 @@ async function tasks() {
 
 // ---------- Bienvenue ----------
 async function welcome() {
-  document.title = "Bienvenue dans RustFox";
+  document.title = "Bienvenue dans Lynxeye";
   const d = await api("settings"), st = d.settings;
   const langOpts = [["auto", "Automatique"], ...d.languages];
   $("#app").innerHTML = `
     <div class="welcome">
       <img class="logo-img" src="/logo.png" alt="">
-      <h1>${T("Bienvenue dans {0}", "Rust<span>Fox</span>")}</h1>
+      <h1>${T("Bienvenue dans {0}", "Lynx<span>eye</span>")}</h1>
       <p class="lead">Un navigateur léger, rapide et respectueux de ta vie privée.</p>
       <div class="feats">
         <div class="feat"><b>🛡 Vie privée</b>Pubs, traqueurs et bandeaux de cookies bloqués, HTTPS et DNS sécurisé activés.</div>
@@ -766,7 +766,7 @@ async function welcome() {
         <div class="feat"><b>🧩 Complet</b>Extensions Chrome, mots de passe, mode lecture, onglets verticaux, écran partagé…</div>
       </div>
       <section class="card">
-        <h3>Personnalise RustFox</h3>
+        <h3>Personnalise Lynxeye</h3>
         <div class="opt"><div><b>Langue</b></div>
           <select id="lang">${langOpts.map(([v, l]) => `<option value="${v}" ${v === st.language ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Thème</b></div>

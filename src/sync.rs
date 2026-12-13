@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const MAGIC: &[u8; 8] = b"RFSYNC01";
-const FILE: &str = "rustfox-sync.bin";
+const FILE: &str = "lynxeye-sync.bin";
 /// Tours de PBKDF2-HMAC-SHA256 (recommandation OWASP).
 const ROUNDS: u32 = 600_000;
 /// Les suppressions sont oubliées au bout de 180 jours.

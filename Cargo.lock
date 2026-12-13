@@ -1405,6 +1405,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lynxeye"
+version = "0.7.0"
+dependencies = [
+ "aes-gcm",
+ "base64",
+ "embed-resource",
+ "getrandom 0.2.17",
+ "gtk",
+ "miniz_oxide",
+ "pbkdf2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sys-locale",
+ "tao",
+ "ureq",
+ "webview2-com",
+ "windows",
+ "windows-core",
+ "wry",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2067,30 +2091,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
 dependencies = [
  "semver",
-]
-
-[[package]]
-name = "rustfox"
-version = "0.7.0"
-dependencies = [
- "aes-gcm",
- "base64",
- "embed-resource",
- "getrandom 0.2.17",
- "gtk",
- "miniz_oxide",
- "pbkdf2",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sys-locale",
- "tao",
- "ureq",
- "webview2-com",
- "windows",
- "windows-core",
- "wry",
 ]
 
 [[package]]

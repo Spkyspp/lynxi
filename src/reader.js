@@ -1,14 +1,14 @@
-// Mode lecture de RustFox : affiche l'article de la page sans pubs ni menus.
+// Mode lecture de Lynxeye : affiche l'article de la page sans pubs ni menus.
 // Utilise Readability (Mozilla, licence Apache 2.0), chargé juste avant ce script.
 (function (opts) {
-  const old = document.getElementById("__rustfox_reader");
+  const old = document.getElementById("__lynxeye_reader");
   if (old) { old.__close(); return "closed"; }
   let article;
   try { article = new Readability(document.cloneNode(true)).parse(); } catch (e) { article = null; }
   if (!article || !article.content || (article.textContent || "").trim().length < 200) return "none";
 
   const host = document.createElement("div");
-  host.id = "__rustfox_reader";
+  host.id = "__lynxeye_reader";
   const root = host.attachShadow({ mode: "open" });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(`

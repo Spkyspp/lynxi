@@ -1,7 +1,7 @@
 // Fonctions propres à Windows (WebView2) :
 // - téléchargements avec progression réelle (octets reçus / taille totale) et annulation
 // - plein écran des vidéos (bouton plein écran de YouTube, etc.)
-// - zoom et raccourcis gérés par RustFox plutôt que par WebView2
+// - zoom et raccourcis gérés par Lynxeye plutôt que par WebView2
 
 use crate::store::Store;
 use crate::UserEvent;
@@ -57,7 +57,7 @@ pub fn answer_permission(id: u64, allow: bool) {
     }
 }
 
-/// Caméra, micro, position, notifications… : RustFox demande à l'utilisateur et retient son choix par site.
+/// Caméra, micro, position, notifications… : Lynxeye demande à l'utilisateur et retient son choix par site.
 fn setup_permissions(
     view: &wry::WebView,
     tab: u32,
@@ -86,7 +86,7 @@ fn setup_permissions(
                     _ => return Ok(()), // autres : comportement par défaut de WebView2
                 };
                 let Some(origin) = crate::passwords::origin_of(&pwstr(|u| args.Uri(u))) else { return Ok(()) };
-                // RustFox retient lui-même les choix (WebView2 ne doit pas les enregistrer en plus).
+                // Lynxeye retient lui-même les choix (WebView2 ne doit pas les enregistrer en plus).
                 if let Ok(a3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
                     let _ = a3.SetSavesInProfile(false);
                 }
@@ -130,7 +130,7 @@ pub fn setup(
 ) -> windows_core::Result<()> {
     let wv = view.webview();
     unsafe {
-        // RustFox gère lui-même le zoom (Ctrl +/-, Ctrl+molette) et les raccourcis.
+        // Lynxeye gère lui-même le zoom (Ctrl +/-, Ctrl+molette) et les raccourcis.
         let settings = wv.Settings()?;
         settings.SetIsZoomControlEnabled(false)?;
         if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
@@ -218,7 +218,7 @@ pub fn setup(
                 let mut total = 0i64;
                 let _ = op.TotalBytesToReceive(&mut total);
 
-                // Cache la fenêtre de téléchargement d'Edge : RustFox affiche la sienne.
+                // Cache la fenêtre de téléchargement d'Edge : Lynxeye affiche la sienne.
                 args.SetHandled(true)?;
 
                 let id = store.lock().unwrap().start_download(url, path, total);
@@ -442,7 +442,7 @@ fn setup_adblock(
 }
 
 /// Capture d'écran de l'onglet : zone visible, ou page entière (`full`).
-/// L'image est enregistrée dans Images\RustFox ; le résultat est envoyé par UserEvent::Screenshot.
+/// L'image est enregistrée dans Images\Lynxeye ; le résultat est envoyé par UserEvent::Screenshot.
 pub fn screenshot(view: &wry::WebView, full: bool, proxy: EventLoopProxy<UserEvent>) {
     let wv = view.webview();
     let capture = move |wv: ICoreWebView2, params: String, proxy: EventLoopProxy<UserEvent>| unsafe {
@@ -501,11 +501,11 @@ fn save_png(json: &str) -> std::result::Result<String, String> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Pictures")
-        .join("RustFox");
+        .join("Lynxeye");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let name = format!(
-        "RustFox {:04}-{:02}-{:02} {:02}-{:02}-{:02}.png",
+        "Lynxeye {:04}-{:02}-{:02} {:02}-{:02}-{:02}.png",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
     );
     let path = dir.join(name);

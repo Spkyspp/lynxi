@@ -19,7 +19,7 @@ pub fn endpoint(engine: &str) -> Option<&'static str> {
 fn agent() -> ureq::Agent {
     let cfg = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(3)))
-        .user_agent("Mozilla/5.0 RustFox");
+        .user_agent("Mozilla/5.0 Lynxeye");
     #[cfg(windows)]
     let cfg = cfg.tls_config(
         ureq::tls::TlsConfig::builder()

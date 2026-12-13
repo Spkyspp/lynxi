@@ -1,19 +1,19 @@
-; Installateur RustFox (NSIS)
+; Installateur Lynxeye (NSIS)
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 
-!define APP      "RustFox"
+!define APP      "Lynxeye"
 !define VERSION  "0.7.0"
-!define EXE      "rustfox.exe"
+!define EXE      "lynxeye.exe"
 !ifndef EXE_DIR
-  !define EXE_DIR "..\target\release"   ; dossier de rustfox.exe (passé par la compilation)
+  !define EXE_DIR "..\target\release"   ; dossier de lynxeye.exe (passé par la compilation)
 !endif
 !define UNINST   "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 !define WV2GUID  "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 Name "${APP}"
-OutFile "RustFox-Setup.exe"
+OutFile "Lynxeye-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "Software\${APP}" "InstallDir"
 RequestExecutionLevel user          ; pas besoin des droits administrateur
@@ -122,7 +122,20 @@ FunctionEnd
 
 Section "$(SecMainName)" SecMain
   SectionIn RO
-  nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme RustFox s'il est ouvert (mise à jour)
+  nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme Lynxeye s'il est ouvert (mise à jour)
+
+  ; Ancienne version nommée RustFox : on la retire. Ses données (favoris, mots de passe,
+  ; historique) sont reprises automatiquement par Lynxeye au premier lancement.
+  nsExec::Exec 'taskkill /F /IM rustfox.exe'
+  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustFox" "InstallLocation"
+  ${If} $1 != ""
+    RMDir /r "$1"
+  ${EndIf}
+  Delete "$DESKTOP\RustFox.lnk"
+  Delete "$SMPROGRAMS\RustFox.lnk"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustFox"
+  DeleteRegKey HKCU "Software\RustFox"
+
   SetOutPath "$INSTDIR"
   File "${EXE_DIR}\${EXE}"
   File "WebView2Loader.dll"
