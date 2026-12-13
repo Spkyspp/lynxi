@@ -28,10 +28,19 @@ pub struct Settings {
     pub passwords: bool,
     /// Remplissage automatique des formulaires (adresse, e-mail…).
     pub autofill: bool,
-    /// Moteur d'affichage : "webview2" (par défaut) ou "servo" (expérimental).
-    pub engine_kind: String,
     /// Langue de l'interface : "auto" (celle du système) ou un code comme "en".
     pub language: String,
+    /// Thème : "warm", "black", "night" ou "light".
+    pub theme: String,
+    /// Couleur d'accent : "cyan", "orange", "green", "purple" ou "pink".
+    pub accent: String,
+    /// Afficher la barre de favoris sous la barre d'adresse.
+    pub bookmarks_bar: bool,
+    /// Sites pour lesquels on ne propose jamais d'enregistrer le mot de passe.
+    pub pw_never: Vec<String>,
+    /// Mode lecture : fond ("light", "sepia", "dark") et taille du texte.
+    pub reader_theme: String,
+    pub reader_size: u32,
 }
 
 impl Default for Settings {
@@ -46,8 +55,13 @@ impl Default for Settings {
             adblock_allow: Vec::new(),
             passwords: true,
             autofill: true,
-            engine_kind: "webview2".into(),
             language: "auto".into(),
+            theme: "warm".into(),
+            accent: "cyan".into(),
+            bookmarks_bar: true,
+            pw_never: Vec::new(),
+            reader_theme: String::new(),
+            reader_size: 20,
         }
     }
 }
@@ -95,6 +109,8 @@ pub struct Download {
 
 pub struct Store {
     dir: PathBuf,
+    /// Augmente à chaque changement des favoris (pour rafraîchir la barre de favoris).
+    pub bookmarks_version: u64,
     pub settings: Settings,
     pub bookmarks: Vec<Bookmark>,
     pub history: Vec<Visit>,
@@ -139,6 +155,7 @@ impl Store {
             history: load(&dir.join("history.json")),
             downloads,
             next_download,
+            bookmarks_version: 1,
             dir,
         }
     }
@@ -146,7 +163,8 @@ impl Store {
     pub fn save_settings(&self) {
         save(&self.dir.join("settings.json"), &self.settings);
     }
-    fn save_bookmarks(&self) {
+    fn save_bookmarks(&mut self) {
+        self.bookmarks_version += 1;
         save(&self.dir.join("bookmarks.json"), &self.bookmarks);
     }
     pub fn save_history(&self) {
@@ -235,6 +253,41 @@ impl Store {
             true
         };
         self.save_bookmarks();
+        added
+    }
+
+    /// Ajoute des favoris importés (sans doublons). Renvoie le nombre ajouté.
+    pub fn import_bookmarks(&mut self, list: Vec<(String, String)>) -> usize {
+        let mut added = 0;
+        let now = now();
+        for (url, title) in list {
+            if !self.is_bookmarked(&url) {
+                let title = if title.trim().is_empty() { url.clone() } else { title };
+                self.bookmarks.push(Bookmark { url, title, time: now, icon: String::new() });
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.save_bookmarks();
+        }
+        added
+    }
+
+    /// Ajoute des pages d'historique importées (une entrée par adresse). Renvoie le nombre ajouté.
+    pub fn import_history(&mut self, list: Vec<(String, String, u64)>) -> usize {
+        let known: std::collections::HashSet<String> = self.history.iter().map(|v| v.url.clone()).collect();
+        let mut added = 0;
+        for (url, title, time) in list {
+            if !known.contains(&url) {
+                self.history.push(Visit { url, title, time });
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.history.sort_by(|a, b| b.time.cmp(&a.time));
+            self.history.truncate(MAX_HISTORY);
+            self.save_history();
+        }
         added
     }
 

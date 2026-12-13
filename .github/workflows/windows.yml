@@ -6,72 +6,22 @@ on:
   workflow_dispatch:
 
 jobs:
-  # RustFox avec le moteur WebView2 (rapide : quelques minutes)
-  webview2:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Compiler RustFox (WebView2)
+      - name: Build RustFox
         run: cargo build --release --locked
       - name: Tests
         run: cargo test --release --locked
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rustfox-exe
-          path: target/release/rustfox.exe
-
-  # Moteur Servo (long : Servo est un très gros projet). Un échec ici n'empêche pas l'installateur.
-  servo:
-    runs-on: windows-latest
-    continue-on-error: true
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: servo-engine
-      - name: Compiler le moteur Servo
-        working-directory: servo-engine
-        run: cargo build --release
-      - name: Rassembler les fichiers
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force servo-dist | Out-Null
-          Copy-Item servo-engine\target\release\rustfox-servo.exe servo-dist\
-          Get-ChildItem servo-engine\target\release -Filter *.dll | Copy-Item -Destination servo-dist\
-          Get-ChildItem servo-dist | Format-Table Name, Length
-      - uses: actions/upload-artifact@v4
-        with:
-          name: servo-dist
-          path: servo-dist
-
-  installer:
-    runs-on: windows-latest
-    needs: [webview2, servo]
-    if: ${{ always() && needs.webview2.result == 'success' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: rustfox-exe
-          path: dist
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: servo-dist
-          path: servo-dist
-      - name: Créer l'installateur
+      - name: Build installer
         shell: pwsh
         run: |
           $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
-          $args = @("/V2", "/DEXE_DIR=..\dist")
-          if (Test-Path servo-dist\rustfox-servo.exe) { $args += "/DSERVO_DIR=..\servo-dist"; Write-Host "Moteur Servo inclus" }
-          else { Write-Host "Moteur Servo absent : installateur WebView2 seul" }
-          & $nsis @args installer\rustfox.nsi
+          & $nsis /V2 "/DEXE_DIR=..\target\release" installer\rustfox.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

@@ -56,7 +56,8 @@ pub fn setup(
             let st = store.lock().unwrap();
             (st.settings.passwords, st.settings.autofill)
         };
-        apply_autofill(view, pw, af);
+        let _ = pw;
+        apply_autofill(view, false, af);
 
         // Plein écran demandé par la page (vidéos).
         let p = proxy.clone();
@@ -285,4 +286,76 @@ fn setup_adblock(
         )?;
     }
     Ok(())
+}
+
+/// Capture d'écran de l'onglet : zone visible, ou page entière (`full`).
+/// L'image est enregistrée dans Images\RustFox ; le résultat est envoyé par UserEvent::Screenshot.
+pub fn screenshot(view: &wry::WebView, full: bool, proxy: EventLoopProxy<UserEvent>) {
+    let wv = view.webview();
+    let capture = move |wv: ICoreWebView2, params: String, proxy: EventLoopProxy<UserEvent>| unsafe {
+        let p = proxy.clone();
+        let res = wv.CallDevToolsProtocolMethod(
+            &windows_core::HSTRING::from("Page.captureScreenshot"),
+            &windows_core::HSTRING::from(params),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
+                let result = err
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| save_png(&json));
+                let _ = p.send_event(UserEvent::Screenshot(result));
+                Ok(())
+            })),
+        );
+        if let Err(e) = res {
+            let _ = proxy.send_event(UserEvent::Screenshot(Err(e.to_string())));
+        }
+    };
+    if !full {
+        capture(wv, r#"{"format":"png"}"#.into(), proxy);
+        return;
+    }
+    // Page entière : on demande d'abord la taille du contenu.
+    let wv2 = wv.clone();
+    let p = proxy.clone();
+    let res = unsafe {
+        wv.CallDevToolsProtocolMethod(
+            &windows_core::HSTRING::from("Page.getLayoutMetrics"),
+            &windows_core::HSTRING::from("{}"),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, json| {
+                let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                let size = &v["cssContentSize"];
+                let w = size["width"].as_f64().unwrap_or(1280.0).min(8000.0);
+                let h = size["height"].as_f64().unwrap_or(800.0).min(16000.0);
+                let params = serde_json::json!({
+                    "format": "png", "captureBeyondViewport": true,
+                    "clip": { "x": 0, "y": 0, "width": w, "height": h, "scale": 1 }
+                });
+                capture(wv2.clone(), params.to_string(), p.clone());
+                Ok(())
+            })),
+        )
+    };
+    if let Err(e) = res {
+        let _ = proxy.send_event(UserEvent::Screenshot(Err(e.to_string())));
+    }
+}
+
+fn save_png(json: &str) -> std::result::Result<String, String> {
+    use base64::Engine;
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let data = v["data"].as_str().ok_or("pas d'image")?;
+    let png = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+    let dir = std::env::var_os("USERPROFILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Pictures")
+        .join("RustFox");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let name = format!(
+        "RustFox {:04}-{:02}-{:02} {:02}-{:02}-{:02}.png",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    );
+    let path = dir.join(name);
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
 }

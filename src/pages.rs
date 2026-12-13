@@ -2,6 +2,7 @@
 // Elles sont servies par un protocole personnalisé et lisent leurs données
 // via /api/…, protégé par un jeton secret pour que les sites web n'y aient pas accès.
 
+use crate::passwords::Vault;
 use crate::store::Store;
 use crate::{UserEvent, ENGINES};
 use serde_json::{json, Value};
@@ -11,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "rustfox";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://rustfox.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -58,6 +59,7 @@ fn json_resp(v: Value) -> Resp {
 
 pub fn handler(
     store: Arc<Mutex<Store>>,
+    vault: Arc<Mutex<Vault>>,
     token: String,
     proxy: Arc<Mutex<EventLoopProxy<UserEvent>>>,
 ) -> impl Fn(wry::WebViewId, Request<Vec<u8>>) -> Resp + Send + Sync + 'static {
@@ -77,16 +79,22 @@ pub fn handler(
                     json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm }))
                 }
                 "history" => json_resp(json!(st.history)),
+                "passwords" => {
+                    let v = vault.lock().unwrap();
+                    let mut list: Vec<_> = v.logins.iter().collect();
+                    list.sort_by(|a, b| a.origin.cmp(&b.origin).then(a.username.cmp(&b.username)));
+                    json_resp(json!({ "logins": list, "never": st.settings.pw_never, "enabled": st.settings.passwords }))
+                }
+                "pwexport" => respond(200, "text/csv; charset=utf-8", vault.lock().unwrap().export_csv().into_bytes()),
                 "bookmarks" => json_resp(json!(st.bookmarks)),
                 "downloads" => json_resp(json!(st.downloads)),
                 "settings" => {
                     let engines: Vec<_> = ENGINES.iter().map(|e| json!({ "id": e.id, "name": e.name })).collect();
-                    let servo_installed = std::env::current_exe()
-                        .map(|e| e.with_file_name(if cfg!(windows) { "rustfox-servo.exe" } else { "rustfox-servo" }).exists())
-                        .unwrap_or(false);
                     json_resp(json!({
-                        "servo": servo_installed,
                         "languages": crate::i18n::languages(),
+                        "themes": crate::theme::themes(),
+                        "importSources": crate::importer::detect(),
+                        "accents": crate::theme::accents(),
                         "settings": st.settings,
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
@@ -98,6 +106,29 @@ pub fn handler(
                     let s = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let n = |k: &str| a.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
                     match s("cmd").as_str() {
+                        "pw-update" => {
+                            let ok = vault.lock().unwrap().update(n("id"), &s("origin"), &s("username"), &s("password"));
+                            return json_resp(json!({ "ok": ok }));
+                        }
+                        "import" => {
+                            let res = crate::importer::import(&s("source"), a["bookmarks"] == true, a["history"] == true, &mut st);
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("refresh:0".into()));
+                            return json_resp(match res {
+                                Ok((b, h)) => json!({ "ok": true, "bookmarks": b, "history": h }),
+                                Err(e) => json!({ "ok": false, "error": e }),
+                            });
+                        }
+                        "pw-delete" => vault.lock().unwrap().remove(n("id")),
+                        "pw-import" => {
+                            let count = vault.lock().unwrap().import_csv(&s("csv"));
+                            return json_resp(json!({ "ok": true, "count": count }));
+                        }
+                        "never-remove" => {
+                            let o = s("value");
+                            st.settings.pw_never.retain(|x| *x != o);
+                            st.save_settings();
+                        }
                         "delete-visit" => st.delete_visit(&s("url"), n("time")),
                         "clear-history" => st.clear_history(),
                         "remove-bookmark" => {
@@ -115,6 +146,18 @@ pub fn handler(
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Refresh);
                         }
+                        "set-theme" => {
+                            let (t, a) = (s("theme"), s("accent"));
+                            if crate::theme::themes().iter().any(|x| x.0 == t) {
+                                st.settings.theme = t;
+                            }
+                            if crate::theme::accents().iter().any(|x| x.0 == a) {
+                                st.settings.accent = a;
+                            }
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("language:0".into()));
+                        }
                         "set-language" => {
                             let v = s("value");
                             if v == "auto" || crate::i18n::languages().iter().any(|(c, _)| *c == v) {
@@ -123,17 +166,6 @@ pub fn handler(
                             }
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action("language:0".into()));
-                        }
-                        "set-engine-kind" => {
-                            let v = s("value");
-                            if v == "webview2" || v == "servo" {
-                                st.settings.engine_kind = v.clone();
-                                st.save_settings();
-                            }
-                            drop(st);
-                            if v == "servo" {
-                                let _ = proxy.lock().unwrap().send_event(UserEvent::Action("engine-servo:0".into()));
-                            }
                         }
                         "set-sleep" => {
                             st.settings.sleep_minutes = n("value").min(240) as u32;
@@ -146,6 +178,7 @@ pub fn handler(
                                 "eco" => st.settings.eco = v,
                                 "restore_session" => st.settings.restore_session = v,
                                 "suggest" => st.settings.suggest = v,
+                                "bookmarks_bar" => st.settings.bookmarks_bar = v,
                                 "adblock" => st.settings.adblock = v,
                                 "passwords" => st.settings.passwords = v,
                                 "autofill" => st.settings.autofill = v,
@@ -186,9 +219,9 @@ pub fn handler(
 
         match PAGES.iter().find(|p| **p == path) {
             Some(page) => {
-                let lang = crate::i18n::resolve(&store.lock().unwrap().settings.language);
+                let head = crate::theme::head(&store.lock().unwrap().settings);
                 let html = include_str!("internal.html")
-                    .replace("{{I18N}}", &crate::i18n::script(&lang))
+                    .replace("{{I18N}}", &head)
                     .replace("{{PAGE}}", page)
                     .replace("{{TOKEN}}", &token);
                 respond(200, "text/html; charset=utf-8", html.into_bytes())

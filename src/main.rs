@@ -6,9 +6,12 @@
 
 mod adblock;
 mod i18n;
+mod importer;
 mod pages;
+mod passwords;
 mod store;
 mod suggest;
+mod theme;
 #[cfg(windows)]
 mod win;
 
@@ -16,6 +19,7 @@ use pages::{display_url, internal_page, internal_url};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use passwords::{origin_of, Vault};
 use store::{Session, SessionTab, Store};
 use tao::{
     dpi::{LogicalPosition, LogicalSize},
@@ -28,6 +32,8 @@ use wry::{PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 const TABS_H: f64 = 38.0;
 const NAV_H: f64 = 44.0;
 const FIND_H: f64 = 40.0;
+const BAR_H: f64 = 30.0;
+const INFO_H: f64 = 40.0;
 const MENU_W: f64 = 290.0;
 const ZOOM_STEPS: &[f64] = &[0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
@@ -59,11 +65,14 @@ const KEYS_JS: &str = r#"(() => {
     else if (ctrl && !e.altKey && (k === "0" || e.code === "Digit0" || e.code === "Numpad0")) c = "zoomreset";
     else if (ctrl && e.shiftKey && k === "n") c = "newprivate";
     else if (ctrl && e.shiftKey && k === "t") c = "reopen";
+    else if (ctrl && e.shiftKey && k === "b") c = "togglebar";
     else if (ctrl && k === "tab") c = e.shiftKey ? "prevtab" : "nexttab";
     else if (ctrl && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k)) c = "tab" + k;
     else if (ctrl && !e.shiftKey && !e.altKey) c = ({ t: "new", w: "close", l: "focusurl", f: "find", d: "star",
       h: "history", j: "downloads", b: "bookmarks", r: "reload", p: "print", pageup: "prevtab", pagedown: "nexttab" })[k] || null;
     else if (k === "f11") c = "fullscreen";
+    else if (k === "f9") c = "reader";
+    else if (ctrl && e.shiftKey && k === "s") c = "screenshot";
     else if (k === "f12") c = "devtools";
     else if (k === "f5") c = "reload";
     else if (k === "escape") { send("escape"); return; }
@@ -92,11 +101,53 @@ const KEYS_JS: &str = r#"(() => {
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", fav); else fav();
 })();"#;
 
+/// Gestionnaire de mots de passe : remplit les formulaires de connexion et propose d'enregistrer.
+const PW_JS: &str = r#"(() => {
+  if (window.top !== window || window.__rfPw || !location.protocol.startsWith("http")) return; window.__rfPw = 1;
+  const send = (m) => window.ipc.postMessage(m);
+  const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const pwFields = () => [...document.querySelectorAll('input[type="password"]')].filter(visible);
+  const userFor = (pw) => {
+    const scope = pw.form || document;
+    const inputs = [...scope.querySelectorAll('input')].filter(i => visible(i) && /^(text|email|tel|)$/.test(i.type) && !i.readOnly);
+    const before = inputs.filter(i => pw.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_PRECEDING);
+    return before.pop() || inputs[0] || null;
+  };
+  const setValue = (el, v) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  window.__rfFill = (u, p) => {
+    const pw = pwFields()[0]; if (!pw || pw.value) return;
+    const uf = userFor(pw);
+    if (uf && u && !uf.value) setValue(uf, u);
+    setValue(pw, p);
+  };
+  let asked = false, timer = null, lastSent = "";
+  const check = () => { if (!asked && pwFields().length) { asked = true; send("pw:ask"); } };
+  const capture = (pw) => {
+    if (!pw || !pw.value) return;
+    const uf = userFor(pw);
+    const msg = JSON.stringify({ u: uf ? uf.value : "", p: pw.value });
+    if (msg !== lastSent) { lastSent = msg; send("pw:save:" + msg); }
+  };
+  document.addEventListener("submit", (e) => capture(pwFields().find(p => p.form === e.target) || pwFields()[0]), true);
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest('button, input[type="submit"], [role="button"]');
+    if (b && pwFields().some(p => p.value)) capture(pwFields().find(p => p.value));
+  }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.type === "password") capture(e.target); }, true);
+  new MutationObserver(() => { if (!asked && !timer) timer = setTimeout(() => { timer = null; check(); }, 400); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+  if (document.readyState === "loading") addEventListener("DOMContentLoaded", check); else check();
+})();"#;
+
 /// Commandes qu'une page web a le droit d'envoyer (uniquement des raccourcis clavier).
 const PAGE_KEYS: &[&str] = &[
     "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -114,6 +165,21 @@ pub enum UserEvent {
     Icon(u32, String),           // icône du site
     Blocked(u32, u32),           // nombre de pubs/traqueurs bloqués sur la page
     Remote(u64, Vec<String>),    // suggestions du moteur de recherche
+    Password(u32, String),       // formulaire de connexion détecté ou envoyé
+    Screenshot(Result<String, String>), // capture d'écran enregistrée (chemin) ou erreur
+    Reader(String),              // résultat du mode lecture : "open", "closed" ou "none"
+}
+
+/// Mode lecture : Readability (Mozilla) + l'affichage de RustFox.
+const READABILITY_JS: &str = include_str!("vendor/Readability.js");
+const READER_JS: &str = include_str!("reader.js");
+
+/// Message affiché dans la barre d'information (sous la barre d'adresse).
+struct Info {
+    id: u64,
+    text: String,
+    /// (texte du bouton, commande, bouton principal ?)
+    buttons: Vec<(String, String, bool)>,
 }
 
 /// Une ligne de la liste de suggestions.
@@ -191,6 +257,12 @@ struct App {
     bar: (f64, f64),
     /// Langue de l'interface (code comme "fr" ou "en").
     lang: String,
+    info: Option<Info>,
+    info_seq: u64,
+    vault: Arc<Mutex<Vault>>,
+    /// Identifiants en attente d'une réponse « Enregistrer ? » : (origine, utilisateur, mot de passe).
+    pending_pw: Option<(String, String, String)>,
+    bar_sent: std::cell::Cell<u64>,
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
@@ -250,20 +322,22 @@ fn main() -> wry::Result<()> {
     let dir = data_dir();
     let _ = std::fs::create_dir_all(dir.join("profil"));
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
+    let vault = Arc::new(Mutex::new(Vault::open(dir.join("profil"))));
 
-    // Moteur Servo choisi dans les Paramètres : on lance rustfox-servo à la place.
-    if store.lock().unwrap().settings.engine_kind == "servo" && launch_servo(None) {
-        return Ok(());
-    }
     let mut context = WebContext::new(Some(dir));
     let eco = store.lock().unwrap().settings.eco;
     let lang = i18n::resolve(&store.lock().unwrap().settings.language);
+    let head = theme::head(&store.lock().unwrap().settings);
 
     let p = proxy.clone();
     let toolbar = host.build(
         with_engine_options(WebViewBuilder::new_with_web_context(&mut context), eco)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
-            .with_html(toolbar_html(&lang))
+            .with_html(toolbar_html(&head))
+            .with_background_color({
+                let (r, g, b) = theme::background(&store.lock().unwrap().settings.theme);
+                (r, g, b, 255)
+            })
             .with_ipc_handler(move |req| {
                 let msg = req.body();
                 let msg = msg.strip_prefix("key:").unwrap_or(msg);
@@ -298,6 +372,11 @@ fn main() -> wry::Result<()> {
         suggest_gen: 0,
         bar: (160.0, 700.0),
         lang,
+        info: None,
+        info_seq: 0,
+        vault,
+        pending_pw: None,
+        bar_sent: std::cell::Cell::new(0),
     };
     app.layout();
 
@@ -369,7 +448,12 @@ impl App {
         if self.fullscreen || self.page_fullscreen {
             0.0
         } else {
-            TABS_H + NAV_H + if self.find_open { FIND_H } else { 0.0 }
+            let bar = self.store.lock().unwrap().settings.bookmarks_bar;
+            TABS_H
+                + NAV_H
+                + if bar { BAR_H } else { 0.0 }
+                + if self.info.is_some() { INFO_H } else { 0.0 }
+                + if self.find_open { FIND_H } else { 0.0 }
         }
     }
 
@@ -432,12 +516,20 @@ impl App {
             .with_incognito(private)
             .with_devtools(true)
             .with_initialization_script(KEYS_JS)
+            .with_initialization_script(PW_JS)
             .with_ipc_handler(move |req| {
                 let body = req.body();
                 if let Some(k) = body.strip_prefix("key:") {
                     if PAGE_KEYS.contains(&k) {
                         let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
                     }
+                } else if let Some(prefs) = body.strip_prefix("key:readerprefs:") {
+                    let ok = prefs.split_once(':').map(|(t, s)| ["light", "sepia", "dark"].contains(&t) && s.parse::<u32>().is_ok());
+                    if ok == Some(true) {
+                        let _ = p1.send_event(UserEvent::Key(id, format!("readerprefs:{prefs}")));
+                    }
+                } else if let Some(pw) = body.strip_prefix("pw:") {
+                    let _ = p1.send_event(UserEvent::Password(id, pw.to_string()));
                 } else if let Some(icon) = body.strip_prefix("fav:") {
                     let ok = ((icon.starts_with("https://") || icon.starts_with("http://")) && icon.len() < 2048)
                         || (icon.starts_with("data:image/") && icon.len() < 20_000);
@@ -460,7 +552,7 @@ impl App {
         if register_protocol {
             builder = builder.with_custom_protocol(
                 pages::SCHEME.into(),
-                pages::handler(self.store.clone(), self.token.clone(), self.shared_proxy.clone()),
+                pages::handler(self.store.clone(), self.vault.clone(), self.token.clone(), self.shared_proxy.clone()),
             );
         }
 
@@ -617,7 +709,18 @@ impl App {
             "blocked": cur.map(|t| t.blocked).unwrap_or(0),
             "adblock": st.settings.adblock,
             "shield": web && st.adblock_on(&adblock::host_of(&url)),
+            "barOn": st.settings.bookmarks_bar,
+            "info": self.info.as_ref().map(|i| json!({
+                "text": i.text,
+                "buttons": i.buttons.iter().map(|(l, c, p)| json!({ "label": l, "cmd": c, "primary": p })).collect::<Vec<_>>(),
+            })),
         });
+        // La liste de la barre de favoris n'est envoyée que lorsqu'elle a changé.
+        let mut state = state;
+        if st.settings.bookmarks_bar && self.bar_sent.get() != st.bookmarks_version {
+            self.bar_sent.set(st.bookmarks_version);
+            state["bar"] = json!(st.bookmarks.iter().take(60).map(|b| json!({ "url": b.url, "title": b.title, "icon": b.icon })).collect::<Vec<_>>());
+        }
         state
     }
 
@@ -661,6 +764,106 @@ impl App {
             let _ = m.evaluate_script(&format!("setZoom({pct})"));
         }
         self.sync();
+    }
+
+    /// Affiche un message dans la barre d'information. `ttl` : fermeture automatique (secondes).
+    fn show_info(&mut self, text: String, buttons: Vec<(String, String, bool)>, ttl: Option<u64>) {
+        self.info_seq += 1;
+        let id = self.info_seq;
+        self.info = Some(Info { id, text, buttons });
+        if let Some(secs) = ttl {
+            let p = self.proxy.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(secs));
+                let _ = p.send_event(UserEvent::Toolbar(format!("infoexpire:{id}")));
+            });
+        }
+        self.layout();
+        self.sync();
+    }
+
+    fn close_info(&mut self) {
+        if self.info.take().is_some() {
+            self.layout();
+            self.sync();
+        }
+    }
+
+    /// Formulaire de connexion : remplissage automatique ou proposition d'enregistrement.
+    fn password_event(&mut self, id: u32, msg: &str) {
+        let Some(t) = self.tab(id) else { return };
+        let Some(Ok(url)) = t.view.as_ref().map(|v| v.url()) else { return };
+        let Some(origin) = origin_of(&url) else { return };
+        let private = t.private;
+        let (enabled, never) = {
+            let st = self.store.lock().unwrap();
+            (st.settings.passwords, st.settings.pw_never.contains(&origin))
+        };
+        if !enabled {
+            return;
+        }
+        if msg == "ask" {
+            let login = self.vault.lock().unwrap().for_origin(&origin).first().map(|l| (l.id, l.username.clone(), l.password.clone()));
+            if let (Some((lid, u, p)), Some(Some(v))) = (login, self.tab(id).map(|t| t.view.as_ref())) {
+                let _ = v.evaluate_script(&format!("window.__rfFill && __rfFill({}, {})", js_str(&u), js_str(&p)));
+                self.vault.lock().unwrap().touch(lid);
+            }
+            return;
+        }
+        let Some(json) = msg.strip_prefix("save:") else { return };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return };
+        let user = v["u"].as_str().unwrap_or("").trim().to_string();
+        let pass = v["p"].as_str().unwrap_or("").to_string();
+        if pass.is_empty() || private || never {
+            return;
+        }
+        let host = adblock::host_of(&origin);
+        let existing = self.vault.lock().unwrap().find(&origin, &user).map(|l| l.password.clone());
+        let text = match existing {
+            Some(p) if p == pass => return,
+            Some(_) => self.tr("Mettre à jour le mot de passe de {0} sur {1} ?", &[&user, &host]),
+            None if user.is_empty() => self.tr("Enregistrer le mot de passe pour {0} ?", &[&host]),
+            None => self.tr("Enregistrer le mot de passe de {0} pour {1} ?", &[&user, &host]),
+        };
+        let update = existing.is_some();
+        self.pending_pw = Some((origin, user, pass));
+        let mut buttons = vec![(self.tr(if update { "Mettre à jour" } else { "Enregistrer" }, &[]), "pwsave".to_string(), true)];
+        if !update {
+            buttons.push((self.tr("Jamais pour ce site", &[]), "pwnever".to_string(), false));
+        }
+        buttons.push((self.tr("Non", &[]), "infoclose".to_string(), false));
+        self.show_info(text, buttons, None);
+    }
+
+    /// Ouvre ou ferme le mode lecture sur l'onglet actif.
+    fn toggle_reader(&mut self) {
+        let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) else { return };
+        let (rt, size, accent) = {
+            let st = self.store.lock().unwrap();
+            let rt = if st.settings.reader_theme.is_empty() {
+                if theme::is_light(&st.settings.theme) { "light".to_string() } else { "dark".to_string() }
+            } else {
+                st.settings.reader_theme.clone()
+            };
+            (rt, st.settings.reader_size, theme::accent_hex(&st.settings.accent, true))
+        };
+        let opts = json!({
+            "theme": rt, "size": size, "accent": accent,
+            "labels": {
+                "light": self.tr("Clair", &[]), "sepia": self.tr("Sépia", &[]), "dark": self.tr("Sombre", &[]),
+                "smaller": self.tr("Texte plus petit", &[]), "bigger": self.tr("Texte plus grand", &[]),
+                "close": self.tr("Fermer (Échap)", &[]), "minutes": self.tr("{0} min de lecture", &[]),
+            }
+        });
+        let js = format!("{READABILITY_JS}\n;{READER_JS}({opts})");
+        let p = self.proxy.clone();
+        let _ = v.evaluate_script_with_callback(&js, move |r| {
+            let _ = p.send_event(UserEvent::Reader(r));
+        });
+    }
+
+    fn tr(&self, fr: &str, args: &[&str]) -> String {
+        i18n::tr(&self.lang, fr, args)
     }
 
     /// Enregistre les onglets ouverts (hors onglets privés) pour la prochaine fois.
@@ -745,9 +948,10 @@ impl App {
         let bounds = rect(self.bar.0, TABS_H + NAV_H - 5.0, self.bar.1, h);
         if self.suggest_view.is_none() {
             let p = self.proxy.clone();
+            let html = include_str!("suggest.html").replace("{{I18N}}", &self.head());
             let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
                 .with_bounds(bounds)
-                .with_html(include_str!("suggest.html").replace("{{I18N}}", &i18n::script(&self.lang)))
+                .with_html(html)
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
                     let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
@@ -817,13 +1021,13 @@ impl App {
         let size = w.inner_size().to_logical::<f64>(w.scale_factor());
         let zoom = (self.current().map(|t| t.zoom).unwrap_or(1.0) * 100.0).round();
         let p = self.proxy.clone();
+        let html = include_str!("menu.html")
+            .replace("{{ZOOM}}", &zoom.to_string())
+            .replace("{{I18N}}", &self.head());
+        let x = self.menu_x(size.width);
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
-            .with_bounds(rect((size.width - MENU_W - 6.0).max(0.0), TABS_H + NAV_H - 4.0, MENU_W, 440.0))
-            .with_html(
-                include_str!("menu.html")
-                    .replace("{{ZOOM}}", &zoom.to_string())
-                    .replace("{{I18N}}", &i18n::script(&self.lang)),
-            )
+            .with_bounds(rect(x, TABS_H + NAV_H - 4.0, MENU_W, 440.0))
+            .with_html(html)
             .with_focused(true)
             .with_ipc_handler(move |req| {
                 let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
@@ -832,6 +1036,11 @@ impl App {
             let _ = menu.focus();
             self.menu = Some(menu);
         }
+    }
+
+    /// Position horizontale du menu ⋮ : à droite, ou à gauche en arabe (interface inversée).
+    fn menu_x(&self, width: f64) -> f64 {
+        if self.lang == "ar" { 6.0 } else { (width - MENU_W - 6.0).max(0.0) }
     }
 
     fn close_menu(&mut self) {
@@ -913,6 +1122,11 @@ impl App {
         }
     }
 
+    /// Script de tête des pages de l'interface (langue + thème).
+    fn head(&self) -> String {
+        theme::head(&self.store.lock().unwrap().settings)
+    }
+
     fn engine(&self) -> &'static Engine {
         let id = self.store.lock().unwrap().settings.engine.clone();
         ENGINES.iter().find(|e| e.id == id).unwrap_or(&ENGINES[0])
@@ -931,6 +1145,15 @@ impl App {
                     }
                     if id == self.active {
                         self.sync();
+                    }
+                    return false;
+                }
+                if let Some(prefs) = cmd.strip_prefix("readerprefs:") {
+                    if let Some((t, s)) = prefs.split_once(':') {
+                        let mut st = self.store.lock().unwrap();
+                        st.settings.reader_theme = t.to_string();
+                        st.settings.reader_size = s.parse().unwrap_or(20).clamp(14, 32);
+                        st.save_settings();
                     }
                     return false;
                 }
@@ -1016,6 +1239,28 @@ impl App {
                 }
                 if id == self.active {
                     self.sync();
+                }
+            }
+            UserEvent::Password(id, msg) => self.password_event(id, &msg),
+            UserEvent::Screenshot(res) => match res {
+                Ok(path) => {
+                    let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let text = self.tr("Capture enregistrée : {0}", &[&name]);
+                    let buttons = vec![
+                        (self.tr("Ouvrir", &[]), format!("openfile:{path}"), true),
+                        (self.tr("Afficher dans le dossier", &[]), format!("showfile:{path}"), false),
+                    ];
+                    self.show_info(text, buttons, Some(12));
+                }
+                Err(e) => {
+                    let text = self.tr("La capture a échoué : {0}", &[&e]);
+                    self.show_info(text, vec![], Some(8));
+                }
+            },
+            UserEvent::Reader(r) => {
+                if r.contains("none") {
+                    let text = self.tr("Le mode lecture n'est pas disponible sur cette page.", &[]);
+                    self.show_info(text, vec![], Some(5));
                 }
             }
             UserEvent::Remote(gen, list) => {
@@ -1108,7 +1353,7 @@ impl App {
                     }
                 }
             }
-            "history" | "bookmarks" | "downloads" => self.open_internal(name),
+            "history" | "bookmarks" | "downloads" | "passwords" => self.open_internal(name),
             "zoomin" => self.set_zoom("in"),
             "zoomout" => self.set_zoom("out"),
             "zoomreset" => self.set_zoom("reset"),
@@ -1143,6 +1388,63 @@ impl App {
                 }
             }
             "reopen" => self.reopen_tab(),
+            "open" => {
+                if arg.starts_with("http") {
+                    self.open_target(arg);
+                }
+            }
+            "opentab" => {
+                if arg.starts_with("http") {
+                    self.open_tab(Some(arg.to_string()), false, Some(self.active));
+                }
+            }
+            "togglebar" => {
+                {
+                    let mut st = self.store.lock().unwrap();
+                    st.settings.bookmarks_bar = !st.settings.bookmarks_bar;
+                    st.save_settings();
+                }
+                self.bar_sent.set(0);
+                self.layout();
+                self.sync();
+            }
+            "reader" => self.toggle_reader(),
+            "screenshot" | "screenshotfull" => {
+                #[cfg(windows)]
+                if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
+                    win::screenshot(v, name == "screenshotfull", self.proxy.clone());
+                }
+                #[cfg(not(windows))]
+                {
+                    let text = self.tr("Les captures d'écran ne sont disponibles que sous Windows.", &[]);
+                    self.show_info(text, vec![], Some(5));
+                }
+            }
+            "openfile" => open_path(arg, false),
+            "showfile" => open_path(arg, true),
+            "infoclose" => {
+                self.pending_pw = None;
+                self.close_info();
+            }
+            "pwsave" => {
+                if let Some((o, u, p)) = self.pending_pw.take() {
+                    self.vault.lock().unwrap().upsert(&o, &u, &p);
+                }
+                self.close_info();
+            }
+            "pwnever" => {
+                if let Some((o, _, _)) = self.pending_pw.take() {
+                    let mut st = self.store.lock().unwrap();
+                    st.settings.pw_never.push(o);
+                    st.save_settings();
+                }
+                self.close_info();
+            }
+            "infoexpire" => {
+                if self.info.as_ref().map(|i| i.id.to_string()) == Some(arg.to_string()) {
+                    self.close_info();
+                }
+            }
             "adblocksite" => {
                 let url = self.current().map(|t| t.url.clone()).unwrap_or_default();
                 if url.starts_with("http") {
@@ -1158,20 +1460,13 @@ impl App {
                 if let (Some(m), Ok(h)) = (&self.menu, arg.parse::<f64>()) {
                     let w = &self.host.window;
                     let size = w.inner_size().to_logical::<f64>(w.scale_factor());
-                    let _ = m.set_bounds(rect((size.width - MENU_W - 6.0).max(0.0), TABS_H + NAV_H - 4.0, MENU_W, h));
+                    let _ = m.set_bounds(rect(self.menu_x(size.width), TABS_H + NAV_H - 4.0, MENU_W, h));
                 }
             }
             "settings" => self.open_internal("settings"),
             "print" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.print(); } } }
             "devtools" => { if let Some(t) = self.current() { if let Some(v) = &t.view { v.open_devtools(); } } }
             "quit" => return true,
-            "servo" => {
-                // Ouvre la page actuelle avec le moteur Servo (expérimental).
-                let url = self.current().map(|t| t.url.clone()).filter(|u| u.starts_with("http") && internal_page(u).is_none());
-                if !launch_servo(url.as_deref()) {
-                    self.open_internal("settings");
-                }
-            }
             "find" => self.set_find(true),
             "findclose" => self.set_find(false),
             "findtext" => self.find(arg, false, true),
@@ -1201,33 +1496,28 @@ impl App {
                     let st = self.store.lock().unwrap();
                     (st.settings.passwords, st.settings.autofill)
                 };
+                let _ = pw;
                 for t in &self.tabs {
                     if let Some(v) = &t.view {
-                        win::apply_autofill(v, pw, af);
+                        win::apply_autofill(v, false, af);
                     }
                 }
                 return;
             }
             "refresh" => {
+                self.bar_sent.set(0);
+                self.layout();
                 self.sync();
                 return;
             }
             "language" => {
                 // Nouvelle langue : on recharge la barre d'outils et les pages internes.
                 self.lang = i18n::resolve(&self.store.lock().unwrap().settings.language);
-                let _ = self.toolbar.load_html(&toolbar_html(&self.lang));
+                let _ = self.toolbar.load_html(&toolbar_html(&self.head()));
                 for t in &self.tabs {
                     if let (Some(v), Some(_)) = (&t.view, internal_page(&t.url)) {
                         let _ = v.reload();
                     }
-                }
-                return;
-            }
-            "engine-servo" => {
-                // Passage au moteur Servo : on le lance et on ferme cette fenêtre.
-                if launch_servo(None) {
-                    self.save_session();
-                    std::process::exit(0);
                 }
                 return;
             }
@@ -1264,20 +1554,6 @@ impl App {
             _ => {}
         }
     }
-}
-
-/// Lance le moteur Servo (rustfox-servo, installé à côté de rustfox). Renvoie false s'il est absent.
-fn launch_servo(url: Option<&str>) -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
-    let servo = exe.with_file_name(if cfg!(windows) { "rustfox-servo.exe" } else { "rustfox-servo" });
-    if !servo.exists() {
-        return false;
-    }
-    let mut cmd = std::process::Command::new(servo);
-    if let Some(u) = url {
-        cmd.arg(u);
-    }
-    cmd.spawn().is_ok()
 }
 
 /// Ouvre un fichier avec le programme par défaut, ou l'affiche dans son dossier.
@@ -1380,7 +1656,7 @@ fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c")
 }
 
-fn toolbar_html(lang: &str) -> String {
+fn toolbar_html(head: &str) -> String {
     let options: String = ENGINES
         .iter()
         .map(|e| format!(r#"<option value="{}">{}</option>"#, e.id, e.name))
@@ -1388,7 +1664,7 @@ fn toolbar_html(lang: &str) -> String {
     include_str!("toolbar.html")
         .replace("{{ENGINES}}", &options)
         .replace("{{KEYS}}", KEYS_JS)
-        .replace("{{I18N}}", &i18n::script(lang))
+        .replace("{{I18N}}", head)
 }
 
 #[cfg(test)]

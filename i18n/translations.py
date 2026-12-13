@@ -8,6 +8,7 @@ import json, os
 LANGS = [
     ("fr", "Français"), ("en", "English"), ("es", "Español"), ("de", "Deutsch"), ("it", "Italiano"),
     ("pt", "Português"), ("ru", "Русский"), ("zh", "中文（简体）"), ("ja", "日本語"), ("hi", "हिन्दी"),
+    ("ar", "العربية"),
 ]
 
 # Ordre des colonnes : en, es, de, it, pt, ru, zh, ja, hi
@@ -226,18 +227,36 @@ T = {
 "Moteur Servo (expérimental)": ["Servo engine (experimental)", "Motor Servo (experimental)", "Servo-Engine (experimentell)", "Motore Servo (sperimentale)", "Motor Servo (experimental)", "Движок Servo (экспериментальный)", "Servo 引擎（实验性）", "Servo エンジン（試験版）", "Servo इंजन (प्रायोगिक)"],
 }
 
-COLS = ["en", "es", "de", "it", "pt", "ru", "zh", "ja", "hi"]
+COLS = ["en", "es", "de", "it", "pt", "ru", "zh", "ja", "hi", "ar"]
+
+# Textes qui ne sont plus utilisés (ancien moteur Servo, ancien réglage WebView2).
+OBSOLETE = {"Ouvrir avec Servo (expérimental)", "Moteur d'affichage", "Moteur", "Servo (expérimental)",
+    "Moteur Servo, écrit en Rust : expérimental", "Revenir au moteur WebView2 (compatible avec tous les sites)",
+    "Passer à WebView2", "Moteur Servo (expérimental)", "Favori (Ctrl+D)", "Fermer (Ctrl+W)",
+    "Rechercher avec {0} ou saisir une adresse", "Effacer ce qui est enregistré", "Effacer les mots de passe",
+    "Mots de passe effacés", "Accueil",
+    "Le moteur WebView2 ne permet pas d'afficher la liste des mots de passe, seulement de les effacer."}
 
 def build():
-    out = {"languages": LANGS, "strings": {code: {} for code, _ in LANGS}}
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from extra import AR, NEW
+    table = {}
     for fr, tr in T.items():
+        if fr in OBSOLETE or fr.startswith(("WebView2 :", "Servo :", "Le moteur Servo")):
+            continue
+        assert fr in AR, "arabe manquant : " + fr
+        table[fr] = tr + [AR[fr]]
+    table.update(NEW)
+    out = {"languages": LANGS, "strings": {code: {} for code, _ in LANGS}}
+    for fr, tr in table.items():
         assert len(tr) == len(COLS), fr
         for code, text in zip(COLS, tr):
             out["strings"][code][fr] = text
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "..", "src", "i18n.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"{len(T)} textes × {len(LANGS)} langues")
+    print(f"{len(table)} textes × {len(LANGS)} langues")
 
 if __name__ == "__main__":
     build()

@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP      "RustFox"
-!define VERSION  "0.5.0"
+!define VERSION  "0.6.0"
 !define EXE      "rustfox.exe"
 !ifndef EXE_DIR
   !define EXE_DIR "..\target\release"   ; dossier de rustfox.exe (passé par la compilation)
@@ -20,7 +20,7 @@ RequestExecutionLevel user          ; pas besoin des droits administrateur
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "0.5.0.0"
+VIProductVersion "0.6.0.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
@@ -54,10 +54,11 @@ VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "Japanese"
 !insertmacro MUI_LANGUAGE "Hindi"
+!insertmacro MUI_LANGUAGE "Arabic"
 !insertmacro MUI_RESERVEFILE_LANGDLL
 
 ; ----- Textes de l'installateur dans chaque langue -----
-!macro TXT NAME FR EN ES DE IT PT RU ZH JA HI
+!macro TXT NAME FR EN ES DE IT PT RU ZH JA HI AR
   LangString ${NAME} ${LANG_FRENCH} "${FR}"
   LangString ${NAME} ${LANG_ENGLISH} "${EN}"
   LangString ${NAME} ${LANG_SPANISH} "${ES}"
@@ -68,6 +69,7 @@ VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
   LangString ${NAME} ${LANG_SIMPCHINESE} "${ZH}"
   LangString ${NAME} ${LANG_JAPANESE} "${JA}"
   LangString ${NAME} ${LANG_HINDI} "${HI}"
+  LangString ${NAME} ${LANG_ARABIC} "${AR}"
 !macroend
 !insertmacro TXT TxtWelcome \
   "Cet assistant va installer ${APP}, un navigateur web léger écrit en Rust.$\r$\n$\r$\nCliquez sur Suivant pour continuer." \
@@ -79,12 +81,12 @@ VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
   "Мастер установит ${APP} — лёгкий веб-браузер, написанный на Rust.$\r$\n$\r$\nНажмите «Далее», чтобы продолжить." \
   "此向导将安装 ${APP}，一款用 Rust 编写的轻量网页浏览器。$\r$\n$\r$\n点击“下一步”继续。" \
   "このウィザードは、Rust で書かれた軽量ウェブブラウザー ${APP} をインストールします。$\r$\n$\r$\n「次へ」をクリックして続行してください。" \
-  "यह विज़ार्ड ${APP} इंस्टॉल करेगा, जो Rust में लिखा गया एक हल्का वेब ब्राउज़र है।$\r$\n$\r$\nजारी रखने के लिए आगे पर क्लिक करें।"
-!insertmacro TXT TxtRun "Lancer ${APP}" "Launch ${APP}" "Abrir ${APP}" "${APP} starten" "Avvia ${APP}" "Abrir o ${APP}" "Запустить ${APP}" "启动 ${APP}" "${APP} を起動" "${APP} शुरू करें"
-!insertmacro TXT SecMainName "${APP} (obligatoire)" "${APP} (required)" "${APP} (obligatorio)" "${APP} (erforderlich)" "${APP} (obbligatorio)" "${APP} (obrigatório)" "${APP} (обязательно)" "${APP}（必需）" "${APP}（必須）" "${APP} (आवश्यक)"
-!insertmacro TXT SecServoName "Moteur Servo (expérimental, écrit en Rust)" "Servo engine (experimental, written in Rust)" "Motor Servo (experimental, escrito en Rust)" "Servo-Engine (experimentell, in Rust)" "Motore Servo (sperimentale, scritto in Rust)" "Motor Servo (experimental, escrito em Rust)" "Движок Servo (экспериментальный, на Rust)" "Servo 引擎（实验性，Rust 编写）" "Servo エンジン（試験版、Rust 製）" "Servo इंजन (प्रायोगिक, Rust में लिखा)"
-!insertmacro TXT SecDesktopName "Raccourci sur le Bureau" "Desktop shortcut" "Acceso directo en el escritorio" "Desktop-Verknüpfung" "Collegamento sul desktop" "Atalho na área de trabalho" "Ярлык на рабочем столе" "桌面快捷方式" "デスクトップのショートカット" "डेस्कटॉप शॉर्टकट"
-!insertmacro TXT SecStartName "Raccourci dans le menu Démarrer" "Start menu shortcut" "Acceso directo en el menú Inicio" "Startmenü-Verknüpfung" "Collegamento nel menu Start" "Atalho no menu Iniciar" "Ярлык в меню «Пуск»" "开始菜单快捷方式" "スタートメニューのショートカット" "स्टार्ट मेनू शॉर्टकट"
+  "यह विज़ार्ड ${APP} इंस्टॉल करेगा, जो Rust में लिखा गया एक हल्का वेब ब्राउज़र है।$\r$\n$\r$\nजारी रखने के लिए आगे पर क्लिक करें।" \
+  "سيثبّت هذا المعالج ${APP}، وهو متصفح ويب خفيف مكتوب بلغة Rust.$\r$\n$\r$\nانقر على التالي للمتابعة."
+!insertmacro TXT TxtRun "Lancer ${APP}" "Launch ${APP}" "Abrir ${APP}" "${APP} starten" "Avvia ${APP}" "Abrir o ${APP}" "Запустить ${APP}" "启动 ${APP}" "${APP} を起動" "${APP} शुरू करें" "تشغيل ${APP}"
+!insertmacro TXT SecMainName "${APP} (obligatoire)" "${APP} (required)" "${APP} (obligatorio)" "${APP} (erforderlich)" "${APP} (obbligatorio)" "${APP} (obrigatório)" "${APP} (обязательно)" "${APP}（必需）" "${APP}（必須）" "${APP} (आवश्यक)" "${APP} (مطلوب)"
+!insertmacro TXT SecDesktopName "Raccourci sur le Bureau" "Desktop shortcut" "Acceso directo en el escritorio" "Desktop-Verknüpfung" "Collegamento sul desktop" "Atalho na área de trabalho" "Ярлык на рабочем столе" "桌面快捷方式" "デスクトップのショートカット" "डेस्कटॉप शॉर्टकट" "اختصار على سطح المكتب"
+!insertmacro TXT SecStartName "Raccourci dans le menu Démarrer" "Start menu shortcut" "Acceso directo en el menú Inicio" "Startmenü-Verknüpfung" "Collegamento nel menu Start" "Atalho no menu Iniciar" "Ярлык в меню «Пуск»" "开始菜单快捷方式" "スタートメニューのショートカット" "स्टार्ट मेनू शॉर्टकट" "اختصار في قائمة ابدأ"
 !insertmacro TXT TxtWebView2 \
   "${APP} a besoin de Microsoft Edge WebView2, qui n'est pas installé sur ce PC.$\r$\n$\r$\nOuvrir la page de téléchargement officielle de Microsoft ?" \
   "${APP} needs Microsoft Edge WebView2, which is not installed on this PC.$\r$\n$\r$\nOpen Microsoft's official download page?" \
@@ -95,7 +97,8 @@ VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
   "Для ${APP} нужен Microsoft Edge WebView2, который не установлен на этом ПК.$\r$\n$\r$\nОткрыть официальную страницу загрузки Microsoft?" \
   "${APP} 需要 Microsoft Edge WebView2，但此电脑尚未安装。$\r$\n$\r$\n打开 Microsoft 官方下载页面？" \
   "${APP} には Microsoft Edge WebView2 が必要ですが、この PC にはインストールされていません。$\r$\n$\r$\nMicrosoft の公式ダウンロードページを開きますか？" \
-  "${APP} को Microsoft Edge WebView2 चाहिए, जो इस PC पर इंस्टॉल नहीं है।$\r$\n$\r$\nMicrosoft का आधिकारिक डाउनलोड पेज खोलें?"
+  "${APP} को Microsoft Edge WebView2 चाहिए, जो इस PC पर इंस्टॉल नहीं है।$\r$\n$\r$\nMicrosoft का आधिकारिक डाउनलोड पेज खोलें?" \
+  "يحتاج ${APP} إلى Microsoft Edge WebView2 غير المثبّت على هذا الجهاز.$\r$\n$\r$\nهل تريد فتح صفحة التنزيل الرسمية من Microsoft؟"
 !insertmacro TXT TxtDeleteData \
   "Supprimer aussi les données de navigation (historique, cookies, cache) ?" \
   "Also delete browsing data (history, cookies, cache)?" \
@@ -106,7 +109,8 @@ VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
   "Удалить также данные браузера (история, cookie, кэш)?" \
   "同时删除浏览数据（历史记录、Cookie、缓存）吗？" \
   "閲覧データ（履歴、Cookie、キャッシュ）も削除しますか？" \
-  "ब्राउज़िंग डेटा (इतिहास, कुकी, कैश) भी हटाएँ?"
+  "ब्राउज़िंग डेटा (इतिहास, कुकी, कैश) भी हटाएँ?" \
+  "هل تريد حذف بيانات التصفح أيضًا (السجل، ملفات تعريف الارتباط، ذاكرة التخزين المؤقت)؟"
 
 Function .onInit
   !insertmacro MUI_LANGDLL_DISPLAY
@@ -119,7 +123,6 @@ FunctionEnd
 Section "$(SecMainName)" SecMain
   SectionIn RO
   nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme RustFox s'il est ouvert (mise à jour)
-  nsExec::Exec 'taskkill /F /IM rustfox-servo.exe'
   SetOutPath "$INSTDIR"
   File "${EXE_DIR}\${EXE}"
   File "WebView2Loader.dll"
@@ -136,13 +139,6 @@ Section "$(SecMainName)" SecMain
   WriteRegDWORD HKCU "${UNINST}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST}" "NoRepair" 1
 SectionEnd
-
-!ifdef SERVO_DIR
-Section "$(SecServoName)" SecServo
-  SetOutPath "$INSTDIR"
-  File /r "${SERVO_DIR}\*.*"
-SectionEnd
-!endif
 
 Section "$(SecDesktopName)" SecDesktop
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico" 0
@@ -169,7 +165,6 @@ SectionEnd
 
 Section "Uninstall"
   nsExec::Exec 'taskkill /F /IM ${EXE}'
-  nsExec::Exec 'taskkill /F /IM rustfox-servo.exe'
   RMDir /r "$INSTDIR"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"

@@ -1,0 +1,286 @@
+// Gestionnaire de mots de passe de RustFox.
+// Les identifiants sont stockés dans passwords.bin, chiffré avec DPAPI : Windows le chiffre avec une clé
+// liée à ton compte Windows, donc seul ton compte sur ce PC peut le lire.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Login {
+    pub id: u64,
+    /// Origine du site, par exemple « https://accounts.google.com ».
+    pub origin: String,
+    pub username: String,
+    pub password: String,
+    pub created: u64,
+    pub used: u64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct VaultFile {
+    logins: Vec<Login>,
+}
+
+pub struct Vault {
+    path: PathBuf,
+    pub logins: Vec<Login>,
+    next_id: u64,
+}
+
+/// Origine (schéma + hôte + port) d'une adresse.
+pub fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let auth = rest.split(['/', '?', '#']).next()?;
+    let auth = auth.rsplit_once('@').map(|(_, h)| h).unwrap_or(auth);
+    if auth.is_empty() {
+        return None;
+    }
+    Some(format!("{scheme}://{}", auth.to_ascii_lowercase()))
+}
+
+impl Vault {
+    pub fn open(dir: PathBuf) -> Self {
+        let path = dir.join("passwords.bin");
+        let file: VaultFile = std::fs::read(&path)
+            .ok()
+            .and_then(|b| unprotect(&b))
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let next_id = file.logins.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        Vault { path, logins: file.logins, next_id }
+    }
+
+    fn save(&self) {
+        let file = VaultFile { logins: self.logins.clone() };
+        if let Some(data) = serde_json::to_vec(&file).ok().and_then(|j| protect(&j)) {
+            let tmp = self.path.with_extension("tmp");
+            if std::fs::write(&tmp, data).is_ok() {
+                let _ = std::fs::rename(&tmp, &self.path);
+            }
+        }
+    }
+
+    /// Identifiants d'un site, le plus récemment utilisé en premier.
+    pub fn for_origin(&self, origin: &str) -> Vec<&Login> {
+        let mut v: Vec<&Login> = self.logins.iter().filter(|l| l.origin == origin).collect();
+        v.sort_by(|a, b| b.used.cmp(&a.used));
+        v
+    }
+
+    pub fn find(&self, origin: &str, username: &str) -> Option<&Login> {
+        self.logins.iter().find(|l| l.origin == origin && l.username == username)
+    }
+
+    /// Ajoute ou met à jour un identifiant.
+    pub fn upsert(&mut self, origin: &str, username: &str, password: &str) {
+        let now = crate::store::now();
+        if let Some(l) = self.logins.iter_mut().find(|l| l.origin == origin && l.username == username) {
+            l.password = password.to_string();
+            l.used = now;
+        } else {
+            self.logins.push(Login {
+                id: self.next_id,
+                origin: origin.to_string(),
+                username: username.to_string(),
+                password: password.to_string(),
+                created: now,
+                used: now,
+            });
+            self.next_id += 1;
+        }
+        self.save();
+    }
+
+    pub fn touch(&mut self, id: u64) {
+        if let Some(l) = self.logins.iter_mut().find(|l| l.id == id) {
+            l.used = crate::store::now();
+            self.save();
+        }
+    }
+
+    pub fn update(&mut self, id: u64, origin: &str, username: &str, password: &str) -> bool {
+        let Some(origin) = origin_of(origin).or_else(|| origin_of(&format!("https://{origin}"))) else { return false };
+        match self.logins.iter_mut().find(|l| l.id == id) {
+            Some(l) => {
+                l.origin = origin;
+                l.username = username.to_string();
+                l.password = password.to_string();
+            }
+            None => {
+                self.upsert(&origin, username, password);
+                return true;
+            }
+        }
+        self.save();
+        true
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        self.logins.retain(|l| l.id != id);
+        self.save();
+    }
+
+    /// Importe un fichier CSV exporté par Chrome, Edge, Firefox, Brave, Opera…
+    /// Renvoie le nombre d'identifiants ajoutés ou mis à jour.
+    pub fn import_csv(&mut self, text: &str) -> usize {
+        let rows = parse_csv(text);
+        let Some(header) = rows.first() else { return 0 };
+        let col = |names: &[&str]| header.iter().position(|h| names.contains(&h.trim().to_lowercase().as_str()));
+        let (Some(cu), Some(cn), Some(cp)) = (
+            col(&["url", "origin", "login_uri", "website", "site"]),
+            col(&["username", "login", "login_username", "user", "email"]),
+            col(&["password", "login_password"]),
+        ) else {
+            return 0;
+        };
+        let mut count = 0;
+        let now = crate::store::now();
+        for row in rows.iter().skip(1) {
+            let get = |i: usize| row.get(i).map(|s| s.trim()).unwrap_or("");
+            let (Some(origin), pass) = (origin_of(get(cu)), get(cp)) else { continue };
+            if pass.is_empty() {
+                continue;
+            }
+            let user = get(cn);
+            if let Some(l) = self.logins.iter_mut().find(|l| l.origin == origin && l.username == user) {
+                l.password = pass.to_string();
+            } else {
+                self.logins.push(Login {
+                    id: self.next_id,
+                    origin,
+                    username: user.to_string(),
+                    password: pass.to_string(),
+                    created: now,
+                    used: 0,
+                });
+                self.next_id += 1;
+            }
+            count += 1;
+        }
+        self.save();
+        count
+    }
+
+    /// Export au format CSV (compatible Chrome, Edge et Firefox).
+    pub fn export_csv(&self) -> String {
+        let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+        let mut out = String::from("name,url,username,password\n");
+        for l in &self.logins {
+            let name = l.origin.split("://").nth(1).unwrap_or(&l.origin);
+            out.push_str(&format!("{},{},{},{}\n", q(name), q(&l.origin), q(&l.username), q(&l.password)));
+        }
+        out
+    }
+}
+
+/// Lecteur CSV simple (guillemets, virgules et retours à la ligne dans les champs).
+pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    field.push('"');
+                    chars.next();
+                }
+                '"' => quoted = false,
+                _ => field.push(c),
+            }
+        } else {
+            match c {
+                '"' => quoted = true,
+                ',' => row.push(std::mem::take(&mut field)),
+                '\r' => {}
+                '\n' => {
+                    row.push(std::mem::take(&mut field));
+                    if row.iter().any(|f| !f.is_empty()) {
+                        rows.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                }
+                _ => field.push(c),
+            }
+        }
+    }
+    row.push(field);
+    if row.iter().any(|f| !f.is_empty()) {
+        rows.push(row);
+    }
+    rows
+}
+
+// ---------- Chiffrement ----------
+
+#[cfg(windows)]
+fn dpapi(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        let ok = if encrypt {
+            CryptProtectData(&input, windows_core::w!("RustFox"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        } else {
+            CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        };
+        if ok.is_err() || output.pbData.is_null() {
+            return None;
+        }
+        let out = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
+        Some(out)
+    }
+}
+
+#[cfg(windows)]
+fn protect(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi(data, true)
+}
+#[cfg(windows)]
+fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi(data, false)
+}
+
+// Hors Windows (tests) : pas de chiffrement système disponible.
+#[cfg(not(windows))]
+fn protect(data: &[u8]) -> Option<Vec<u8>> {
+    Some(data.to_vec())
+}
+#[cfg(not(windows))]
+fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    Some(data.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coffre() {
+        assert_eq!(origin_of("https://Accounts.Google.com/signin?x"), Some("https://accounts.google.com".into()));
+        assert_eq!(origin_of("ftp://x"), None);
+        let dir = std::env::temp_dir().join(format!("rustfox-pw-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut v = Vault::open(dir.clone());
+        v.upsert("https://a.fr", "moi", "secret");
+        v.upsert("https://a.fr", "moi", "nouveau");
+        assert_eq!(v.logins.len(), 1);
+        let csv = "url,username,password,httpRealm\n\"https://b.fr/login\",\"toi\",\"p,\"\"q\"\"\",\n";
+        assert_eq!(v.import_csv(csv), 1);
+        assert_eq!(v.find("https://b.fr", "toi").unwrap().password, "p,\"q\"");
+        let v2 = Vault::open(dir.clone());
+        assert_eq!(v2.logins.len(), 2);
+        assert!(v2.export_csv().contains("\"nouveau\""));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

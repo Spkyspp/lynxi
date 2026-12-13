@@ -5,13 +5,13 @@
 <script>{{I18N}}</script>
 <title>Nouvel onglet</title>
 <style>
-  :root { color-scheme: dark; --bg:#252523; --card:#3a3a36; --line:#45453f; --muted:#a8a69f; --fg:#f4f3ee; --acc:#00ddff; --fox:#ff7139; }
+  :root { --bg: var(--c1); --card: var(--c4); --line: var(--c5); }
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--bg); color: var(--fg); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
   a { color: inherit; text-decoration: none; }
   button { font: inherit; color: inherit; background: var(--card); border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
   button:hover { background: var(--line); }
-  button.danger { background: #5c2a2a; } button.danger:hover { background: #7a3333; }
+  button.danger { background: var(--danger); } button.danger:hover { background: var(--danger-h); }
   input { font: inherit; color: inherit; background: var(--card); border: 2px solid transparent; border-radius: 8px; outline: 0; }
   input:focus { border-color: var(--acc); }
   .hidden { display: none !important; }
@@ -20,11 +20,11 @@
   #newtab { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 40px 20px; }
   h1.logo { font-size: 42px; letter-spacing: -1px; } h1.logo span { color: var(--fox); }
   #newtab form { width: min(640px, 90vw); }
-  #q { width: 100%; height: 52px; padding: 0 20px; font-size: 17px; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+  #q { width: 100%; height: 52px; padding: 0 20px; font-size: 17px; box-shadow: 0 2px 10px var(--shadow); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, 96px); gap: 14px; justify-content: center; width: min(760px, 92vw); }
   .tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 4px; border-radius: 10px; }
-  .tile:hover { background: #2e2e2b; }
-  .tile .ic { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; font-weight: 700; color: #1d1d1b; }
+  .tile:hover { background: var(--c2); }
+  .tile .ic { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; font-weight: 700; color: var(--c0); }
   .tile .nm { font-size: 12px; color: var(--muted); max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hint { color: var(--muted); font-size: 13px; }
 
@@ -35,7 +35,7 @@
   .search { width: 100%; height: 40px; padding: 0 14px; margin-bottom: 18px; }
   .day { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; margin: 22px 0 6px; }
   .row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; }
-  .row:hover { background: #2e2e2b; }
+  .row:hover { background: var(--c2); }
   .row .time { color: var(--muted); font-size: 12px; width: 42px; flex: none; }
   .row .main { flex: 1; min-width: 0; }
   .row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
@@ -45,7 +45,7 @@
   .empty { color: var(--muted); text-align: center; padding: 60px 0; }
 
   /* Téléchargements */
-  .dl { background: #2e2e2b; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; display: flex; gap: 14px; align-items: center; }
+  .dl { background: var(--c2); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; display: flex; gap: 14px; align-items: center; }
   .dl .fi { width: 40px; height: 40px; border-radius: 8px; background: var(--card); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--fox); flex: none; text-transform: uppercase; }
   .dl .main { flex: 1; min-width: 0; }
   .dl .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -57,19 +57,48 @@
   .dl .acts { display: flex; gap: 6px; flex: none; }
   .failed .nm { color: var(--muted); text-decoration: line-through; }
 
+  /* Mots de passe */
+  .row.pw .pwv { font-family: ui-monospace, Consolas, monospace; color: var(--muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sm { padding: 5px 7px; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
+  .sm svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .sm:hover { background: var(--line); color: var(--fg); }
+  .head button { margin-left: 6px; }
+  .form { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 10px; }
+  .form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+  .form input { height: 34px; padding: 0 10px; }
+  button.primary { background: var(--acc); color: var(--on-acc); font-weight: 600; }
+  .help { margin-top: 24px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .help summary { cursor: pointer; color: var(--fg); }
+  .help p { margin-top: 6px; }
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 18px; border-radius: 8px; box-shadow: 0 4px 16px var(--shadow); }
+
   /* Paramètres */
-  .card { background: #2e2e2b; border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .card { background: var(--c2); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
   .card h3 { font-size: 15px; margin-bottom: 6px; color: var(--fox); }
-  .opt { display: flex; align-items: center; gap: 20px; padding: 12px 0; border-top: 1px solid #3a3a36; }
+  .opt { display: flex; align-items: center; gap: 20px; padding: 12px 0; border-top: 1px solid var(--c4); }
   .card h3 + .opt { border-top: 0; }
   .opt > div { flex: 1; } .opt > button + button { margin-left: -12px; } .opt p { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.4; }
   .about { color: var(--muted); line-height: 1.5; } .about b { color: var(--fg); }
-  .card select { -webkit-appearance: none; appearance: none; height: 32px; border: 0; border-radius: 6px; padding: 0 30px 0 10px; font: inherit; color: inherit;
-    background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23f4f3ee'/%3E%3C/svg%3E") no-repeat right 10px center; cursor: pointer; }
+  .card select { -webkit-appearance: none; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--fg) 50%), linear-gradient(135deg, var(--fg) 50%, transparent 50%); background-position: calc(100% - 12px) 50%, calc(100% - 8px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; height: 32px; border: 0; border-radius: 6px; padding: 0 30px 0 10px; font: inherit; color: inherit;
+    background-color: var(--card); cursor: pointer; }
+  .chk { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  #impres { color: var(--acc); }
+  .swatches { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .theme { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; background: transparent; border: 2px solid transparent; font-size: 12px; color: var(--muted); }
+  .theme.on { border-color: var(--acc); color: var(--fg); }
+  .pv { display: block; width: 64px; height: 40px; border-radius: 6px; overflow: hidden; border: 1px solid var(--c5); }
+  .pv i { display: block; height: 14px; } .pv i + i { height: 26px; }
+  .pv-warm i { background: #1d1d1b; } .pv-warm i + i { background: #252523; }
+  .pv-black i { background: #0b0b0c; } .pv-black i + i { background: #141416; }
+  .pv-night i { background: #1c1b22; } .pv-night i + i { background: #2b2a33; }
+  .pv-light i { background: #e9e8e3; } .pv-light i + i { background: #f9f9f7; }
+  .accent { width: 28px; height: 28px; border-radius: 50%; padding: 0; border: 3px solid var(--c4); }
+  .accent.on { border-color: var(--fg); }
+  .accent:hover { filter: brightness(1.1); }
   .switch { position: relative; width: 42px; height: 24px; flex: none; }
   .switch input { opacity: 0; width: 0; height: 0; }
   .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 12px; cursor: pointer; transition: .2s; }
-  .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+  .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: .2s; }
   .switch input:checked + span { background: var(--acc); } .switch input:checked + span::before { transform: translateX(18px); }
 </style>
 </head>
@@ -118,7 +147,7 @@ async function newtab() {
       <form id="f"><input id="q" autofocus autocomplete="off" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}"></form>
       <div class="tiles">${d.bookmarks.map(b => `
         <a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
-          ${b.icon ? `<div class="ic" style="background:#3a3a36"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
+          ${b.icon ? `<div class="ic" style="background:var(--c4)"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
           <div class="nm">${esc(b.title)}</div>
         </a>`).join("")}</div>
       <p class="hint">${d.bookmarks.length ? "" : esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici.")) + "<br>"}${esc(T("Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé"))}</p>
@@ -181,7 +210,7 @@ async function bookmarks() {
     const shown = items.filter(b => !f || b.title.toLowerCase().includes(f) || b.url.toLowerCase().includes(f));
     $("#list").innerHTML = shown.length ? shown.map(b => `
       <div class="row">
-        <div class="ic" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-weight:700;color:#1d1d1b;background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>
+        <div class="ic" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-weight:700;color:var(--c0);background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>
         <a class="main" href="${esc(b.url)}"><span class="t">${esc(b.title)}</span><span class="u">${esc(b.url)}</span></a>
         <button class="x" data-url="${esc(b.url)}" title="Retirer des favoris">✕</button>
       </div>`).join("") : `<p class="empty">${items.length ? "Aucun résultat" : "Aucun favori pour l'instant. Clique sur ☆ dans la barre d'adresse pour en ajouter."}</p>`;
@@ -238,6 +267,96 @@ async function downloads() {
   window.__refresh = refresh; // appelé par RustFox quand un téléchargement commence
 }
 
+// ---------- Mots de passe ----------
+const ICO = {"eye": "<svg viewBox=\"0 0 16 16\"><path d=\"M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z\"/><circle cx=\"8\" cy=\"8\" r=\"2\"/></svg>", "eyeoff": "<svg viewBox=\"0 0 16 16\"><path d=\"M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z\"/><path d=\"M2.5 2.5l11 11\"/></svg>", "user": "<svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"5.5\" r=\"2.8\"/><path d=\"M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5\"/></svg>", "key": "<svg viewBox=\"0 0 16 16\"><circle cx=\"5\" cy=\"10\" r=\"3\"/><path d=\"M7.2 7.8L13.5 1.5M11 4l2 2M9.5 5.5l1.5 1.5\"/></svg>", "edit": "<svg viewBox=\"0 0 16 16\"><path d=\"M10.5 2.5l3 3-8 8H2.5v-3z\"/></svg>", "del": "<svg viewBox=\"0 0 16 16\"><path d=\"M4 4l8 8M12 4l-8 8\"/></svg>"};
+async function passwords() {
+  document.title = "Mots de passe";
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Mots de passe</h2>
+        <button id="add">Ajouter</button><button id="imp">Importer (CSV)</button><button id="exp">Exporter (CSV)</button></div>
+      <input class="search" id="filter" placeholder="Rechercher dans les mots de passe">
+      <div id="edit" class="card hidden"></div>
+      <div id="list"></div>
+      <div id="never"></div>
+      <details class="help"><summary>Comment récupérer mes mots de passe depuis un autre navigateur ?</summary>
+        <p><b>Chrome</b> : Paramètres → Saisie automatique et mots de passe → Gestionnaire de mots de passe Google → Paramètres → Exporter les mots de passe.</p>
+        <p><b>Edge</b> : Paramètres → Profils → Mots de passe → ⋯ → Exporter les mots de passe.</p>
+        <p><b>Firefox</b> : Mots de passe (about:logins) → ⋯ → Exporter les mots de passe.</p>
+        <p>Puis clique sur « Importer (CSV) » et choisis le fichier. Supprime ensuite ce fichier : il n'est pas chiffré.</p>
+      </details>
+      <input type="file" id="file" accept=".csv,text/csv" class="hidden">
+    </div>`;
+  let data = await api("passwords");
+  const shown = new Set();
+  const render = () => {
+    const f = $("#filter").value.toLowerCase();
+    const items = data.logins.filter(l => !f || l.origin.toLowerCase().includes(f) || l.username.toLowerCase().includes(f));
+    $("#list").innerHTML = items.length ? items.map(l => `
+      <div class="row pw" data-id="${l.id}">
+        <div class="ic" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-weight:700;color:#1d1d1b;flex:none;background:hsl(${hue(host(l.origin))} 85% 68%)">${esc(host(l.origin).charAt(0).toUpperCase())}</div>
+        <div class="main"><span class="t">${esc(host(l.origin))}</span><span class="u">${esc(l.username || "—")}</span></div>
+        <code class="pwv">${shown.has(l.id) ? esc(l.password) : "••••••••"}</code>
+        <button class="sm" data-a="show" title="${esc(T(shown.has(l.id) ? "Masquer" : "Afficher"))}">${shown.has(l.id) ? ICO.eyeoff : ICO.eye}</button>
+        <button class="sm" data-a="cu" title="${esc(T("Copier l'identifiant"))}">${ICO.user}</button>
+        <button class="sm" data-a="cp" title="${esc(T("Copier le mot de passe"))}">${ICO.key}</button>
+        <button class="sm" data-a="edit" title="${esc(T("Modifier"))}">${ICO.edit}</button>
+        <button class="sm" data-a="del" title="${esc(T("Supprimer"))}">${ICO.del}</button>
+      </div>`).join("")
+      : `<p class="empty">${esc(T(data.logins.length ? "Aucun résultat" : "Aucun mot de passe enregistré. RustFox te proposera de les enregistrer quand tu te connectes à un site, ou importe-les depuis un autre navigateur."))}</p>`;
+    $("#never").innerHTML = data.never.length ? `<div class="day">${esc(T("Jamais proposé pour ces sites"))}</div>` + data.never.map(o =>
+      `<div class="row"><span class="main"><span class="t">${esc(host(o))}</span></span><button class="sm" data-never="${esc(o)}" title="${esc(T("Supprimer"))}">✕</button></div>`).join("") : "";
+  };
+  const reload = async () => { data = await api("passwords"); render(); };
+  const toast = (msg) => { const p = document.createElement("p"); p.className = "toast"; p.textContent = msg; document.body.appendChild(p); setTimeout(() => p.remove(), 2500); };
+  const edit = (l) => {
+    const e = $("#edit"); e.classList.remove("hidden");
+    e.innerHTML = `<h3>${esc(T(l ? "Modifier l'identifiant" : "Nouvel identifiant"))}</h3>
+      <div class="form"><label>${esc(T("Site"))}<input id="e-o" value="${esc(l ? l.origin : "")}" placeholder="https://exemple.fr"></label>
+      <label>${esc(T("Identifiant"))}<input id="e-u" value="${esc(l ? l.username : "")}"></label>
+      <label>${esc(T("Mot de passe"))}<input id="e-p" type="password" value="${esc(l ? l.password : "")}"></label></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="e-gen">${esc(T("Générer"))}</button><button id="e-c">${esc(T("Annuler"))}</button><button id="e-s" class="primary">${esc(T("Enregistrer"))}</button></div>`;
+    $("#e-c").onclick = () => e.classList.add("hidden");
+    $("#e-gen").onclick = () => {
+      const chars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%&*-_+?";
+      const r = crypto.getRandomValues(new Uint32Array(18));
+      $("#e-p").value = [...r].map(x => chars[x % chars.length]).join(""); $("#e-p").type = "text";
+    };
+    $("#e-s").onclick = async () => {
+      const res = await act({ cmd: "pw-update", id: l ? l.id : 0, origin: $("#e-o").value.trim(), username: $("#e-u").value, password: $("#e-p").value }).then(r => r.json());
+      if (!res.ok) { toast(T("Adresse du site invalide")); return; }
+      e.classList.add("hidden"); reload();
+    };
+    $("#e-o").focus();
+  };
+  $("#filter").oninput = render;
+  $("#add").onclick = () => edit(null);
+  $("#imp").onclick = () => $("#file").click();
+  $("#file").onchange = async () => {
+    const f = $("#file").files[0]; if (!f) return;
+    const res = await act({ cmd: "pw-import", csv: await f.text() }).then(r => r.json());
+    toast(T("{0} identifiants importés", res.count)); $("#file").value = ""; reload();
+  };
+  $("#exp").onclick = async () => {
+    const csv = await fetch("/api/pwexport", { headers: { "x-token": TOKEN } }).then(r => r.text());
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "RustFox-passwords.csv"; a.click();
+    toast(T("Fichier enregistré dans Téléchargements. Attention : il n'est pas chiffré."));
+  };
+  $("#app").addEventListener("click", async (e) => {
+    const nv = e.target.closest("[data-never]");
+    if (nv) { await act({ cmd: "never-remove", value: nv.dataset.never }); return reload(); }
+    const b = e.target.closest("button[data-a]"); if (!b) return;
+    const id = +b.closest(".row").dataset.id, l = data.logins.find(x => x.id === id);
+    if (b.dataset.a === "show") { shown.has(id) ? shown.delete(id) : shown.add(id); render(); }
+    if (b.dataset.a === "cu") { await navigator.clipboard.writeText(l.username); toast(T("Copié")); }
+    if (b.dataset.a === "cp") { await navigator.clipboard.writeText(l.password); toast(T("Copié")); }
+    if (b.dataset.a === "edit") edit(l);
+    if (b.dataset.a === "del") { await act({ cmd: "pw-delete", id }); reload(); }
+  });
+  render();
+}
+
 // ---------- Paramètres ----------
 async function settings() {
   document.title = "Paramètres";
@@ -250,11 +369,13 @@ async function settings() {
       <div class="head"><h2>Paramètres</h2></div>
 
       <section class="card">
-        <h3>Moteur d'affichage</h3>
-        <div class="opt"><div><b>Moteur</b><p>WebView2 : le moteur de Microsoft Edge (Chromium), compatible avec tous les sites.</p>
-          <p>Servo : moteur écrit en Rust, créé à l'origine par Mozilla. Plus léger, mais expérimental : beaucoup de sites s'affichent mal et les vidéos ne sont pas encore prises en charge.</p>
-          ${d.servo ? "" : "<p><i>Le moteur Servo n'est pas installé (relance l'installateur et coche « Moteur Servo »).</i></p>"}</div>
-          <select id="engkind" ${d.servo ? "" : "disabled"}><option value="webview2" ${st.engine_kind !== "servo" ? "selected" : ""}>WebView2</option><option value="servo" ${st.engine_kind === "servo" ? "selected" : ""}>Servo (expérimental)</option></select></div>
+        <h3>Apparence</h3>
+        <div class="opt"><div><b>Thème</b></div>
+          <div class="swatches">${d.themes.map(([id, name]) => `<button class="theme ${id === st.theme ? "on" : ""}" data-theme="${id}" title="${esc(name)}"><span class="pv pv-${id}"><i></i><i></i></span><span>${esc(name)}</span></button>`).join("")}</div></div>
+        <div class="opt"><div><b>Couleur d'accent</b></div>
+          <div class="swatches">${d.accents.map(([id, name, col]) => `<button class="accent ${id === st.accent ? "on" : ""}" data-accent="${id}" title="${esc(name)}" style="background:${col}"></button>`).join("")}</div></div>
+        <div class="opt"><div><b>Barre de favoris</b><p>Affiche tes favoris sous la barre d'adresse (Ctrl+Maj+B).</p></div>
+          ${sw("bookmarks_bar")}</div>
       </section>
 
       <section class="card">
@@ -296,10 +417,25 @@ async function settings() {
         <h3>Mots de passe et formulaires</h3>
         <div class="opt"><div><b>Proposer d'enregistrer les mots de passe</b><p>Ils sont chiffrés par Windows dans ton profil RustFox et remplis automatiquement à la connexion.</p></div>
           ${sw("passwords")}</div>
+        <div class="opt"><div><b>Gestionnaire de mots de passe</b><p>Voir, modifier, importer ou exporter tes mots de passe.</p></div>
+          <a href="${location.origin}/passwords"><button>Ouvrir</button></a></div>
         <div class="opt"><div><b>Remplissage automatique des formulaires</b><p>Nom, adresse, e-mail, téléphone…</p></div>
           ${sw("autofill")}</div>
-        <div class="opt"><div><b>Effacer ce qui est enregistré</b><p>Le moteur WebView2 ne permet pas d'afficher la liste des mots de passe, seulement de les effacer.</p></div>
-          <button class="danger" id="clearpw">Effacer les mots de passe</button><button id="clearaf">Effacer les formulaires</button></div>
+        <div class="opt"><div><b>Données de formulaires</b><p>Efface les noms, adresses et autres données de formulaires enregistrés.</p></div>
+          <button class="danger" id="clearaf">Effacer les formulaires</button></div>
+      </section>
+
+      <section class="card">
+        <h3>Importer depuis un autre navigateur</h3>
+        <div class="opt"><div><b>Favoris et historique</b><p>${d.importSources.length ? esc(T("Navigateurs trouvés sur ce PC :")) + " " + d.importSources.map(s => esc(s[1])).join(", ") : esc(T("Aucun autre navigateur trouvé sur ce PC."))}</p>
+            <p id="impres"></p></div>
+          ${d.importSources.length ? `<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end">
+            <select id="impsrc">${d.importSources.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("")}</select>
+            <label class="chk"><input type="checkbox" id="impbm" checked> <span>Favoris</span></label>
+            <label class="chk"><input type="checkbox" id="imphist" checked> <span>Historique</span></label>
+            <button class="primary" id="impgo">Importer</button></div>` : ""}</div>
+        <div class="opt"><div><b>Mots de passe</b><p>Exporte-les depuis l'autre navigateur en fichier CSV, puis importe ce fichier dans RustFox.</p></div>
+          <a href="${location.origin}/passwords"><button>Importer des mots de passe</button></a></div>
       </section>
 
       <section class="card">
@@ -318,8 +454,17 @@ async function settings() {
     </div>`;
   const saved = () => { $("#saved").style.opacity = 1; setTimeout(() => $("#saved").style.opacity = 0, 1200); };
   $("#engine").onchange = (e) => act({ cmd: "set-engine", value: e.target.value }).then(saved);
+  for (const b of document.querySelectorAll("[data-theme]"))
+    b.onclick = () => act({ cmd: "set-theme", theme: b.dataset.theme, accent: st.accent }).then(() => location.reload());
+  for (const b of document.querySelectorAll("[data-accent]"))
+    b.onclick = () => act({ cmd: "set-theme", theme: st.theme, accent: b.dataset.accent }).then(() => location.reload());
+  if ($("#impgo")) $("#impgo").onclick = async () => {
+    $("#impgo").disabled = true; $("#impres").textContent = T("Import en cours…");
+    const r = await act({ cmd: "import", source: $("#impsrc").value, bookmarks: $("#impbm").checked, history: $("#imphist").checked }).then(r => r.json());
+    $("#impres").textContent = r.ok ? T("Importé : {0} favoris et {1} pages d'historique.", r.bookmarks, r.history) : T("L'import a échoué : {0}", r.error);
+    $("#impgo").disabled = false;
+  };
   $("#lang").onchange = (e) => act({ cmd: "set-language", value: e.target.value }).then(() => location.reload());
-  $("#engkind").onchange = (e) => act({ cmd: "set-engine-kind", value: e.target.value }).then(saved);
   $("#sleep").onchange = (e) => act({ cmd: "set-sleep", value: +e.target.value }).then(saved);
   for (const el of document.querySelectorAll("input[data-key]"))
     el.onchange = (e) => act({ cmd: "set-bool", key: e.target.dataset.key, value: e.target.checked }).then(saved);
@@ -330,12 +475,11 @@ async function settings() {
     b.onclick = () => act({ cmd: "allow-remove", value: h }).then(() => { b.remove(); saved(); });
     allow.appendChild(b);
   }
-  confirmButton($("#clearpw"), "Effacer les mots de passe", async () => { await act({ cmd: "clear-passwords" }); $("#clearpw").textContent = "Mots de passe effacés"; });
   confirmButton($("#clearaf"), "Effacer les formulaires", async () => { await act({ cmd: "clear-autofill" }); $("#clearaf").textContent = "Formulaires effacés"; });
   confirmButton($("#clear"), "Effacer les données", async () => { await act({ cmd: "clear-data" }); $("#clear").textContent = "Données effacées"; });
 }
 
-({ newtab, history, bookmarks, downloads, settings })[PAGE]();
+({ newtab, history, bookmarks, downloads, settings, passwords })[PAGE]();
 </script>
 </body>
 </html>
