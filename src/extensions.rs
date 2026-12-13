@@ -83,7 +83,7 @@ fn proto_fields(b: &[u8]) -> Vec<(u64, &[u8])> {
             }
             2 => {
                 let Some(len) = varint(b, &mut i) else { break };
-                let end = i + len as usize;
+                let Some(end) = usize::try_from(len).ok().and_then(|l| i.checked_add(l)) else { break };
                 if end > b.len() {
                     break;
                 }
@@ -286,6 +286,18 @@ pub fn installed(root: &Path, lang: &str) -> Vec<Installed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crx_abime_sans_plantage() {
+        // Champ de longueur énorme (varint de 2^63) : ne doit pas faire planter.
+        let mut b = vec![0x12];
+        b.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]);
+        assert!(proto_fields(&b).is_empty());
+        let mut crx = b"Cr24".to_vec();
+        crx.extend_from_slice(&3u32.to_le_bytes());
+        crx.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_crx(&crx, "x").is_err());
+    }
 
     #[test]
     fn identifiants() {

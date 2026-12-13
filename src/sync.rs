@@ -72,6 +72,10 @@ pub fn decrypt(data: &[u8], pass: &str) -> Result<(Payload, [u8; 16], u32), Stri
         return Err("fichier de synchronisation invalide".into());
     }
     let rounds = u32::from_le_bytes(data[8..12].try_into().unwrap());
+    // Un fichier abîmé ou piégé pourrait demander des milliards de tours et bloquer Lynxi.
+    if rounds == 0 || rounds > 10_000_000 {
+        return Err("fichier de synchronisation invalide".into());
+    }
     let salt: [u8; 16] = data[12..28].try_into().unwrap();
     let nonce = &data[28..40];
     let key = derive(pass, &salt, rounds);

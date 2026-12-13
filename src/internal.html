@@ -242,7 +242,7 @@ async function newtab() {
           <div class="nm">${esc(b.title)}</div>
         </a>`).join("")}</div>
       ${d.blocked ? `<a class="shieldline" href="${location.origin}/privacy">🛡 <span>${T("{0} pubs et traqueurs bloqués", `<b>${(d.blocked).toLocaleString(LANG)}</b>`)}</span></a>` : ""}
-      <p class="hint">${d.bookmarks.length ? "" : esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici.")) + "<br>"}${esc(T("Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé"))}</p>
+      <p class="hint">${d.bookmarks.length || !d.tiles ? "" : esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici.")) + "<br>"}${esc(T("Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé"))}</p>
     </div>`;
   $("#f").onsubmit = (e) => {
     e.preventDefault();
@@ -471,6 +471,8 @@ async function settings() {
             <label>${esc(T("Fond"))}<input type="color" id="themecustom" value="${esc(st.theme_custom || "#1b2a3a")}"></label></div></div>
         <div class="opt"><div><b>Barre de favoris</b><p>Affiche tes favoris sous la barre d'adresse (Ctrl+Maj+B).</p></div>
           ${sw("bookmarks_bar")}</div>
+        <div class="opt"><div><b>Favoris sur la page d'accueil</b><p>Affiche tes favoris sous la recherche, sur la page Nouvel onglet.</p></div>
+          ${sw("newtab_tiles")}</div>
         <div class="opt"><div><b>Thème des sites</b><p>Les sites qui ont un mode sombre l'utilisent selon ce choix.</p></div>
           <select id="scheme">${[["auto", "Comme Windows"], ["dark", "Sombre"], ["light", "Clair"]].map(([v, l]) => `<option value="${v}" ${v === st.color_scheme ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Forcer le mode sombre sur tous les sites</b><p>Assombrit aussi les sites qui n'ont pas de mode sombre. Prend effet au prochain démarrage.</p></div>

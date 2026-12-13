@@ -37,6 +37,8 @@ pub struct Settings {
     pub accent: String,
     /// Afficher la barre de favoris sous la barre d'adresse.
     pub bookmarks_bar: bool,
+    /// Afficher les favoris sous la recherche, sur la page Nouvel onglet.
+    pub newtab_tiles: bool,
     /// Sites pour lesquels on ne propose jamais d'enregistrer le mot de passe.
     pub pw_never: Vec<String>,
     /// Mode lecture : fond ("light", "sepia", "dark") et taille du texte.
@@ -163,6 +165,7 @@ impl Default for Settings {
             theme: "warm".into(),
             accent: "cyan".into(),
             bookmarks_bar: true,
+            newtab_tiles: true,
             pw_never: Vec::new(),
             reader_theme: String::new(),
             reader_size: 20,
@@ -316,10 +319,24 @@ pub fn now() -> u64 {
 }
 
 fn load<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
-    std::fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    let Ok(bytes) = std::fs::read(path) else { return T::default() };
+    match serde_json::from_slice(&bytes) {
+        Ok(v) => v,
+        Err(_) => {
+            keep_broken(path);
+            T::default()
+        }
+    }
+}
+
+/// Un fichier de données illisible (abîmé, ou d'un format inconnu) est mis de côté
+/// sous « nom.illisible-<date> » au lieu d'être écrasé à la prochaine sauvegarde.
+pub fn keep_broken(path: &Path) {
+    let empty = std::fs::metadata(path).map(|m| m.len() == 0).unwrap_or(true);
+    if !empty {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let _ = std::fs::rename(path, path.with_file_name(format!("{name}.illisible-{}", now())));
+    }
 }
 
 fn save<T: Serialize>(path: &Path, value: &T) {
@@ -711,5 +728,25 @@ impl Store {
             -1.0
         };
         (active.len(), progress)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fichier_illisible_garde_de_cote() {
+        let dir = std::env::temp_dir().join(format!("lynxi-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bookmarks.json");
+        std::fs::write(&path, b"{ pas du json").unwrap();
+        let v: Vec<Bookmark> = load(&path);
+        assert!(v.is_empty());
+        assert!(!path.exists());
+        let kept = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().starts_with("bookmarks.json.illisible-"));
+        assert!(kept);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

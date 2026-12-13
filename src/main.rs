@@ -572,6 +572,12 @@ fn main() -> wry::Result<()> {
     profiles::init_from_args();
     // Ce profil est déjà ouvert dans une autre fenêtre : on ne mélange pas ses données.
     if !profiles::lock(&data_dir()) {
+        #[cfg(windows)]
+        win::alert(&i18n::tr(
+            &i18n::resolve("auto"),
+            "Lynxi est déjà ouvert avec ce profil.\n\nS'il n'apparaît pas à l'écran, ferme « lynxi.exe » dans le Gestionnaire des tâches (Ctrl+Maj+Échap), puis relance Lynxi.",
+            &[],
+        ));
         return Ok(());
     }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -643,7 +649,20 @@ fn main() -> wry::Result<()> {
                 let msg = msg.strip_prefix("key:").unwrap_or(msg);
                 let _ = p.send_event(UserEvent::Toolbar(msg.to_string()));
             }),
-    )?;
+    );
+    // Sans moteur WebView2 qui fonctionne, Lynxi ne peut rien afficher : on le dit au lieu de se fermer en silence.
+    let toolbar = match toolbar {
+        Ok(t) => t,
+        Err(e) => {
+            #[cfg(windows)]
+            win::alert(&i18n::tr(
+                &i18n::resolve("auto"),
+                "Lynxi n'arrive pas à démarrer Microsoft Edge WebView2 :\n{0}\n\nRéinstalle WebView2 depuis le site de Microsoft (« WebView2 Runtime »), puis relance Lynxi.",
+                &[&e.to_string()],
+            ));
+            return Err(e);
+        }
+    };
 
     let mut app = App {
         tabs: Vec::new(),

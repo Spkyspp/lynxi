@@ -817,3 +817,12 @@ pub fn set_timezone(view: &wry::WebView, tz: &str) {
         );
     }
 }
+
+/// Petite fenêtre de message Windows (avant que l'interface de Lynxi existe).
+pub fn alert(text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
+    let text = windows_core::HSTRING::from(text);
+    unsafe {
+        MessageBoxW(None, &text, w!("Lynxi"), MB_OK | MB_ICONINFORMATION);
+    }
+}

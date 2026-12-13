@@ -58,11 +58,17 @@ pub fn origin_of(url: &str) -> Option<String> {
 impl Vault {
     pub fn open(dir: PathBuf) -> Self {
         let path = dir.join("passwords.bin");
-        let file: VaultFile = std::fs::read(&path)
-            .ok()
-            .and_then(|b| unprotect(&b))
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let file: VaultFile = match std::fs::read(&path) {
+            Err(_) => VaultFile::default(),
+            Ok(b) => match unprotect(&b).and_then(|b| serde_json::from_slice(&b).ok()) {
+                Some(f) => f,
+                // Impossible à déchiffrer (autre compte Windows, fichier abîmé…) : on le garde de côté.
+                None => {
+                    crate::store::keep_broken(&path);
+                    VaultFile::default()
+                }
+            },
+        };
         let next_id = file.logins.iter().map(|l| l.id).max().unwrap_or(0) + 1;
         Vault { path, logins: file.logins, removed: file.removed, next_id }
     }

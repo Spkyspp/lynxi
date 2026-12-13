@@ -60,9 +60,10 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+        if b[i] == b'%' && i + 3 <= b.len() {
+            let hex = |c: u8| (c as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
                 i += 3;
                 continue;
             }
@@ -135,13 +136,13 @@ pub fn handler(
             return match api {
                 "newtab" => {
                     let e = ENGINES.iter().find(|e| e.id == st.settings.engine).unwrap_or(&ENGINES[0]);
-                    let bm: Vec<_> = st.bookmarks.iter().take(12).collect();
+                    let bm: Vec<_> = if st.settings.newtab_tiles { st.bookmarks.iter().take(12).collect() } else { Vec::new() };
                     let s = &st.settings;
                     let wallpaper = match s.wallpaper.as_str() {
                         "custom" => format!("url('/wallpaper?v={}') center / cover no-repeat", s.wallpaper_ver),
                         w => crate::theme::WALLPAPERS.iter().find(|x| x.0 == w).map(|x| x.2.to_string()).unwrap_or_default(),
                     };
-                    json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm, "blocked": st.privacy.blocked,
+                    json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm, "tiles": st.settings.newtab_tiles, "blocked": st.privacy.blocked,
                                       "wallpaper": wallpaper, "dim": s.wallpaper_dim.min(80) }))
                 }
                 "history" => json_resp(json!(st.history)),
@@ -485,6 +486,7 @@ pub fn handler(
                                 "restore_session" => st.settings.restore_session = v,
                                 "suggest" => st.settings.suggest = v,
                                 "bookmarks_bar" => st.settings.bookmarks_bar = v,
+                                "newtab_tiles" => st.settings.newtab_tiles = v,
                                 "vertical_tabs" => st.settings.vertical_tabs = v,
                                 "block_third_party_cookies" => st.settings.block_third_party_cookies = v,
                                 "https_only" => st.settings.https_only = v,
@@ -554,5 +556,20 @@ pub fn handler(
             }
             None => respond(404, "text/html; charset=utf-8", b"<h1>Page introuvable</h1>".to_vec()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodage_adresse() {
+        assert_eq!(percent_decode("a%20b+c"), "a b c");
+        assert_eq!(percent_decode("fin%41"), "finA");
+        // Un « % » suivi d'un caractère accentué ne doit pas faire planter.
+        assert_eq!(percent_decode("x%é"), "x%é");
+        assert_eq!(percent_decode("%e9t%C3%A9"), "\u{fffd}té");
+        assert_eq!(percent_decode("100%"), "100%");
     }
 }

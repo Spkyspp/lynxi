@@ -72,7 +72,11 @@ pub fn list(base: &Path) -> Vec<Profile> {
 
 fn save(base: &Path, list: &[Profile]) {
     if let Ok(b) = serde_json::to_vec_pretty(list) {
-        let _ = std::fs::write(base.join("profiles.json"), b);
+        let path = base.join("profiles.json");
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, b).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
     }
 }
 
