@@ -31,6 +31,18 @@ pub fn resolve(setting: &str) -> String {
     if setting != "auto" && supported(setting) {
         return setting.to_string();
     }
+    // Sous Windows : la langue d'affichage (celle des menus de Windows), pas le format régional.
+    #[cfg(windows)]
+    {
+        let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff;
+        let code = match id {
+            0x0c => "fr", 0x09 => "en", 0x0a => "es", 0x07 => "de", 0x10 => "it", 0x16 => "pt",
+            0x19 => "ru", 0x04 => "zh", 0x11 => "ja", 0x39 => "hi", 0x01 => "ar", _ => "",
+        };
+        if supported(code) {
+            return code.to_string();
+        }
+    }
     let sys = sys_locale::get_locale().unwrap_or_default().to_lowercase();
     let code: String = sys.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
     if supported(&code) { code } else { "en".into() }

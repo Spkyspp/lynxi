@@ -25,7 +25,7 @@ use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Fullscreen, Icon, Window, WindowBuilder},
+    window::{CursorIcon, Fullscreen, Icon, ResizeDirection, Window, WindowBuilder},
 };
 use wry::{PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
@@ -35,6 +35,15 @@ const FIND_H: f64 = 40.0;
 const BAR_H: f64 = 30.0;
 const INFO_H: f64 = 40.0;
 const MENU_W: f64 = 290.0;
+/// Largeur de la colonne des onglets verticaux.
+const SIDEBAR_W: f64 = 250.0;
+/// Bordure invisible qui permet de redimensionner la fenêtre (sans cadre Windows).
+const BORDER: f64 = 4.0;
+/// Couleurs des groupes d'onglets (comme Chrome).
+pub const GROUP_COLORS: &[(&str, &str)] = &[
+    ("grey", "#8e8c86"), ("blue", "#4d8ff7"), ("red", "#ee5a52"), ("yellow", "#f5b400"), ("green", "#3fb56b"),
+    ("pink", "#f06ba8"), ("purple", "#a77bf3"), ("cyan", "#2bb8c9"), ("orange", "#f58a3b"),
+];
 const ZOOM_STEPS: &[f64] = &[0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
 /// Moteurs de recherche intégrés à Firefox (version française),
@@ -66,6 +75,8 @@ const KEYS_JS: &str = r#"(() => {
     else if (ctrl && e.shiftKey && k === "n") c = "newprivate";
     else if (ctrl && e.shiftKey && k === "t") c = "reopen";
     else if (ctrl && e.shiftKey && k === "b") c = "togglebar";
+    else if (ctrl && e.shiftKey && k === "p") { e.preventDefault(); e.stopPropagation(); window.__rfPip && window.__rfPip(); return; }
+    else if (ctrl && e.shiftKey && k === "a") c = "tabsearch";
     else if (ctrl && k === "tab") c = e.shiftKey ? "prevtab" : "nexttab";
     else if (ctrl && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k)) c = "tab" + k;
     else if (ctrl && !e.shiftKey && !e.altKey) c = ({ t: "new", w: "close", l: "focusurl", f: "find", d: "star",
@@ -92,6 +103,18 @@ const KEYS_JS: &str = r#"(() => {
     history[f] = function () { const r = orig.apply(this, arguments); loc(); return r; };
   }
   addEventListener("popstate", loc); addEventListener("hashchange", loc);
+  // Image dans l'image : la plus grande vidéo de la page (le raccourci compte comme un geste de l'utilisateur).
+  window.__rfPip = () => {
+    if (document.pictureInPictureElement) { document.exitPictureInPicture(); return; }
+    const v = [...document.querySelectorAll("video")].filter(v => v.readyState > 0)
+      .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+    if (!v) { send("pipnone"); return; }
+    if (!document.pictureInPictureEnabled) { send("pipfail"); return; }
+    v.disablePictureInPicture = false;
+    v.requestPictureInPicture().catch(() => send("pipfail"));
+  };
+  // Écran partagé : signale quel côté a été cliqué.
+  addEventListener("pointerdown", () => send("focused"), true);
   // Icône du site, pour l'onglet.
   const fav = () => {
     if (!location.protocol.startsWith("http")) return;
@@ -147,7 +170,7 @@ const PW_JS: &str = r#"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -168,6 +191,16 @@ pub enum UserEvent {
     Password(u32, String),       // formulaire de connexion détecté ou envoyé
     Screenshot(Result<String, String>), // capture d'écran enregistrée (chemin) ou erreur
     Reader(String),              // résultat du mode lecture : "open", "closed" ou "none"
+    Audio(u32, bool),            // l'onglet joue du son (ou plus)
+}
+
+/// Fenêtre surgissante (menu ⋮, menu d'un onglet, recherche d'onglets…).
+struct Popup {
+    kind: String,
+    view: WebView,
+    x: f64,
+    y: f64,
+    w: f64,
 }
 
 /// Mode lecture : Readability (Mozilla) + l'affichage de RustFox.
@@ -204,6 +237,10 @@ struct Tab {
     loading: bool,
     hidden_since: Option<Instant>,
     suspended: bool,
+    pinned: bool,
+    group: Option<u32>,
+    muted: bool,
+    audible: bool,
 }
 
 /// Fenêtre + conteneur où sont placées les webviews.
@@ -241,8 +278,17 @@ struct App {
     find_open: bool,
     fullscreen: bool,
     page_fullscreen: bool,
-    menu: Option<WebView>,
-    menu_closed_at: Instant,
+    popup: Option<Popup>,
+    /// Dernière fenêtre surgissante fermée (pour qu'un clic sur son bouton ne la rouvre pas aussitôt).
+    popup_closed: (String, Instant),
+    groups: Vec<store::Group>,
+    next_group: u32,
+    /// Écran partagé : (onglet de gauche, onglet de droite).
+    split: Option<(u32, u32)>,
+    /// Colonne des onglets verticaux.
+    sidebar: Option<WebView>,
+    /// Sens de redimensionnement sous le pointeur (bordure de la fenêtre).
+    resize_dir: Option<ResizeDirection>,
     eco: bool,
     next_tick: Instant,
     /// Onglets fermés récemment (adresse, titre, position) pour Ctrl+Maj+T.
@@ -294,13 +340,20 @@ fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let window = WindowBuilder::new()
+    // Fenêtre sans cadre Windows : les onglets prennent la place de la barre de titre (comme Chrome).
+    let builder = WindowBuilder::new()
         .with_title("RustFox")
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(520.0, 320.0))
-        .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok())
-        .build(&event_loop)
-        .expect("impossible de créer la fenêtre");
+        .with_decorations(false)
+        .with_visible(false)
+        .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok());
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_undecorated_shadow(true)
+    };
+    let window = builder.build(&event_loop).expect("impossible de créer la fenêtre");
 
     #[cfg(target_os = "linux")]
     let fixed = {
@@ -328,6 +381,10 @@ fn main() -> wry::Result<()> {
     let eco = store.lock().unwrap().settings.eco;
     let lang = i18n::resolve(&store.lock().unwrap().settings.language);
     let head = theme::head(&store.lock().unwrap().settings);
+    {
+        let (r, g, b) = theme::background(&store.lock().unwrap().settings.theme);
+        host.window.set_background_color(Some((r, g, b, 255)));
+    }
 
     let p = proxy.clone();
     let toolbar = host.build(
@@ -359,8 +416,13 @@ fn main() -> wry::Result<()> {
         find_open: false,
         fullscreen: false,
         page_fullscreen: false,
-        menu: None,
-        menu_closed_at: Instant::now(),
+        popup: None,
+        popup_closed: (String::new(), Instant::now()),
+        groups: Vec::new(),
+        next_group: 1,
+        split: None,
+        sidebar: None,
+        resize_dir: None,
         eco,
         next_tick: Instant::now() + Duration::from_secs(30),
         closed: Vec::new(),
@@ -385,12 +447,19 @@ fn main() -> wry::Result<()> {
         let st = app.store.lock().unwrap();
         if st.settings.restore_session { st.load_session() } else { Session::default() }
     };
+    app.groups = session.groups.clone();
+    app.next_group = app.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
     if session.tabs.is_empty() {
         app.open_tab(None, false, None);
     } else {
         for t in &session.tabs {
-            app.add_tab(t.url.clone(), t.title.clone(), false, None);
+            let id = app.add_tab(t.url.clone(), t.title.clone(), false, None);
+            if let Some(tab) = app.tab_mut(id) {
+                tab.pinned = t.pinned;
+                tab.group = t.group;
+            }
         }
+        app.groups.retain(|g| session.tabs.iter().any(|t| t.group == Some(g.id)));
         let id = app.tabs[session.active.min(app.tabs.len() - 1)].id;
         app.select(id);
     }
@@ -405,14 +474,25 @@ fn main() -> wry::Result<()> {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => false,
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => true,
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                app.close_menu();
+                app.close_popup();
                 app.close_suggest();
                 app.layout();
                 false
             }
             Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {
-                app.close_menu();
+                app.close_popup();
                 app.close_suggest();
+                false
+            }
+            // Bordures de la fenêtre : redimensionnement à la souris.
+            Event::WindowEvent { event: WindowEvent::CursorMoved { position, .. }, .. } => {
+                app.update_resize_cursor(position.x, position.y);
+                false
+            }
+            Event::WindowEvent { event: WindowEvent::MouseInput { state: tao::event::ElementState::Pressed, button: tao::event::MouseButton::Left, .. }, .. } => {
+                if let Some(dir) = app.resize_dir {
+                    let _ = app.host.window.drag_resize_window(dir);
+                }
                 false
             }
             Event::UserEvent(ev) => app.handle(ev),
@@ -444,6 +524,15 @@ impl App {
         self.tabs.iter().position(|t| t.id == id)
     }
 
+    fn vertical(&self) -> bool {
+        self.store.lock().unwrap().settings.vertical_tabs
+    }
+
+    /// Bordure de redimensionnement (aucune en plein écran ou fenêtre agrandie).
+    fn border(&self) -> f64 {
+        if self.fullscreen || self.page_fullscreen || self.host.window.is_maximized() { 0.0 } else { BORDER }
+    }
+
     fn toolbar_height(&self) -> f64 {
         if self.fullscreen || self.page_fullscreen {
             0.0
@@ -457,23 +546,118 @@ impl App {
         }
     }
 
-    fn content_rect(&self) -> Rect {
+    fn sidebar_width(&self) -> f64 {
+        if self.vertical() && !(self.fullscreen || self.page_fullscreen) { SIDEBAR_W } else { 0.0 }
+    }
+
+    /// Zone des pages : (x, y, largeur, hauteur) en pixels logiques.
+    fn content_box(&self) -> (f64, f64, f64, f64) {
         let w = &self.host.window;
         let size = w.inner_size().to_logical::<f64>(w.scale_factor());
-        let top = self.toolbar_height();
-        rect(0.0, top, size.width, size.height - top)
+        let (b, top, side) = (self.border(), self.toolbar_height(), self.sidebar_width());
+        (b + side, top, size.width - 2.0 * b - side, size.height - top - b)
+    }
+
+    fn content_rect(&self) -> Rect {
+        let (x, y, w, h) = self.content_box();
+        rect(x, y, w, h)
+    }
+
+    /// Les deux moitiés de l'écran partagé.
+    fn split_rects(&self) -> (Rect, Rect) {
+        let (x, y, w, h) = self.content_box();
+        let half = ((w - 4.0) / 2.0).floor();
+        (rect(x, y, half, h), rect(x + half + 4.0, y, w - half - 4.0, h))
+    }
+
+    /// Écran partagé affiché (l'onglet actif fait partie de la paire).
+    fn split_active(&self) -> Option<(u32, u32)> {
+        self.split.filter(|(a, b)| *a == self.active || *b == self.active)
     }
 
     fn layout(&self) {
         let w = &self.host.window;
         let size = w.inner_size().to_logical::<f64>(w.scale_factor());
-        let th = self.toolbar_height();
+        let (b, th, side) = (self.border(), self.toolbar_height(), self.sidebar_width());
         let _ = self.toolbar.set_visible(th > 0.0);
-        let _ = self.toolbar.set_bounds(rect(0.0, 0.0, size.width, th));
-        let content = self.content_rect();
-        for t in &self.tabs {
-            if let Some(v) = &t.view { let _ = v.set_bounds(content); }
+        let _ = self.toolbar.set_bounds(rect(b, 0.0, size.width - 2.0 * b, th));
+        if let Some(s) = &self.sidebar {
+            let _ = s.set_visible(side > 0.0);
+            let _ = s.set_bounds(rect(b, th, side, size.height - th - b));
         }
+        let content = self.content_rect();
+        let split = self.split_active();
+        let (left, right) = self.split_rects();
+        for t in &self.tabs {
+            let Some(v) = &t.view else { continue };
+            let r = match split {
+                Some((l, _)) if l == t.id => left,
+                Some((_, r)) if r == t.id => right,
+                _ => content,
+            };
+            let _ = v.set_bounds(r);
+        }
+    }
+
+    /// Curseur de redimensionnement quand la souris est sur la bordure de la fenêtre.
+    fn update_resize_cursor(&mut self, x: f64, y: f64) {
+        let w = &self.host.window;
+        let scale = w.scale_factor();
+        let size = w.inner_size();
+        let b = self.border() * scale;
+        let (wd, ht) = (size.width as f64, size.height as f64);
+        let dir = if b <= 0.0 {
+            None
+        } else {
+            let (l, r, bot) = (x < b * 2.0, x > wd - b * 2.0, y > ht - b * 2.0);
+            match (l, r, bot) {
+                (true, _, true) => Some(ResizeDirection::SouthWest),
+                (_, true, true) => Some(ResizeDirection::SouthEast),
+                (true, _, _) => Some(ResizeDirection::West),
+                (_, true, _) => Some(ResizeDirection::East),
+                (_, _, true) => Some(ResizeDirection::South),
+                _ => None,
+            }
+        };
+        let icon = match dir {
+            Some(ResizeDirection::West | ResizeDirection::East) => CursorIcon::EwResize,
+            Some(ResizeDirection::South) => CursorIcon::NsResize,
+            Some(ResizeDirection::SouthWest) => CursorIcon::NeswResize,
+            Some(ResizeDirection::SouthEast) => CursorIcon::NwseResize,
+            _ => CursorIcon::Default,
+        };
+        w.set_cursor_icon(icon);
+        self.resize_dir = dir;
+    }
+
+    /// Range les onglets : épinglés d'abord, puis chaque groupe d'un seul tenant.
+    fn normalize_tabs(&mut self) {
+        let mut tabs = std::mem::take(&mut self.tabs);
+        let mut out: Vec<Tab> = Vec::with_capacity(tabs.len());
+        let mut i = 0;
+        while i < tabs.len() {
+            if tabs[i].pinned {
+                let mut t = tabs.remove(i);
+                t.group = None;
+                out.push(t);
+            } else {
+                i += 1;
+            }
+        }
+        while !tabs.is_empty() {
+            let t = tabs.remove(0);
+            let g = t.group;
+            out.push(t);
+            if let Some(g) = g {
+                let mut j = 0;
+                while j < tabs.len() {
+                    if tabs[j].group == Some(g) { out.push(tabs.remove(j)); } else { j += 1; }
+                }
+            }
+        }
+        self.tabs = out;
+        let tabs = &self.tabs;
+        self.groups.retain(|g| tabs.iter().any(|t| t.group == Some(g.id)));
     }
 
     /// Ouvre un onglet. `after` : onglet à côté duquel l'insérer.
@@ -489,7 +673,7 @@ impl App {
         self.next_id += 1;
         let tab = Tab {
             id, view: None, icon: String::new(), blocked: 0, title, url, private, zoom: 1.0, loading: false,
-            hidden_since: Some(Instant::now()), suspended: false,
+            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false,
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
@@ -519,14 +703,14 @@ impl App {
             .with_initialization_script(PW_JS)
             .with_ipc_handler(move |req| {
                 let body = req.body();
-                if let Some(k) = body.strip_prefix("key:") {
-                    if PAGE_KEYS.contains(&k) {
-                        let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
-                    }
-                } else if let Some(prefs) = body.strip_prefix("key:readerprefs:") {
+                if let Some(prefs) = body.strip_prefix("key:readerprefs:") {
                     let ok = prefs.split_once(':').map(|(t, s)| ["light", "sepia", "dark"].contains(&t) && s.parse::<u32>().is_ok());
                     if ok == Some(true) {
                         let _ = p1.send_event(UserEvent::Key(id, format!("readerprefs:{prefs}")));
+                    }
+                } else if let Some(k) = body.strip_prefix("key:") {
+                    if PAGE_KEYS.contains(&k) {
+                        let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
                     }
                 } else if let Some(pw) = body.strip_prefix("pw:") {
                     let _ = p1.send_event(UserEvent::Password(id, pw.to_string()));
@@ -592,7 +776,12 @@ impl App {
         };
 
         #[cfg(windows)]
-        let _ = win::setup(&view, id, self.proxy.clone(), self.store.clone());
+        {
+            let _ = win::setup(&view, id, self.proxy.clone(), self.store.clone());
+            if self.tab(id).map(|t| t.muted).unwrap_or(false) {
+                win::set_muted(&view, true);
+            }
+        }
         Some(view)
     }
 
@@ -600,7 +789,7 @@ impl App {
         if self.tab(id).is_none() {
             return;
         }
-        self.close_menu();
+        self.close_popup();
         self.close_suggest();
         self.active = id;
         // Onglet restauré : on crée sa webview maintenant.
@@ -611,8 +800,18 @@ impl App {
                 t.view = view;
             }
         }
+        // Écran partagé : l'onglet partenaire doit exister aussi.
+        if let Some((a, b)) = self.split.filter(|(a, b)| *a == id || *b == id) {
+            let other = if a == id { b } else { a };
+            if let Some((url, private)) = self.tab(other).filter(|t| t.view.is_none()).map(|t| (t.url.clone(), t.private)) {
+                let view = self.create_view(other, url, private);
+                if let Some(t) = self.tab_mut(other) { t.view = view; }
+            }
+        }
+        let pair = self.split.filter(|(a, b)| *a == id || *b == id);
+        self.layout();
         for t in &mut self.tabs {
-            let visible = t.id == id;
+            let visible = t.id == id || pair.map(|(a, b)| t.id == a || t.id == b).unwrap_or(false);
             if let Some(v) = &t.view { let _ = v.set_visible(visible); }
             if visible {
                 t.hidden_since = None;
@@ -638,6 +837,9 @@ impl App {
     /// Ferme un onglet. Renvoie true s'il n'en reste plus (le navigateur se ferme).
     fn close_tab(&mut self, id: u32) -> bool {
         let Some(i) = self.index_of(id) else { return false };
+        if self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
+            self.split = None;
+        }
         let tab = self.tabs.remove(i);
         if !tab.private && !tab.url.is_empty() && internal_page(&tab.url) != Some("newtab") {
             self.closed.push((tab.url.clone(), tab.title.clone(), i));
@@ -671,6 +873,9 @@ impl App {
     fn sync(&self) {
         let state = self.state_json();
         let _ = self.toolbar.evaluate_script(&format!("render({state})"));
+        if let Some(s) = &self.sidebar {
+            let _ = s.evaluate_script(&format!("window.render && render({state})"));
+        }
     }
 
     fn state_json(&self) -> serde_json::Value {
@@ -687,7 +892,9 @@ impl App {
                     display_url(&t.url)
                 };
                 let icon = if t.private { String::new() } else { t.icon.clone() };
-                json!({ "id": t.id, "title": title, "private": t.private, "loading": t.loading, "icon": icon })
+                json!({ "id": t.id, "title": title, "private": t.private, "loading": t.loading, "icon": icon,
+                        "pinned": t.pinned, "group": t.group, "muted": t.muted, "audible": t.audible,
+                        "split": self.split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false) })
             })
             .collect();
         let cur = self.current();
@@ -710,6 +917,12 @@ impl App {
             "adblock": st.settings.adblock,
             "shield": web && st.adblock_on(&adblock::host_of(&url)),
             "barOn": st.settings.bookmarks_bar,
+            "groups": self.groups.iter().map(|g| json!({
+                "id": g.id, "name": g.name, "collapsed": g.collapsed,
+                "color": GROUP_COLORS.iter().find(|c| c.0 == g.color).map(|c| c.1).unwrap_or("#8e8c86"),
+            })).collect::<Vec<_>>(),
+            "vertical": st.settings.vertical_tabs,
+            "maximized": self.host.window.is_maximized(),
             "info": self.info.as_ref().map(|i| json!({
                 "text": i.text,
                 "buttons": i.buttons.iter().map(|(l, c, p)| json!({ "label": l, "cmd": c, "primary": p })).collect::<Vec<_>>(),
@@ -760,8 +973,8 @@ impl App {
         };
         if let Some(v) = &t.view { let _ = v.zoom(t.zoom); }
         let pct = (t.zoom * 100.0).round();
-        if let Some(m) = &self.menu {
-            let _ = m.evaluate_script(&format!("setZoom({pct})"));
+        if let Some(m) = self.popup.as_ref().filter(|p| p.kind == "menu") {
+            let _ = m.view.evaluate_script(&format!("setZoom({pct})"));
         }
         self.sync();
     }
@@ -873,8 +1086,9 @@ impl App {
             if t.id == self.active {
                 session.active = session.tabs.len();
             }
-            session.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone() });
+            session.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group });
         }
+        session.groups = self.groups.clone();
         self.store.lock().unwrap().save_session(&session);
     }
 
@@ -1008,48 +1222,359 @@ impl App {
         }
     }
 
-    fn open_menu(&mut self) {
-        if self.menu.is_some() {
-            self.close_menu();
+    /// Ouvre une fenêtre surgissante. Un second clic sur le même bouton la referme.
+    fn open_popup(&mut self, kind: &str, html: String, x: f64, y: f64, w: f64, h: f64) {
+        if self.popup.as_ref().map(|p| p.kind == kind).unwrap_or(false) {
+            self.close_popup();
             return;
         }
-        // Le clic sur ⋮ qui vient de fermer le menu ne doit pas le rouvrir.
-        if self.menu_closed_at.elapsed() < Duration::from_millis(300) {
+        self.close_popup();
+        if self.popup_closed.0 == kind && self.popup_closed.1.elapsed() < Duration::from_millis(300) {
             return;
         }
-        let w = &self.host.window;
-        let size = w.inner_size().to_logical::<f64>(w.scale_factor());
-        let zoom = (self.current().map(|t| t.zoom).unwrap_or(1.0) * 100.0).round();
+        let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+        let x = x.min(size.width - w - 4.0).max(0.0);
         let p = self.proxy.clone();
-        let html = include_str!("menu.html")
-            .replace("{{ZOOM}}", &zoom.to_string())
-            .replace("{{I18N}}", &self.head());
-        let x = self.menu_x(size.width);
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
-            .with_bounds(rect(x, TABS_H + NAV_H - 4.0, MENU_W, 440.0))
+            .with_bounds(rect(x, y, w, h))
             .with_html(html)
             .with_focused(true)
             .with_ipc_handler(move |req| {
                 let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
             });
-        if let Ok(menu) = self.host.build(builder) {
-            let _ = menu.focus();
-            self.menu = Some(menu);
+        if let Ok(view) = self.host.build(builder) {
+            let _ = view.focus();
+            self.popup = Some(Popup { kind: kind.to_string(), view, x, y, w });
         }
     }
 
-    /// Position horizontale du menu ⋮ : à droite, ou à gauche en arabe (interface inversée).
-    fn menu_x(&self, width: f64) -> f64 {
-        if self.lang == "ar" { 6.0 } else { (width - MENU_W - 6.0).max(0.0) }
-    }
-
-    fn close_menu(&mut self) {
-        if self.menu.take().is_some() {
-            self.menu_closed_at = Instant::now();
+    fn close_popup(&mut self) {
+        if let Some(p) = self.popup.take() {
+            self.popup_closed = (p.kind, Instant::now());
             if let Some(t) = self.current() {
                 if let Some(v) = &t.view { let _ = v.focus(); }
             }
         }
+    }
+
+    fn open_menu(&mut self) {
+        let zoom = (self.current().map(|t| t.zoom).unwrap_or(1.0) * 100.0).round();
+        let html = include_str!("menu.html")
+            .replace("{{ZOOM}}", &zoom.to_string())
+            .replace("{{I18N}}", &self.head());
+        let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+        let x = self.menu_x(size.width);
+        self.open_popup("menu", html, x, TABS_H + NAV_H - 4.0, MENU_W, 440.0);
+    }
+
+    /// Position horizontale du menu ⋮ : à droite, ou à gauche en arabe (interface inversée).
+    fn menu_x(&self, width: f64) -> f64 {
+        if self.lang == "ar" { 6.0 } else { (width - MENU_W - 6.0 - self.border()).max(0.0) }
+    }
+
+    /// Menu contextuel générique (liste d'éléments décrite en JSON).
+    fn open_ctx(&mut self, kind: &str, items: serde_json::Value, x: f64, y: f64) {
+        let html = include_str!("ctxmenu.html")
+            .replace("{{ITEMS}}", &items.to_string())
+            .replace("{{I18N}}", &self.head());
+        self.open_popup(kind, html, x, y, 280.0, 300.0);
+    }
+
+    /// Coordonnées envoyées par la barre d'outils ou la colonne d'onglets → coordonnées de la fenêtre.
+    fn popup_pos(&self, args: &[&str]) -> (f64, f64) {
+        let x: f64 = args.get(1).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let y: f64 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(TABS_H);
+        let side = args.get(3) == Some(&"side");
+        let b = self.border();
+        if side { (b + x, self.toolbar_height() + y) } else { (b + x, y) }
+    }
+
+    /// Menu d'un onglet (clic droit).
+    fn tab_menu(&mut self, args: &[&str]) {
+        let Some(id) = args.first().and_then(|v| v.parse::<u32>().ok()) else { return };
+        let Some(t) = self.tab(id) else { return };
+        let (pinned, muted, group) = (t.pinned, t.muted, t.group);
+        let tr = |s: &str| i18n::tr(&self.lang, s, &[]);
+        let mut items = vec![
+            json!({ "label": tr("Nouvel onglet à droite"), "cmd": format!("newright:{id}") }),
+            json!({ "label": tr("Actualiser"), "cmd": format!("reloadtab:{id}") }),
+            json!({ "label": tr("Dupliquer"), "cmd": format!("dup:{id}") }),
+            json!({ "label": tr(if pinned { "Détacher" } else { "Épingler" }), "cmd": format!("pin:{id}") }),
+            json!({ "label": tr(if muted { "Réactiver le son" } else { "Couper le son" }), "cmd": format!("mute:{id}") }),
+            json!({ "sep": true }),
+        ];
+        if !pinned {
+            items.push(json!({ "label": tr("Ajouter à un nouveau groupe"), "cmd": format!("newgroup:{id}") }));
+            for g in self.groups.iter().filter(|g| Some(g.id) != group) {
+                let name = if g.name.is_empty() { tr("Groupe sans nom") } else { g.name.clone() };
+                let color = GROUP_COLORS.iter().find(|c| c.0 == g.color).map(|c| c.1).unwrap_or("#8e8c86");
+                items.push(json!({ "label": i18n::tr(&self.lang, "Ajouter au groupe « {0} »", &[&name]), "cmd": format!("togroup:{id},{}", g.id), "dot": color }));
+            }
+            if group.is_some() {
+                items.push(json!({ "label": tr("Retirer du groupe"), "cmd": format!("ungroup:{id}") }));
+            }
+            items.push(json!({ "sep": true }));
+        }
+        if self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
+            items.push(json!({ "label": tr("Fermer l'écran partagé"), "cmd": "unsplit" }));
+        } else if id != self.active {
+            items.push(json!({ "label": tr("Écran partagé avec l'onglet actif"), "cmd": format!("split:{id}") }));
+        }
+        items.push(json!({ "sep": true }));
+        items.push(json!({ "label": tr("Fermer"), "cmd": format!("close:{id}"), "sc": "Ctrl+W" }));
+        items.push(json!({ "label": tr("Fermer les autres onglets"), "cmd": format!("closeothers:{id}") }));
+        items.push(json!({ "label": tr("Fermer les onglets à droite"), "cmd": format!("closeright:{id}") }));
+        let (x, y) = self.popup_pos(args);
+        self.open_ctx("tabctx", json!(items), x, y);
+    }
+
+    /// Menu d'un groupe : nom, couleur, dégrouper, fermer.
+    fn group_menu(&mut self, args: &[&str]) {
+        let Some(gid) = args.first().and_then(|v| v.parse::<u32>().ok()) else { return };
+        let Some(g) = self.groups.iter().find(|g| g.id == gid).cloned() else { return };
+        let tr = |s: &str| i18n::tr(&self.lang, s, &[]);
+        let colors: Vec<_> = GROUP_COLORS.iter().map(|(id, c)| json!([id, c])).collect();
+        let items = json!([
+            { "input": { "value": g.name, "cmd": format!("grouprename:{gid}"), "placeholder": tr("Nom du groupe") } },
+            { "colors": { "value": g.color, "cmd": format!("groupcolor:{gid}"), "list": colors } },
+            { "sep": true },
+            { "label": tr("Nouvel onglet dans le groupe"), "cmd": format!("groupnewtab:{gid}") },
+            { "label": tr("Dégrouper"), "cmd": format!("groupungroup:{gid}") },
+            { "label": tr("Fermer le groupe"), "cmd": format!("groupclose:{gid}") },
+        ]);
+        let (x, y) = self.popup_pos(args);
+        self.open_ctx("groupctx", items, x, y);
+    }
+
+    /// Recherche parmi les onglets ouverts (bouton ⌄, Ctrl+Maj+A).
+    fn tab_search(&mut self) {
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|t| json!({
+                "id": t.id, "title": if t.title.is_empty() { display_url(&t.url) } else { t.title.clone() },
+                "url": display_url(&t.url), "icon": if t.private { String::new() } else { t.icon.clone() },
+                "active": t.id == self.active, "audible": t.audible,
+            }))
+            .collect();
+        let html = include_str!("tabsearch.html")
+            .replace("{{TABS}}", &json!(tabs).to_string())
+            .replace("{{I18N}}", &self.head());
+        let x = if self.lang == "ar" {
+            let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+            size.width - 380.0
+        } else {
+            self.border() + 6.0
+        };
+        self.open_popup("tabsearch", html, x, TABS_H, 370.0, 460.0);
+    }
+
+    /// Crée ou supprime la colonne des onglets verticaux selon le réglage.
+    fn ensure_sidebar(&mut self) {
+        if !self.vertical() {
+            self.sidebar = None;
+            return;
+        }
+        if self.sidebar.is_some() {
+            return;
+        }
+        let p = self.proxy.clone();
+        let html = include_str!("sidebar.html").replace("{{I18N}}", &self.head()).replace("{{KEYS}}", KEYS_JS);
+        let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
+        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), self.eco)
+            .with_bounds(rect(0.0, TABS_H + NAV_H, SIDEBAR_W, 400.0))
+            .with_html(html)
+            .with_background_color((r, g, b, 255))
+            .with_ipc_handler(move |req| {
+                let msg = req.body();
+                let _ = p.send_event(UserEvent::Toolbar(msg.strip_prefix("key:").unwrap_or(msg).to_string()));
+            });
+        self.sidebar = self.host.build(builder).ok();
+    }
+
+    /// Actions sur les onglets, les groupes et la fenêtre. Renvoie Some(quitter) si la commande est traitée.
+    fn tab_command(&mut self, name: &str, arg: &str) -> Option<bool> {
+        let args: Vec<&str> = arg.split(',').collect();
+        let id: u32 = args.first().and_then(|v| v.parse().ok()).unwrap_or(self.active);
+        match name {
+            "tabctx" => self.tab_menu(&args),
+            "groupctx" => self.group_menu(&args),
+            "tabsearch" => self.tab_search(),
+            "popupclose" | "menuclose" => self.close_popup(),
+            "popupsize" | "menusize" => {
+                if let (Some(p), Ok(h)) = (&self.popup, arg.parse::<f64>()) {
+                    let _ = p.view.set_bounds(rect(p.x, p.y, p.w, h));
+                }
+            }
+            "newright" => {
+                let group = self.tab(id).and_then(|t| t.group);
+                self.open_tab(None, false, Some(id));
+                let new = self.active;
+                if let Some(t) = self.tab_mut(new) { t.group = group; }
+                self.normalize_tabs();
+                self.sync();
+            }
+            "reloadtab" => {
+                if let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) { let _ = v.reload(); }
+            }
+            "dup" => {
+                if let Some((url, private, group)) = self.tab(id).map(|t| (t.url.clone(), t.private, t.group)) {
+                    self.open_tab(Some(url), private, Some(id));
+                    let new = self.active;
+                    if let Some(t) = self.tab_mut(new) { t.group = group; }
+                    self.normalize_tabs();
+                    self.sync();
+                }
+            }
+            "pin" => {
+                if let Some(t) = self.tab_mut(id) { t.pinned = !t.pinned; }
+                self.normalize_tabs();
+                self.save_session();
+                self.sync();
+            }
+            "mute" => {
+                if let Some(t) = self.tab_mut(id) {
+                    t.muted = !t.muted;
+                    #[cfg(windows)]
+                    if let Some(v) = &t.view { win::set_muted(v, t.muted); }
+                }
+                self.sync();
+            }
+            "newgroup" => {
+                let gid = self.next_group;
+                self.next_group += 1;
+                let color = GROUP_COLORS[(gid as usize) % GROUP_COLORS.len()].0.to_string();
+                self.groups.push(store::Group { id: gid, name: String::new(), color, collapsed: false });
+                if let Some(t) = self.tab_mut(id) { t.group = Some(gid); t.pinned = false; }
+                self.normalize_tabs();
+                self.save_session();
+                self.sync();
+            }
+            "togroup" => {
+                let gid: Option<u32> = args.get(1).and_then(|v| v.parse().ok());
+                if let (Some(gid), Some(t)) = (gid, self.tab_mut(id)) { t.group = Some(gid); t.pinned = false; }
+                self.normalize_tabs();
+                self.save_session();
+                self.sync();
+            }
+            "ungroup" => {
+                if let Some(t) = self.tab_mut(id) { t.group = None; }
+                // L'onglet sort du groupe : on le place juste après.
+                if let Some(i) = self.index_of(id) {
+                    let t = self.tabs.remove(i);
+                    let gid = self.tabs.get(i.saturating_sub(1)).and_then(|x| x.group);
+                    let mut pos = i;
+                    while pos < self.tabs.len() && gid.is_some() && self.tabs[pos].group == gid { pos += 1; }
+                    self.tabs.insert(pos, t);
+                }
+                self.normalize_tabs();
+                self.save_session();
+                self.sync();
+            }
+            "split" => {
+                if id != self.active && self.tab(id).is_some() {
+                    self.split = Some((self.active, id));
+                    let a = self.active;
+                    self.select(a);
+                }
+            }
+            "unsplit" => {
+                self.split = None;
+                let a = self.active;
+                self.select(a);
+            }
+            "closeothers" | "closeright" => {
+                let pos = self.index_of(id).unwrap_or(0);
+                let ids: Vec<u32> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, t)| t.id != id && !t.pinned && (name == "closeothers" || *i > pos))
+                    .map(|(_, t)| t.id)
+                    .collect();
+                if self.tab(id).is_some() { self.select(id); }
+                for x in ids { self.close_tab(x); }
+            }
+            "groupcollapse" => {
+                if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) { g.collapsed = !g.collapsed; }
+                self.save_session();
+                self.sync();
+            }
+            "grouprename" => {
+                let name = arg.split_once(',').map(|(_, n)| n.trim().chars().take(40).collect::<String>()).unwrap_or_default();
+                if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) { g.name = name; }
+                self.save_session();
+                self.sync();
+            }
+            "groupcolor" => {
+                let color = args.get(1).copied().unwrap_or("grey");
+                if GROUP_COLORS.iter().any(|c| c.0 == color) {
+                    if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) { g.color = color.to_string(); }
+                }
+                self.save_session();
+                self.sync();
+            }
+            "groupnewtab" => {
+                let last = self.tabs.iter().filter(|t| t.group == Some(id)).last().map(|t| t.id);
+                self.open_tab(None, false, last);
+                let new = self.active;
+                if let Some(t) = self.tab_mut(new) { t.group = Some(id); }
+                self.normalize_tabs();
+                self.sync();
+            }
+            "groupungroup" => {
+                for t in &mut self.tabs { if t.group == Some(id) { t.group = None; } }
+                self.normalize_tabs();
+                self.save_session();
+                self.sync();
+            }
+            "groupclose" => {
+                let ids: Vec<u32> = self.tabs.iter().filter(|t| t.group == Some(id)).map(|t| t.id).collect();
+                if ids.len() == self.tabs.len() { self.open_tab(None, false, None); }
+                for x in ids { self.close_tab(x); }
+            }
+            "drag" => { let _ = self.host.window.drag_window(); }
+            "minimize" => self.host.window.set_minimized(true),
+            "maximize" => {
+                let m = self.host.window.is_maximized();
+                self.host.window.set_maximized(!m);
+            }
+            "winclose" => return Some(true),
+            "resize" => {
+                let dir = match arg {
+                    "n" => Some(ResizeDirection::North),
+                    "nw" => Some(ResizeDirection::NorthWest),
+                    "ne" => Some(ResizeDirection::NorthEast),
+                    _ => None,
+                };
+                if let Some(d) = dir { let _ = self.host.window.drag_resize_window(d); }
+            }
+            "pip" => {
+                if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
+                    let _ = v.evaluate_script("window.__rfPip && window.__rfPip()");
+                }
+            }
+            "pipnone" => {
+                let text = self.tr("Aucune vidéo dans cette page.", &[]);
+                self.show_info(text, vec![], Some(4));
+            }
+            "pipfail" => {
+                let text = self.tr("Lance la vidéo, puis appuie sur Ctrl+Maj+P dans la page pour l'afficher dans une petite fenêtre.", &[]);
+                self.show_info(text, vec![], Some(8));
+            }
+            "verticaltabs" => {
+                {
+                    let mut st = self.store.lock().unwrap();
+                    st.settings.vertical_tabs = !st.settings.vertical_tabs;
+                    st.save_settings();
+                }
+                self.ensure_sidebar();
+                self.layout();
+                self.sync();
+            }
+            _ => return None,
+        }
+        Some(false)
     }
 
     /// Met en veille les onglets cachés depuis trop longtemps.
@@ -1144,6 +1669,15 @@ impl App {
                         }
                     }
                     if id == self.active {
+                        self.sync();
+                    }
+                    return false;
+                }
+                if cmd == "focused" {
+                    // Écran partagé : le côté cliqué devient l'onglet actif.
+                    if id != self.active && self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
+                        self.active = id;
+                        self.update_title();
                         self.sync();
                     }
                     return false;
@@ -1273,6 +1807,10 @@ impl App {
                 }
             }
             UserEvent::Action(a) => self.page_action(&a),
+            UserEvent::Audio(id, on) => {
+                if let Some(t) = self.tab_mut(id) { t.audible = on; }
+                self.sync();
+            }
         }
         false
     }
@@ -1282,8 +1820,19 @@ impl App {
         if std::env::var_os("RUSTFOX_DEBUG").is_some() { eprintln!("cmd: {cmd}"); }
         let (name, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
         let active = self.active;
+        if let Some(quit) = self.tab_command(name, arg) {
+            return quit;
+        }
         match name {
-            "ready" => self.sync(),
+            "ready" => {
+                // La fenêtre n'apparaît qu'une fois la barre d'outils prête (pas de flash blanc).
+                if !self.host.window.is_visible() {
+                    self.host.window.set_visible(true);
+                }
+                self.ensure_sidebar();
+                self.layout();
+                self.sync();
+            }
             "new" => self.open_tab(None, false, None),
             "newprivate" => self.open_tab(None, true, None),
             "close" => {
@@ -1312,8 +1861,21 @@ impl App {
                 if let Some((id, pos)) = arg.split_once(',') {
                     if let (Ok(id), Ok(pos)) = (id.parse::<u32>(), pos.parse::<usize>()) {
                         if let Some(i) = self.index_of(id) {
-                            let t = self.tabs.remove(i);
-                            self.tabs.insert(pos.min(self.tabs.len()), t);
+                            let mut t = self.tabs.remove(i);
+                            let pos = pos.min(self.tabs.len());
+                            // Le groupe suit les voisins : entre deux onglets d'un même groupe, on y entre.
+                            let left = pos.checked_sub(1).and_then(|p| self.tabs.get(p)).map(|x| (x.group, x.pinned));
+                            let right = self.tabs.get(pos).map(|x| (x.group, x.pinned));
+                            if !t.pinned {
+                                t.group = match (left, right) {
+                                    (Some((lg, _)), Some((rg, _))) if lg == rg => lg,
+                                    (Some((lg, _)), _) if lg == t.group => lg,
+                                    (_, Some((rg, _))) if rg == t.group => rg,
+                                    _ => None,
+                                };
+                            }
+                            self.tabs.insert(pos, t);
+                            self.normalize_tabs();
                             self.sync();
                             self.save_session();
                         }
@@ -1455,14 +2017,6 @@ impl App {
                     self.sync();
                 }
             }
-            "menuclose" => self.close_menu(),
-            "menusize" => {
-                if let (Some(m), Ok(h)) = (&self.menu, arg.parse::<f64>()) {
-                    let w = &self.host.window;
-                    let size = w.inner_size().to_logical::<f64>(w.scale_factor());
-                    let _ = m.set_bounds(rect(self.menu_x(size.width), TABS_H + NAV_H - 4.0, MENU_W, h));
-                }
-            }
             "settings" => self.open_internal("settings"),
             "print" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.print(); } } }
             "devtools" => { if let Some(t) = self.current() { if let Some(v) = &t.view { v.open_devtools(); } } }
@@ -1506,6 +2060,7 @@ impl App {
             }
             "refresh" => {
                 self.bar_sent.set(0);
+                self.ensure_sidebar();
                 self.layout();
                 self.sync();
                 return;
@@ -1514,6 +2069,11 @@ impl App {
                 // Nouvelle langue : on recharge la barre d'outils et les pages internes.
                 self.lang = i18n::resolve(&self.store.lock().unwrap().settings.language);
                 let _ = self.toolbar.load_html(&toolbar_html(&self.head()));
+                let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
+                self.host.window.set_background_color(Some((r, g, b, 255)));
+                self.sidebar = None;
+                self.ensure_sidebar();
+                self.layout();
                 // La barre d'outils repart de zéro : il faudra lui renvoyer la barre de favoris.
                 self.bar_sent.set(0);
                 for t in &self.tabs {

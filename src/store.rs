@@ -41,6 +41,8 @@ pub struct Settings {
     /// Mode lecture : fond ("light", "sepia", "dark") et taille du texte.
     pub reader_theme: String,
     pub reader_size: u32,
+    /// Onglets verticaux (dans une colonne à gauche).
+    pub vertical_tabs: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +64,7 @@ impl Default for Settings {
             pw_never: Vec::new(),
             reader_theme: String::new(),
             reader_size: 20,
+            vertical_tabs: false,
         }
     }
 }
@@ -79,12 +82,28 @@ pub struct Bookmark {
 pub struct SessionTab {
     pub url: String,
     pub title: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub group: Option<u32>,
+}
+
+/// Groupe d'onglets (nom, couleur, replié ou non).
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Group {
+    pub id: u32,
+    pub name: String,
+    pub color: String,
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Session {
     pub tabs: Vec<SessionTab>,
     pub active: usize,
+    #[serde(default)]
+    pub groups: Vec<Group>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

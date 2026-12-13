@@ -204,6 +204,7 @@ pub fn handler(
                                 "restore_session" => st.settings.restore_session = v,
                                 "suggest" => st.settings.suggest = v,
                                 "bookmarks_bar" => st.settings.bookmarks_bar = v,
+                                "vertical_tabs" => st.settings.vertical_tabs = v,
                                 "adblock" => st.settings.adblock = v,
                                 "passwords" => st.settings.passwords = v,
                                 "autofill" => st.settings.autofill = v,

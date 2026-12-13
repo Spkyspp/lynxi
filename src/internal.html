@@ -384,6 +384,8 @@ async function settings() {
           <div class="swatches">${d.accents.map(([id, name, col]) => `<button class="accent ${id === st.accent ? "on" : ""}" data-accent="${id}" title="${esc(name)}" style="background:${col}"></button>`).join("")}</div></div>
         <div class="opt"><div><b>Barre de favoris</b><p>Affiche tes favoris sous la barre d'adresse (Ctrl+Maj+B).</p></div>
           ${sw("bookmarks_bar")}</div>
+        <div class="opt"><div><b>Onglets verticaux</b><p>Affiche les onglets dans une colonne à gauche, pratique avec beaucoup d'onglets.</p></div>
+          ${sw("vertical_tabs")}</div>
       </section>
 
       <section class="card">

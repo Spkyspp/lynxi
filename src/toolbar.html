@@ -14,7 +14,39 @@
   button:disabled { opacity: .35; pointer-events: none; }
 
   /* ----- Onglets ----- */
-  #tabs-row { height: 38px; display: flex; align-items: flex-end; padding: 0 6px; gap: 2px; }
+  #tabs-row { position: relative; height: 38px; display: flex; align-items: flex-end; padding: 0 0 0 6px; gap: 2px; }
+  [dir="rtl"] #tabs-row { padding: 0 6px 0 0; }
+  /* Bandes de redimensionnement en haut de la fenêtre (fenêtre non agrandie) */
+  .rz { position: absolute; top: 0; height: 5px; z-index: 5; }
+  #rzn { left: 10px; right: 10px; cursor: ns-resize; }
+  #rznw { left: 0; width: 10px; cursor: nwse-resize; }
+  #rzne { right: 0; width: 10px; cursor: nesw-resize; }
+  body.maximized .rz { display: none; }
+  #tsearch { width: 28px; height: 28px; margin-bottom: 3px; }
+  #tsearch svg { width: 14px; height: 14px; }
+  /* Boutons de la fenêtre (réduire, agrandir, fermer) */
+  #winbtns { display: flex; align-self: stretch; flex: none; }
+  #winbtns button { width: 46px; height: 100%; border-radius: 0; }
+  #winbtns svg { width: 10px; height: 10px; stroke-width: 1.1; }
+  #wclose:hover { background: #e81123; color: #fff; }
+  #wclose:active { background: #a70f1a; color: #fff; }
+  body.vertical #tabs, body.vertical #newtab { display: none; }
+  /* Épinglés, groupes, son */
+  .tab.pinned { flex: none; width: 40px; min-width: 40px; padding: 0; justify-content: center; }
+  .tab.pinned .ttl, .tab.pinned .cls { display: none; }
+  .tab.grouped::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--g); }
+  .tab.split .ttl::before { content: "◫ "; color: var(--acc); }
+  .tab.hidden { display: none; }
+  .gchip { flex: none; height: 22px; align-self: center; margin: 0 2px; padding: 0 9px; border-radius: 6px; background: var(--g);
+           color: #111; font-size: 12px; font-weight: 600; display: flex; align-items: center; max-width: 140px; cursor: default; }
+  .gchip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .gchip.empty { width: 14px; height: 14px; padding: 0; border-radius: 50%; }
+  .gchip.collapsed { opacity: .85; outline: 2px solid var(--g); outline-offset: 1px; }
+  .aud { width: 20px; height: 20px; color: var(--muted); }
+  .aud svg { width: 13px; height: 13px; }
+  .aud.muted { color: var(--miss, #e66); }
+  .tab.pinned .aud { position: absolute; right: 0; top: 1px; width: 14px; height: 14px; }
+  .tab.pinned .aud svg { width: 10px; height: 10px; }
   #tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 32px; }
   .tab { position: relative; flex: 0 1 220px; min-width: 44px; height: 32px; display: flex; align-items: center; gap: 8px;
          padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; color: var(--muted); cursor: default; }
@@ -111,9 +143,16 @@
 </head>
 <body>
   <div id="tabs-row">
+    <div class="rz" id="rznw"></div><div class="rz" id="rzn"></div><div class="rz" id="rzne"></div>
+    <button id="tsearch" title="Rechercher dans les onglets (Ctrl+Maj+A)"><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
     <div id="tabs"></div>
     <button id="newtab" title="Nouvel onglet (Ctrl+T)"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
     <div id="spacer"></div>
+    <div id="winbtns">
+      <button id="wmin" title="Réduire"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+      <button id="wmax" title="Agrandir"></button>
+      <button id="wclose" title="Fermer"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+    </div>
   </div>
 
   <div id="nav">
@@ -189,7 +228,26 @@ $("zoom").onclick = () => send("zoomreset");
 $("shield").onclick = () => send("adblocksite");
 $("reader").onclick = () => send("reader");
 $("engine").onchange = (e) => send("engine:" + e.target.value);
-$("spacer").ondblclick = () => send("new");
+// ----- Barre de titre : déplacer, agrandir, boutons de la fenêtre -----
+const ICON_MAX = '<svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg>';
+const ICON_RESTORE = '<svg viewBox="0 0 10 10"><rect x=".5" y="2.5" width="7" height="7"/><path d="M2.5 2.5V.5h7v7h-2"/></svg>';
+let lastDown = 0;
+function titleDrag(e) {
+  if (e.button !== 0) return;
+  const now = Date.now();
+  if (now - lastDown < 400) { lastDown = 0; send("maximize"); return; }
+  lastDown = now; send("drag");
+}
+$("spacer").addEventListener("mousedown", titleDrag);
+$("tabs-row").addEventListener("mousedown", (e) => { if (e.target === $("tabs-row") || e.target === tabsEl) titleDrag(e); });
+$("wmin").onclick = () => send("minimize");
+$("wmax").onclick = () => send("maximize");
+$("wclose").onclick = () => send("winclose");
+$("tsearch").onclick = () => send("tabsearch");
+for (const [id, d] of [["rzn", "n"], ["rznw", "nw"], ["rzne", "ne"]])
+  $(id).addEventListener("mousedown", (e) => { if (e.button === 0) { e.preventDefault(); send("resize:" + d); } });
+// Ctrl+Maj+P depuis la barre d'outils : image dans l'image de l'onglet actif.
+window.__rfPip = () => send("pip");
 
 // ----- Barre d'adresse -----
 const url = $("url");
@@ -238,27 +296,38 @@ function findResult(found) {
 const tabsEl = $("tabs");
 let drag = null;
 tabsEl.addEventListener("mousedown", (e) => {
+  const g = e.target.closest(".gchip");
+  if (g && e.button === 0) { send("groupcollapse:" + g.dataset.g); return; }
   const t = e.target.closest(".tab"); if (!t) return;
   if (e.button === 1) { e.preventDefault(); send("close:" + t.dataset.id); return; }
-  if (e.button !== 0 || e.target.closest(".cls")) return;
+  if (e.button !== 0 || e.target.closest(".cls") || e.target.closest(".aud")) return;
   send("select:" + t.dataset.id);
   drag = { id: t.dataset.id, x: e.clientX, el: t, moved: false };
 });
+tabsEl.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const g = e.target.closest(".gchip");
+  if (g) { send(`groupctx:${g.dataset.g},${Math.round(e.clientX)},${Math.round(e.clientY)}`); return; }
+  const t = e.target.closest(".tab");
+  if (t) send(`tabctx:${t.dataset.id},${Math.round(e.clientX)},${Math.round(e.clientY)}`);
+});
+addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
 addEventListener("mousemove", (e) => {
   if (!drag) return;
   if (!drag.moved && Math.abs(e.clientX - drag.x) < 6) return;
   drag.moved = true; drag.el.classList.add("dragging");
-  const others = [...tabsEl.children].filter(c => c !== drag.el);
+  const others = [...tabsEl.children].filter(c => c !== drag.el && !c.classList.contains("hidden"));
   const before = others.find(c => e.clientX < c.getBoundingClientRect().left + c.offsetWidth / 2);
   tabsEl.insertBefore(drag.el, before || null);
 });
 addEventListener("mouseup", () => {
-  if (drag && drag.moved) send("move:" + drag.id + "," + [...tabsEl.children].indexOf(drag.el));
+  if (drag && drag.moved) send("move:" + drag.id + "," + [...tabsEl.querySelectorAll(".tab")].indexOf(drag.el));
   if (drag) drag.el.classList.remove("dragging");
   drag = null;
 });
 tabsEl.addEventListener("click", (e) => {
   const c = e.target.closest(".cls"); if (c) send("close:" + c.closest(".tab").dataset.id);
+  const a = e.target.closest(".aud"); if (a) send("mute:" + a.closest(".tab").dataset.id);
 });
 tabsEl.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
 
@@ -272,6 +341,19 @@ function renderBar(items) {
     return `<button class="bm" data-url="${esc(b.url)}" title="${esc(b.title + "\n" + b.url)}">${ic}<span dir="auto">${esc(b.title)}</span></button>`;
   }).join("") : `<span id="bmempty">${esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici."))}</span>`;
 }
+const ICON_AUDIO = '<svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9"/></svg>';
+const ICON_MUTED = '<svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z"/><path d="M11 6l4 4M15 6l-4 4"/></svg>';
+function tabHtml(t, s, g, hidden) {
+  const cls = ["tab", t.id === s.active && "active", t.private && "private", t.pinned && "pinned", g && "grouped", t.split && "split", hidden && "hidden"].filter(Boolean).join(" ");
+  const ico = t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>';
+  const aud = t.muted ? `<button class="aud muted" title="${esc(T("Réactiver le son"))}">${ICON_MUTED}</button>`
+            : t.audible ? `<button class="aud" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>` : "";
+  return `<div class="${cls}" data-id="${t.id}" title="${esc(t.title)}" ${g ? `style="--g:${esc(g.color)}"` : ""}>
+      <span class="ico">${ico}</span>
+      <span class="ttl" dir="auto">${esc(t.title)}</span>${aud}
+      <button class="cls" title="Fermer l'onglet (Ctrl+W)">${ICON_CLOSE}</button>
+    </div>`;
+}
 function render(s) {
   S = s;
   document.body.classList.toggle("bmbar", !!s.barOn);
@@ -282,14 +364,23 @@ function render(s) {
     i.querySelector(".msg").textContent = s.info.text;
     i.querySelector(".btns").innerHTML = s.info.buttons.map(b => `<button class="ib ${b.primary ? "primary" : ""}" data-cmd="${esc(b.cmd)}">${esc(b.label)}</button>`).join("");
   }
-  if (!drag) {
-    tabsEl.innerHTML = s.tabs.map(t => `
-      <div class="tab ${t.id === s.active ? "active" : ""} ${t.private ? "private" : ""}" data-id="${t.id}" title="${esc(t.title)}">
-        <span class="ico">${t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>'}</span>
-        <span class="ttl" dir="auto">${esc(t.title)}</span>
-        <button class="cls" title="Fermer l'onglet (Ctrl+W)">${ICON_CLOSE}</button>
-      </div>`).join("");
-    requestAnimationFrame(() => { for (const t of tabsEl.children) t.classList.toggle("narrow", t.offsetWidth < 90); });
+  document.body.classList.toggle("maximized", !!s.maximized);
+  document.body.classList.toggle("vertical", !!s.vertical);
+  $("wmax").innerHTML = s.maximized ? ICON_RESTORE : ICON_MAX;
+  $("wmax").title = s.maximized ? T("Restaurer") : T("Agrandir");
+  if (!drag && !s.vertical) {
+    const groups = Object.fromEntries((s.groups || []).map(g => [g.id, g]));
+    let html = "", prev = null;
+    for (const t of s.tabs) {
+      const g = t.group != null ? groups[t.group] : null;
+      if (g && t.group !== prev)
+        html += `<div class="gchip ${g.name ? "" : "empty"} ${g.collapsed ? "collapsed" : ""}" data-g="${g.id}" style="--g:${esc(g.color)}" title="${esc(g.name || T("Groupe sans nom"))}"><span dir="auto">${esc(g.name)}</span></div>`;
+      prev = t.group;
+      const hidden = g && g.collapsed && t.id !== s.active;
+      html += tabHtml(t, s, g, hidden);
+    }
+    tabsEl.innerHTML = html;
+    requestAnimationFrame(() => { for (const t of tabsEl.querySelectorAll(".tab:not(.pinned)")) t.classList.toggle("narrow", t.offsetWidth < 90); });
   }
   if (!editing) { url.value = s.url; if (document.activeElement === url) url.select(); }
   $("reload").innerHTML = s.loading ? ICON_STOP : ICON_RELOAD;

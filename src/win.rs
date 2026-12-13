@@ -74,6 +74,23 @@ pub fn setup(
             &mut token,
         )?;
 
+        // Son : icône 🔊 sur l'onglet qui joue de l'audio.
+        if let Ok(wv8) = wv.cast::<ICoreWebView2_8>() {
+            let p = proxy.clone();
+            let mut t = 0i64;
+            wv8.add_IsDocumentPlayingAudioChanged(
+                &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(s) = sender.and_then(|s| s.cast::<ICoreWebView2_8>().ok()) {
+                        let mut on = BOOL::default();
+                        s.IsDocumentPlayingAudio(&mut on)?;
+                        let _ = p.send_event(UserEvent::Audio(tab, on.as_bool()));
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            )?;
+        }
+
         setup_adblock(view, tab, proxy.clone(), store.clone())?;
 
         // Téléchargements.
@@ -151,6 +168,15 @@ pub fn setup(
         )?;
     }
     Ok(())
+}
+
+/// Coupe ou rétablit le son d'un onglet.
+pub fn set_muted(view: &wry::WebView, muted: bool) {
+    unsafe {
+        if let Ok(wv8) = view.webview().cast::<ICoreWebView2_8>() {
+            let _ = wv8.SetIsMuted(muted);
+        }
+    }
 }
 
 /// Onglet caché : WebView2 réduit sa mémoire. Onglet visible : mémoire normale.

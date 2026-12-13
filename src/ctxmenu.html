@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<script>{{I18N}}</script>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { overflow: hidden; background: var(--c1); }
+  body { color: var(--fg); font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none;
+         border: 1px solid var(--c5); padding: 6px; }
+  .it { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border-radius: 4px; cursor: default; }
+  .it:hover, .it.kb { background: var(--c3); }
+  .it .lb { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .it .sc { color: var(--muted); font-size: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  hr { border: 0; border-top: 1px solid var(--c4); margin: 5px 4px; }
+  input { width: 100%; height: 32px; border: 1px solid var(--c5); border-radius: 6px; background: var(--c2); color: inherit;
+          font: inherit; padding: 0 10px; outline: none; margin: 2px 0 6px; }
+  input:focus { border-color: var(--acc); }
+  .colors { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 4px; }
+  .colors button { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+  .colors button.on { border-color: var(--fg); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+  const ITEMS = {{ITEMS}};
+  const send = (m) => window.ipc.postMessage(m);
+  let closing = false;
+  const close = () => { if (!closing) { closing = true; send("popupclose"); } };
+  const root = document.getElementById("root");
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let input = null;
+  for (const it of ITEMS) {
+    if (it.sep) { if (root.lastElementChild && root.lastElementChild.tagName !== "HR") root.insertAdjacentHTML("beforeend", "<hr>"); continue; }
+    if (it.input) {
+      const el = document.createElement("input");
+      el.value = it.input.value || ""; el.placeholder = it.input.placeholder || ""; el.maxLength = 40; el.dir = "auto";
+      el.addEventListener("input", () => send(it.input.cmd + "," + el.value));
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter") close(); });
+      root.appendChild(el); input = el; continue;
+    }
+    if (it.colors) {
+      const box = document.createElement("div"); box.className = "colors";
+      for (const [id, c] of it.colors.list) {
+        const b = document.createElement("button"); b.style.background = c; b.title = id;
+        if (id === it.colors.value) b.className = "on";
+        b.onclick = () => { box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); send(it.colors.cmd + "," + id); };
+        box.appendChild(b);
+      }
+      root.appendChild(box); continue;
+    }
+    const d = document.createElement("div"); d.className = "it";
+    d.innerHTML = (it.dot ? `<span class="dot" style="background:${esc(it.dot)}"></span>` : "") +
+      `<span class="lb" dir="auto">${esc(it.label)}</span>` + (it.sc ? `<span class="sc">${esc(it.sc)}</span>` : "");
+    d.onclick = () => { send(it.cmd); close(); };
+    root.appendChild(d);
+  }
+  if (root.lastElementChild && root.lastElementChild.tagName === "HR") root.lastElementChild.remove();
+  const items = [...document.querySelectorAll(".it")];
+  let sel = -1;
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close();
+    if (document.activeElement === input) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      sel = (sel + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      items.forEach((it, i) => it.classList.toggle("kb", i === sel));
+    }
+    if (e.key === "Enter" && sel >= 0) items[sel].click();
+  });
+  addEventListener("blur", close);
+  addEventListener("load", () => {
+    send("popupsize:" + Math.ceil(document.body.getBoundingClientRect().height));
+    window.focus(); if (input) { input.focus(); input.select(); }
+  });
+</script>
+</body>
+</html>
