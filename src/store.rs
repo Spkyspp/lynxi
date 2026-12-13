@@ -70,6 +70,16 @@ pub struct Settings {
     pub force_dark: bool,
     /// Décharger complètement les onglets inactifs après ce nombre de minutes (0 = jamais).
     pub discard_minutes: u32,
+    /// Page de bienvenue déjà montrée.
+    pub welcomed: bool,
+    /// Zoom retenu par site (100 % = absent).
+    pub site_zoom: HashMap<String, f64>,
+    /// Raccourcis personnalisés : combinaison ("ctrl+shift+k") → action.
+    pub shortcuts: HashMap<String, String>,
+    /// Dossier de synchronisation ("" = désactivée).
+    pub sync_dir: String,
+    /// Date de la dernière synchronisation réussie.
+    pub sync_last: u64,
 }
 
 /// Choix de l'utilisateur pour une autorisation d'un site.
@@ -128,6 +138,11 @@ impl Default for Settings {
             color_scheme: "auto".into(),
             force_dark: false,
             discard_minutes: 60,
+            welcomed: false,
+            site_zoom: HashMap::new(),
+            shortcuts: HashMap::new(),
+            sync_dir: String::new(),
+            sync_last: 0,
         }
     }
 }
@@ -208,6 +223,10 @@ pub struct Store {
     pub ext_status: String,
     /// Dernier relevé du gestionnaire des tâches.
     pub tasks: serde_json::Value,
+    /// Favoris supprimés : (adresse, date), pour la synchronisation.
+    pub removed_bookmarks: Vec<(String, u64)>,
+    /// État de la synchronisation (affiché dans les paramètres).
+    pub sync_status: String,
 }
 
 pub fn now() -> u64 {
@@ -252,6 +271,8 @@ impl Store {
             ext_loaded: Vec::new(),
             ext_status: String::new(),
             tasks: serde_json::Value::Null,
+            removed_bookmarks: load(&dir.join("bookmarks-removed.json")),
+            sync_status: String::new(),
             settings: load(&dir.join("settings.json")),
             bookmarks: load(&dir.join("bookmarks.json")),
             history: load(&dir.join("history.json")),
@@ -348,6 +369,7 @@ impl Store {
     pub fn toggle_bookmark(&mut self, url: &str, title: &str, icon: &str) -> bool {
         let added = if self.is_bookmarked(url) {
             self.bookmarks.retain(|b| b.url != url);
+            self.bookmark_removed(url);
             false
         } else {
             let title = if title.trim().is_empty() { url } else { title };
@@ -395,6 +417,22 @@ impl Store {
 
     pub fn remove_bookmark(&mut self, url: &str) {
         self.bookmarks.retain(|b| b.url != url);
+        self.bookmark_removed(url);
+        self.save_bookmarks();
+    }
+
+    /// Retient la suppression d'un favori (pour la synchronisation).
+    fn bookmark_removed(&mut self, url: &str) {
+        self.removed_bookmarks.retain(|r| r.0 != url);
+        self.removed_bookmarks.push((url.to_string(), now()));
+        save(&self.dir.join("bookmarks-removed.json"), &self.removed_bookmarks);
+    }
+
+    /// Remplace les favoris (après une synchronisation).
+    pub fn replace_bookmarks(&mut self, list: Vec<Bookmark>, removed: Vec<(String, u64)>) {
+        self.bookmarks = list;
+        self.removed_bookmarks = removed;
+        save(&self.dir.join("bookmarks-removed.json"), &self.removed_bookmarks);
         self.save_bookmarks();
     }
 

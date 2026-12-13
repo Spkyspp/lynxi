@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "rustfox";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://rustfox.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -61,6 +61,15 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Dossier proposé pour la synchronisation : OneDrive s'il existe, sinon Documents.
+fn suggested_sync_dir() -> String {
+    let base = std::env::var_os("OneDrive")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join("Documents")))
+        .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from));
+    base.map(|b| b.join("RustFox Sync").display().to_string()).unwrap_or_default()
 }
 
 fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
@@ -155,6 +164,11 @@ pub fn handler(
                         "counts": { "history": st.history.len(), "bookmarks": st.bookmarks.len() },
                         "doh": crate::DOH.iter().map(|d| json!([d.0, d.1])).collect::<Vec<_>>(),
                         "blocked": st.privacy.blocked,
+                        "shortcuts": crate::SHORTCUTS.iter().map(|(a, n, d)| json!([a, n, d])).collect::<Vec<_>>(),
+                        "sync": {
+                            "status": st.sync_status,
+                            "suggested": suggested_sync_dir(),
+                        },
                     }))
                 }
                 "action" => {
@@ -274,6 +288,50 @@ pub fn handler(
                             };
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action));
+                        }
+                        "set-shortcut" => {
+                            let (action, combo) = (s("action"), s("combo").to_lowercase());
+                            let valid = crate::SHORTCUTS.iter().any(|x| x.0 == action)
+                                && !combo.is_empty() && combo.len() < 40
+                                && combo.split('+').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "-=[];',./\\`".contains(c) || !c.is_ascii()));
+                            if !valid {
+                                return respond(400, "text/plain", b"raccourci invalide".to_vec());
+                            }
+                            st.settings.shortcuts.retain(|_, a| *a != action);
+                            st.settings.shortcuts.insert(combo, action);
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("keys:0".into()));
+                        }
+                        "remove-shortcut" => {
+                            let action = s("action");
+                            st.settings.shortcuts.retain(|_, a| *a != action);
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("keys:0".into()));
+                        }
+                        "sync-enable" => {
+                            let (dir, pass) = (s("dir").trim().to_string(), s("pass"));
+                            if dir.is_empty() || pass.chars().count() < 8 {
+                                return respond(400, "text/plain", b"dossier ou phrase secrete manquant".to_vec());
+                            }
+                            if !crate::sync::save_pass(&crate::data_dir().join("profil"), &pass) {
+                                return respond(500, "text/plain", b"phrase secrete non enregistree".to_vec());
+                            }
+                            st.settings.sync_dir = dir;
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("syncfirst:0".into()));
+                        }
+                        "sync-now" => {
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("sync:0".into()));
+                        }
+                        "sync-disable" => {
+                            st.settings.sync_dir.clear();
+                            st.sync_status.clear();
+                            st.save_settings();
+                            crate::sync::forget_pass(&crate::data_dir().join("profil"));
                         }
                         "set-discard" => {
                             st.settings.discard_minutes = n("value").min(1440) as u32;

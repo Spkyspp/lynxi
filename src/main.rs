@@ -12,6 +12,7 @@ mod pages;
 mod passwords;
 mod store;
 mod suggest;
+mod sync;
 mod theme;
 #[cfg(windows)]
 mod win;
@@ -68,7 +69,21 @@ const KEYS_JS: &str = r#"(() => {
   if (window.top !== window || window.__rfKeys) return; window.__rfKeys = 1;
   const send = (c) => window.ipc.postMessage("key:" + c);
   addEventListener("keydown", (e) => {
+    if (window.__rfCapture) return;
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+    // Raccourcis personnalisés (Paramètres → Raccourcis clavier).
+    const map = window.__rfKeyMap;
+    if (map) {
+      const code = e.code || "";
+      const key = code.startsWith("Key") ? code.slice(3).toLowerCase() : code.startsWith("Digit") ? code.slice(5) : k;
+      const combo = [ctrl && "ctrl", e.altKey && "alt", e.shiftKey && "shift", key].filter(Boolean).join("+");
+      const a = map[combo];
+      if (a) {
+        e.preventDefault(); e.stopPropagation();
+        if (a === "pip") { window.__rfPip && window.__rfPip(); } else send(a);
+        return;
+      }
+    }
     let c = null;
     if (ctrl && !e.altKey && ["+", "=", "add"].includes(k)) c = "zoomin";
     else if (ctrl && !e.altKey && ["-", "_", "subtract"].includes(k)) c = "zoomout";
@@ -172,7 +187,7 @@ const PW_JS: &str = r#"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tasks", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tasks", "translate", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -206,6 +221,48 @@ pub enum UserEvent {
     ExtChanged,                  // extension activée, désactivée ou supprimée
     #[allow(dead_code)]
     Tasks(Vec<(u32, String, Vec<String>, u64)>), // processus : (pid, type, pages, mémoire)
+    Synced(bool, Result<(usize, usize), String>), // synchronisation terminée : (première fois, résultat)
+}
+
+/// Actions qu'on peut associer à un raccourci personnalisé : (action, nom, raccourci par défaut).
+pub const SHORTCUTS: &[(&str, &str, &str)] = &[
+    ("new", "Nouvel onglet", "Ctrl+T"),
+    ("newprivate", "Nouvel onglet privé", "Ctrl+Maj+N"),
+    ("close", "Fermer l'onglet", "Ctrl+W"),
+    ("reopen", "Rouvrir l'onglet fermé", "Ctrl+Maj+T"),
+    ("nexttab", "Onglet suivant", "Ctrl+Tab"),
+    ("prevtab", "Onglet précédent", "Ctrl+Maj+Tab"),
+    ("tabsearch", "Rechercher un onglet", "Ctrl+Maj+A"),
+    ("focusurl", "Aller à la barre d'adresse", "Ctrl+L"),
+    ("find", "Rechercher dans la page", "Ctrl+F"),
+    ("reload", "Actualiser", "F5"),
+    ("back", "Précédent", "Alt+←"),
+    ("forward", "Suivant", "Alt+→"),
+    ("home", "Accueil", "Alt+Début"),
+    ("star", "Ajouter aux favoris", "Ctrl+D"),
+    ("bookmarks", "Favoris", "Ctrl+B"),
+    ("togglebar", "Afficher la barre de favoris", "Ctrl+Maj+B"),
+    ("history", "Historique", "Ctrl+H"),
+    ("downloads", "Téléchargements", "Ctrl+J"),
+    ("reader", "Mode lecture", "F9"),
+    ("translate", "Traduire la page", ""),
+    ("pip", "Image dans l'image", "Ctrl+Maj+P"),
+    ("screenshot", "Capture d'écran", "Ctrl+Maj+S"),
+    ("fullscreen", "Plein écran", "F11"),
+    ("zoomin", "Zoom avant", "Ctrl++"),
+    ("zoomout", "Zoom arrière", "Ctrl+-"),
+    ("zoomreset", "Zoom 100 %", "Ctrl+0"),
+    ("print", "Imprimer", "Ctrl+P"),
+    ("tasks", "Gestionnaire des tâches", "Maj+Échap"),
+    ("devtools", "Outils de développement", "F12"),
+];
+
+/// Script des raccourcis avec les raccourcis personnalisés.
+fn keys_js(st: &store::Settings) -> String {
+    let map: std::collections::HashMap<&String, &String> =
+        st.shortcuts.iter().filter(|(_, a)| SHORTCUTS.iter().any(|s| s.0 == a.as_str())).collect();
+    format!("window.__rfKeyMap = {};
+{}", serde_json::to_string(&map).unwrap_or_else(|_| "{}".into()), KEYS_JS)
 }
 
 /// Dossier des extensions décompressées.
@@ -303,6 +360,12 @@ struct App {
     engine_args: String,
     /// Script de vie privée injecté dans les pages.
     privacy_js: String,
+    /// Script des raccourcis clavier (avec les raccourcis personnalisés).
+    keys_js: String,
+    /// Nombre de passages du minuteur (toutes les 30 s).
+    ticks: u64,
+    /// Synchronisation en cours.
+    syncing: bool,
     /// Autorisation en attente de réponse (identifiant, site, type).
     pending_perm: Option<(u64, String, String)>,
     popup: Option<Popup>,
@@ -512,6 +575,7 @@ fn main() -> wry::Result<()> {
     }
     let engine_args = engine_args(&store.lock().unwrap().settings);
     let privacy_script = privacy_js(&store.lock().unwrap().settings);
+    let keys_script = keys_js(&store.lock().unwrap().settings);
     let mut context = WebContext::new(Some(dir));
     let lang = i18n::resolve(&store.lock().unwrap().settings.language);
     let head = theme::head(&store.lock().unwrap().settings);
@@ -524,7 +588,7 @@ fn main() -> wry::Result<()> {
     let toolbar = host.build(
         with_engine_options(WebViewBuilder::new_with_web_context(&mut context), &engine_args)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
-            .with_html(toolbar_html(&head))
+            .with_html(toolbar_html(&head, &keys_script))
             .with_background_color({
                 let (r, g, b) = theme::background(&store.lock().unwrap().settings.theme);
                 (r, g, b, 255)
@@ -552,6 +616,9 @@ fn main() -> wry::Result<()> {
         page_fullscreen: false,
         engine_args: engine_args.clone(),
         privacy_js: privacy_script,
+        keys_js: keys_script.clone(),
+        ticks: 0,
+        syncing: false,
         pending_perm: None,
         popup: None,
         popup_closed: (String::new(), Instant::now()),
@@ -595,7 +662,24 @@ fn main() -> wry::Result<()> {
     }
     app.groups = session.groups.clone();
     app.next_group = app.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
-    if session.tabs.is_empty() {
+    // Premier lancement : page de bienvenue.
+    let welcome = !app.store.lock().unwrap().settings.welcomed;
+    if welcome {
+        let mut st = app.store.lock().unwrap();
+        st.settings.welcomed = true;
+        st.save_settings();
+    }
+    // Synchronisation au démarrage.
+    if !app.store.lock().unwrap().settings.sync_dir.is_empty() {
+        let p = app.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(4));
+            let _ = p.send_event(UserEvent::Action("sync:0".into()));
+        });
+    }
+    if welcome {
+        app.open_tab(Some(internal_url("welcome")), false, None);
+    } else if session.tabs.is_empty() {
         app.open_tab(None, false, None);
     } else {
         for t in &session.tabs {
@@ -615,6 +699,10 @@ fn main() -> wry::Result<()> {
             app.next_tick = Instant::now() + Duration::from_secs(30);
             app.sleep_tick();
             app.store.lock().unwrap().save_privacy();
+            app.ticks += 1;
+            if app.ticks % 20 == 0 && !app.store.lock().unwrap().settings.sync_dir.is_empty() {
+                app.start_sync(false);
+            }
         }
         *control_flow = ControlFlow::WaitUntil(app.next_tick);
         let exit = match event {
@@ -654,7 +742,13 @@ fn main() -> wry::Result<()> {
                 st.clear_history();
                 st.clear_finished_downloads();
             }
+            let sync_dir = st.settings.sync_dir.clone();
             drop(st);
+            if !sync_dir.is_empty() && !app.syncing {
+                if let Some(pass) = sync::load_pass(&data_dir().join("profil")) {
+                    let _ = sync::run(&app.store, &app.vault, &sync_dir, &pass);
+                }
+            }
             *control_flow = ControlFlow::Exit;
         }
     });
@@ -867,7 +961,7 @@ impl App {
             .with_visible(false)
             .with_incognito(private)
             .with_devtools(true)
-            .with_initialization_script(KEYS_JS)
+            .with_initialization_script(self.keys_js.clone())
             .with_initialization_script(PW_JS)
             .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
             .with_navigation_handler({
@@ -1161,6 +1255,17 @@ impl App {
         };
         if let Some(v) = &t.view { let _ = v.zoom(t.zoom); }
         let pct = (t.zoom * 100.0).round();
+        // Le zoom est retenu pour ce site.
+        let (host, zoom, private) = (adblock::host_of(&t.url), t.zoom, t.private);
+        if !private && !host.is_empty() {
+            let mut st = self.store.lock().unwrap();
+            if (zoom - 1.0).abs() < 0.001 {
+                st.settings.site_zoom.remove(&host);
+            } else {
+                st.settings.site_zoom.insert(host, zoom);
+            }
+            st.save_settings();
+        }
         if let Some(m) = self.popup.as_ref().filter(|p| p.kind == "menu") {
             let _ = m.view.evaluate_script(&format!("setZoom({pct})"));
         }
@@ -1571,6 +1676,25 @@ impl App {
         self.open_popup("tabsearch", html, x, TABS_H, 370.0, 460.0);
     }
 
+    /// Lance une synchronisation en arrière-plan.
+    fn start_sync(&mut self, first: bool) {
+        if self.syncing {
+            return;
+        }
+        let dir = self.store.lock().unwrap().settings.sync_dir.clone();
+        let Some(pass) = sync::load_pass(&data_dir().join("profil")) else { return };
+        if dir.is_empty() {
+            return;
+        }
+        self.syncing = true;
+        self.store.lock().unwrap().sync_status = "running".into();
+        let (store, vault, p) = (self.store.clone(), self.vault.clone(), self.proxy.clone());
+        std::thread::spawn(move || {
+            let res = sync::run(&store, &vault, &dir, &pass);
+            let _ = p.send_event(UserEvent::Synced(first, res));
+        });
+    }
+
     /// Recharge les pages internes ouvertes d'un type donné.
     fn refresh_pages(&self, page: &str) {
         for t in &self.tabs {
@@ -1672,7 +1796,7 @@ impl App {
             return;
         }
         let p = self.proxy.clone();
-        let html = include_str!("sidebar.html").replace("{{I18N}}", &self.head()).replace("{{KEYS}}", KEYS_JS);
+        let html = include_str!("sidebar.html").replace("{{I18N}}", &self.head()).replace("{{KEYS}}", &self.keys_js);
         let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(0.0, TABS_H + NAV_H, SIDEBAR_W, 400.0))
@@ -2008,10 +2132,18 @@ impl App {
                 }
             }
             UserEvent::Load(id, started, url) => {
+                let site_zoom = {
+                    let host = adblock::host_of(&url);
+                    self.store.lock().unwrap().settings.site_zoom.get(&host).copied().unwrap_or(1.0)
+                };
                 let Some(t) = self.tab_mut(id) else { return false };
                 t.loading = started;
                 if adblock::host_of(&t.url) != adblock::host_of(&url) {
                     t.icon.clear();
+                    // Nouveau site : son zoom retenu (ou 100 %).
+                    if !t.private {
+                        t.zoom = site_zoom;
+                    }
                 }
                 t.url = url.clone();
                 if started {
@@ -2168,6 +2300,24 @@ impl App {
                 if id != self.active {
                     self.select(id);
                 }
+            }
+            UserEvent::Synced(first, res) => {
+                self.syncing = false;
+                let text = match &res {
+                    Ok((b, p)) => format!("ok:{b}:{p}"),
+                    Err(e) => format!("error:{e}"),
+                };
+                if first && res.is_err() {
+                    // Mauvaise phrase secrète ou dossier inaccessible : la synchronisation n'est pas activée.
+                    let mut st = self.store.lock().unwrap();
+                    st.settings.sync_dir.clear();
+                    st.save_settings();
+                    sync::forget_pass(&data_dir().join("profil"));
+                }
+                self.store.lock().unwrap().sync_status = text;
+                self.bar_sent.set(0);
+                self.sync();
+                self.refresh_pages("settings");
             }
             UserEvent::ExtInstalled(id, res) => {
                 match res {
@@ -2416,6 +2566,26 @@ impl App {
                 self.close_info();
             }
             "privacy" => self.open_internal("privacy"),
+            "translate" => {
+                let url = self.current().map(|t| t.url.clone()).unwrap_or_default();
+                if url.starts_with("http") && internal_page(&url).is_none() {
+                    let text = self.tr("Traduire cette page avec Google Traduction ? Son adresse sera envoyée à Google.", &[]);
+                    let buttons = vec![(self.tr("Traduire", &[]), format!("translatego:{}", self.active), true)];
+                    self.show_info(text, buttons, Some(20));
+                }
+            }
+            "translatego" => {
+                self.close_info();
+                if let Some(t) = arg.parse::<u32>().ok().and_then(|id| self.tab(id)) {
+                    let lang = if self.lang == "zh" { "zh-CN".to_string() } else { self.lang.clone() };
+                    let enc: String = t.url.bytes().map(|b| match b {
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+                        _ => format!("%{b:02X}"),
+                    }).collect();
+                    let target = format!("https://translate.google.com/translate?sl=auto&tl={lang}&u={enc}");
+                    if let Some(v) = &t.view { let _ = v.load_url(&target); }
+                }
+            }
             "pwsave" => {
                 if let Some((o, u, p)) = self.pending_pw.take() {
                     self.vault.lock().unwrap().upsert(&o, &u, &p);
@@ -2484,6 +2654,20 @@ impl App {
                         win::apply_autofill(v, false, af);
                     }
                 }
+                return;
+            }
+            "keys" => {
+                // Raccourcis modifiés : la barre d'outils et les nouveaux onglets les utilisent.
+                self.keys_js = keys_js(&self.store.lock().unwrap().settings);
+                let _ = self.toolbar.load_html(&toolbar_html(&self.head(), &self.keys_js));
+                self.bar_sent.set(0);
+                self.sidebar = None;
+                self.ensure_sidebar();
+                self.layout();
+                return;
+            }
+            "sync" | "syncfirst" => {
+                self.start_sync(name == "syncfirst");
                 return;
             }
             "extinstall" => {
@@ -2569,7 +2753,8 @@ impl App {
             "language" => {
                 // Nouvelle langue : on recharge la barre d'outils et les pages internes.
                 self.lang = i18n::resolve(&self.store.lock().unwrap().settings.language);
-                let _ = self.toolbar.load_html(&toolbar_html(&self.head()));
+                self.keys_js = keys_js(&self.store.lock().unwrap().settings);
+                let _ = self.toolbar.load_html(&toolbar_html(&self.head(), &self.keys_js));
                 let (r, g, b) = theme::background(&self.store.lock().unwrap().settings.theme);
                 self.host.window.set_background_color(Some((r, g, b, 255)));
                 self.sidebar = None;
@@ -2719,14 +2904,14 @@ fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c")
 }
 
-fn toolbar_html(head: &str) -> String {
+fn toolbar_html(head: &str, keys: &str) -> String {
     let options: String = ENGINES
         .iter()
         .map(|e| format!(r#"<option value="{}">{}</option>"#, e.id, e.name))
         .collect();
     include_str!("toolbar.html")
         .replace("{{ENGINES}}", &options)
-        .replace("{{KEYS}}", KEYS_JS)
+        .replace("{{KEYS}}", keys)
         .replace("{{I18N}}", head)
 }
 

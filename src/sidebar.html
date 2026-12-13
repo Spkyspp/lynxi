@@ -62,7 +62,9 @@ const list = document.getElementById("list"), pinned = document.getElementById("
 let drag = null;
 const icon = (t) => t.loading && !t.icon ? '<span class="dot"></span>' : t.private ? ICON_MASK
   : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>';
+let lastS = null;
 function render(s) {
+  lastS = s;
   if (drag) return;
   const groups = Object.fromEntries((s.groups || []).map(g => [g.id, g]));
   pinned.innerHTML = s.tabs.filter(t => t.pinned).map(t =>
@@ -105,8 +107,10 @@ addEventListener("mouseup", () => {
     const nPinned = pinned.children.length;
     send("move:" + drag.id + "," + (nPinned + [...list.querySelectorAll(".tab")].indexOf(drag.el)));
   }
+  const had = drag;
   if (drag) drag.el.classList.remove("dragging");
   drag = null;
+  if (had && lastS) render(lastS);
 });
 addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
 addEventListener("contextmenu", (e) => {

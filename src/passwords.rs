@@ -14,16 +14,30 @@ pub struct Login {
     pub password: String,
     pub created: u64,
     pub used: u64,
+    /// Dernière modification (pour la synchronisation).
+    #[serde(default)]
+    pub modified: u64,
+}
+
+/// Identifiant supprimé (pour que la suppression soit aussi synchronisée).
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Removed {
+    pub origin: String,
+    pub username: String,
+    pub time: u64,
 }
 
 #[derive(Serialize, Deserialize, Default)]
 struct VaultFile {
     logins: Vec<Login>,
+    #[serde(default)]
+    removed: Vec<Removed>,
 }
 
 pub struct Vault {
     path: PathBuf,
     pub logins: Vec<Login>,
+    pub removed: Vec<Removed>,
     next_id: u64,
 }
 
@@ -50,11 +64,11 @@ impl Vault {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let next_id = file.logins.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-        Vault { path, logins: file.logins, next_id }
+        Vault { path, logins: file.logins, removed: file.removed, next_id }
     }
 
-    fn save(&self) {
-        let file = VaultFile { logins: self.logins.clone() };
+    pub fn save(&self) {
+        let file = VaultFile { logins: self.logins.clone(), removed: self.removed.clone() };
         if let Some(data) = serde_json::to_vec(&file).ok().and_then(|j| protect(&j)) {
             let tmp = self.path.with_extension("tmp");
             if std::fs::write(&tmp, data).is_ok() {
@@ -78,6 +92,9 @@ impl Vault {
     pub fn upsert(&mut self, origin: &str, username: &str, password: &str) {
         let now = crate::store::now();
         if let Some(l) = self.logins.iter_mut().find(|l| l.origin == origin && l.username == username) {
+            if l.password != password {
+                l.modified = now;
+            }
             l.password = password.to_string();
             l.used = now;
         } else {
@@ -88,6 +105,7 @@ impl Vault {
                 password: password.to_string(),
                 created: now,
                 used: now,
+                modified: now,
             });
             self.next_id += 1;
         }
@@ -105,9 +123,14 @@ impl Vault {
         let Some(origin) = origin_of(origin).or_else(|| origin_of(&format!("https://{origin}"))) else { return false };
         match self.logins.iter_mut().find(|l| l.id == id) {
             Some(l) => {
+                if l.origin != origin || l.username != username {
+                    let time = crate::store::now();
+                    self.removed.push(Removed { origin: l.origin.clone(), username: l.username.clone(), time });
+                }
                 l.origin = origin;
                 l.username = username.to_string();
                 l.password = password.to_string();
+                l.modified = crate::store::now();
             }
             None => {
                 self.upsert(&origin, username, password);
@@ -119,7 +142,21 @@ impl Vault {
     }
 
     pub fn remove(&mut self, id: u64) {
+        if let Some(l) = self.logins.iter().find(|l| l.id == id) {
+            self.removed.push(Removed { origin: l.origin.clone(), username: l.username.clone(), time: crate::store::now() });
+        }
         self.logins.retain(|l| l.id != id);
+        self.save();
+    }
+
+    /// Remplace les identifiants (après une synchronisation).
+    pub fn replace(&mut self, mut logins: Vec<Login>, removed: Vec<Removed>) {
+        for l in &mut logins {
+            l.id = self.next_id;
+            self.next_id += 1;
+        }
+        self.logins = logins;
+        self.removed = removed;
         self.save();
     }
 
@@ -146,6 +183,9 @@ impl Vault {
             }
             let user = get(cn);
             if let Some(l) = self.logins.iter_mut().find(|l| l.origin == origin && l.username == user) {
+                if l.password != pass {
+                    l.modified = now;
+                }
                 l.password = pass.to_string();
             } else {
                 self.logins.push(Login {
@@ -155,6 +195,7 @@ impl Vault {
                     password: pass.to_string(),
                     created: now,
                     used: 0,
+                    modified: now,
                 });
                 self.next_id += 1;
             }
@@ -243,21 +284,21 @@ fn dpapi(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn protect(data: &[u8]) -> Option<Vec<u8>> {
+pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
     dpapi(data, true)
 }
 #[cfg(windows)]
-fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
     dpapi(data, false)
 }
 
 // Hors Windows (tests) : pas de chiffrement système disponible.
 #[cfg(not(windows))]
-fn protect(data: &[u8]) -> Option<Vec<u8>> {
+pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 #[cfg(not(windows))]
-fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 

@@ -121,6 +121,18 @@
   .trk .hc { width: 60px; text-align: end; color: var(--muted); font-size: 13px; }
   .shieldline { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 6px; }
   .shieldline b { color: var(--acc); }
+  .kbd { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 3px 8px; border-radius: 5px; background: var(--c4); color: var(--fg); }
+  .kbd.def { color: var(--muted); background: transparent; }
+  /* Bienvenue */
+  .welcome { max-width: 720px; margin: 0 auto; padding: 50px 24px 60px; text-align: center; }
+  .welcome h1 { font-size: 34px; margin: 6px 0 8px; } .welcome h1 span { color: var(--fox); }
+  .welcome .lead { color: var(--muted); font-size: 16px; margin-bottom: 30px; }
+  .welcome .card { text-align: start; }
+  .welcome .feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 8px 0 18px; text-align: start; }
+  .welcome .feat { background: var(--c2); border-radius: 12px; padding: 14px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .welcome .feat b { display: block; color: var(--fg); font-size: 14px; margin-bottom: 4px; }
+  .welcome .swatches { flex-wrap: nowrap; }
+  .welcome .go { font-size: 16px; padding: 12px 34px; margin-top: 10px; }
   .switch input:checked + span { background: var(--acc); } .switch input:checked + span::before { transform: translateX(18px); }
 </style>
 </head>
@@ -406,6 +418,10 @@ async function settings() {
           <div class="swatches">${d.accents.map(([id, name, col]) => `<button class="accent ${id === st.accent ? "on" : ""}" data-accent="${id}" title="${esc(name)}" style="background:${col}"></button>`).join("")}</div></div>
         <div class="opt"><div><b>Barre de favoris</b><p>Affiche tes favoris sous la barre d'adresse (Ctrl+Maj+B).</p></div>
           ${sw("bookmarks_bar")}</div>
+        <div class="opt"><div><b>Thème des sites</b><p>Les sites qui ont un mode sombre l'utilisent selon ce choix.</p></div>
+          <select id="scheme">${[["auto", "Comme Windows"], ["dark", "Sombre"], ["light", "Clair"]].map(([v, l]) => `<option value="${v}" ${v === st.color_scheme ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Forcer le mode sombre sur tous les sites</b><p>Assombrit aussi les sites qui n'ont pas de mode sombre. Prend effet au prochain démarrage.</p></div>
+          ${sw("force_dark")}</div>
         <div class="opt"><div><b>Onglets verticaux</b><p>Affiche les onglets dans une colonne à gauche, pratique avec beaucoup d'onglets.</p></div>
           ${sw("vertical_tabs")}</div>
       </section>
@@ -509,6 +525,25 @@ async function settings() {
       </section>
 
       <section class="card">
+        <h3>Synchronisation</h3>
+        <div class="opt"><div><b>Synchroniser les favoris et les mots de passe entre tes PC</b>
+          <p>Sans serveur ni compte : RustFox dépose un fichier chiffré dans un dossier que tu synchronises toi-même (OneDrive, Google Drive, Dropbox, Syncthing, clé USB…). Seule ta phrase secrète peut l'ouvrir.</p>
+          ${st.sync_dir ? `<p>${esc(T("Dossier : {0}", st.sync_dir))}</p><p id="syncst"></p>` : `
+          <div class="form" style="grid-template-columns:2fr 1fr">
+            <label>Dossier synchronisé<input id="syncdir" value="${esc(d.sync.suggested)}"></label>
+            <label>Phrase secrète (8 caractères minimum)<input id="syncpass" type="password" autocomplete="new-password"></label>
+          </div>
+          <p>Utilise la même phrase secrète sur tous tes PC. Elle ne peut pas être récupérée si tu l'oublies.</p>`}</div>
+          ${st.sync_dir ? `<div style="display:flex;flex-direction:column;gap:8px;flex:none"><button class="primary" id="syncnow">Synchroniser</button><button id="syncoff">Désactiver</button></div>` : `<button class="primary" id="syncon">Activer</button>`}</div>
+      </section>
+
+      <section class="card">
+        <h3>Raccourcis clavier</h3>
+        <div class="opt"><div><b>Personnaliser les raccourcis</b><p>Clique sur « Modifier » puis appuie sur la combinaison de touches voulue. Le raccourci d'origine continue de fonctionner.</p>
+          <div id="keys" style="margin-top:8px"></div></div></div>
+      </section>
+
+      <section class="card">
         <h3>Historique et données</h3>
         <div class="opt"><div><b>Historique et favoris</b><p>${esc(T("{0} pages dans l'historique, {1} favoris.", d.counts.history, d.counts.bookmarks))}</p></div>
           <a href="${location.origin}/history"><button>Gérer l'historique</button></a></div>
@@ -545,6 +580,48 @@ async function settings() {
     b.onclick = () => act({ cmd: "allow-remove", value: h }).then(() => { b.remove(); saved(); });
     allow.appendChild(b);
   }
+  $("#scheme").onchange = (e) => act({ cmd: "set-scheme", value: e.target.value }).then(saved);
+  // Synchronisation
+  if ($("#syncon")) $("#syncon").onclick = async () => {
+    const dir = $("#syncdir").value.trim(), pass = $("#syncpass").value;
+    if (pass.length < 8) { $("#syncpass").focus(); $("#syncpass").style.borderColor = "var(--miss, #e66)"; return; }
+    $("#syncon").disabled = true;
+    await act({ cmd: "sync-enable", dir, pass });
+    setTimeout(() => location.reload(), 600);
+  };
+  if ($("#syncnow")) $("#syncnow").onclick = () => act({ cmd: "sync-now" }).then(() => { $("#syncst").textContent = T("Synchronisation…"); });
+  if ($("#syncoff")) confirmButton($("#syncoff"), "Désactiver", async () => { await act({ cmd: "sync-disable" }); location.reload(); });
+  if ($("#syncst")) {
+    const s = d.sync.status, last = st.sync_last ? new Date(st.sync_last * 1000).toLocaleString(LANG, { dateStyle: "medium", timeStyle: "short" }) : "";
+    $("#syncst").textContent = s === "running" ? T("Synchronisation…")
+      : s.startsWith("error:") ? T("Échec : {0}", s.slice(6))
+      : s.startsWith("ok:") ? T("Synchronisé : {0} favoris et {1} mots de passe.", s.split(":")[1], s.split(":")[2]) + (last ? " " + T("Dernière fois : {0}", last) : "")
+      : last ? T("Dernière synchronisation : {0}", last) : "";
+    if (s.startsWith("error:")) $("#syncst").style.color = "var(--miss, #e66)";
+  }
+  // Raccourcis
+  const custom = {};
+  for (const [combo, action] of Object.entries(st.shortcuts)) custom[action] = combo;
+  const pretty = (c) => c.split("+").map(p => ({ ctrl: "Ctrl", alt: "Alt", shift: T("Maj") }[p] || (p.length === 1 ? p.toUpperCase() : p.charAt(0).toUpperCase() + p.slice(1)))).join("+");
+  $("#keys").innerHTML = d.shortcuts.map(([a, label, def]) => `<div class="row"><div class="main"><span class="t">${esc(T(label))}</span></div>
+      <span class="kbd ${custom[a] ? "" : "def"}">${esc(custom[a] ? pretty(custom[a]) : def ? T(def) : "—")}</span>
+      <button class="sm" data-key="${a}">${esc(T("Modifier"))}</button>${custom[a] ? `<button class="sm" data-unkey="${a}" title="${esc(T("Revenir au raccourci d'origine"))}">✕</button>` : ""}</div>`).join("");
+  for (const b of document.querySelectorAll("[data-key]")) b.onclick = () => {
+    b.textContent = T("Appuie sur des touches…"); window.__rfCapture = true;
+    const onKey = (e) => {
+      if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
+      e.preventDefault(); e.stopPropagation();
+      removeEventListener("keydown", onKey, true); window.__rfCapture = false;
+      if (e.key === "Escape") { settings(); return; }
+      const code = e.code || "", k = e.key.toLowerCase();
+      const key = code.startsWith("Key") ? code.slice(3).toLowerCase() : code.startsWith("Digit") ? code.slice(5) : k;
+      const combo = [(e.ctrlKey || e.metaKey) && "ctrl", e.altKey && "alt", e.shiftKey && "shift", key].filter(Boolean).join("+");
+      if (!e.ctrlKey && !e.altKey && !/^f\d+$/.test(key)) { alert(T("Utilise Ctrl ou Alt (ou une touche F1 à F12).")); settings(); return; }
+      act({ cmd: "set-shortcut", action: b.dataset.key, combo }).then(() => settings());
+    };
+    addEventListener("keydown", onKey, true);
+  };
+  for (const b of document.querySelectorAll("[data-unkey]")) b.onclick = () => act({ cmd: "remove-shortcut", action: b.dataset.unkey }).then(() => settings());
   $("#discard").onchange = (e) => act({ cmd: "set-discard", value: +e.target.value }).then(saved);
   $("#tracking").onchange = (e) => act({ cmd: "set-tracking", value: e.target.value }).then(saved);
   $("#doh").onchange = (e) => act({ cmd: "set-doh", value: e.target.value }).then(saved);
@@ -673,8 +750,52 @@ async function tasks() {
   setInterval(() => { if (!document.hidden) tick(); }, 3000);
 }
 
-window.refresh = () => { if (PAGE === "extensions") extensions(); };
-({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks })[PAGE]();
+// ---------- Bienvenue ----------
+async function welcome() {
+  document.title = "Bienvenue dans RustFox";
+  const d = await api("settings"), st = d.settings;
+  const langOpts = [["auto", "Automatique"], ...d.languages];
+  $("#app").innerHTML = `
+    <div class="welcome">
+      <img class="logo-img" src="/logo.png" alt="">
+      <h1>${T("Bienvenue dans {0}", "Rust<span>Fox</span>")}</h1>
+      <p class="lead">Un navigateur léger, rapide et respectueux de ta vie privée.</p>
+      <div class="feats">
+        <div class="feat"><b>🛡 Vie privée</b>Pubs, traqueurs et bandeaux de cookies bloqués, HTTPS et DNS sécurisé activés.</div>
+        <div class="feat"><b>⚡ Léger</b>Les onglets inactifs sont mis en veille puis déchargés pour économiser la mémoire.</div>
+        <div class="feat"><b>🧩 Complet</b>Extensions Chrome, mots de passe, mode lecture, onglets verticaux, écran partagé…</div>
+      </div>
+      <section class="card">
+        <h3>Personnalise RustFox</h3>
+        <div class="opt"><div><b>Langue</b></div>
+          <select id="lang">${langOpts.map(([v, l]) => `<option value="${v}" ${v === st.language ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Thème</b></div>
+          <div class="swatches">${d.themes.map(([id, name]) => `<button class="theme ${id === st.theme ? "on" : ""}" data-theme="${id}" title="${esc(name)}"><span class="pv pv-${id}"><i></i><i></i></span><span>${esc(name)}</span></button>`).join("")}</div></div>
+        <div class="opt"><div><b>Moteur de recherche</b></div>
+          <select id="engine">${d.engines.map(e => `<option value="${e.id}" ${e.id === st.engine ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Onglets verticaux</b><p>Les onglets dans une colonne à gauche.</p></div>
+          <label class="switch"><input type="checkbox" id="vt" ${st.vertical_tabs ? "checked" : ""}><span></span></label></div>
+        ${d.importSources.length ? `<div class="opt"><div><b>Importer depuis ${esc(d.importSources[0][1])}</b><p>Favoris et historique. Tu pourras aussi importer tes mots de passe dans les paramètres.</p><p id="impres"></p></div>
+          <button id="imp">Importer</button></div>` : ""}
+      </section>
+      <button class="primary go" id="go">Commencer</button>
+      <p class="hint" style="margin-top:14px">Tout se règle plus tard dans ⋮ → Paramètres.</p>
+    </div>`;
+  $("#lang").onchange = (e) => act({ cmd: "set-language", value: e.target.value }).then(() => location.reload());
+  $("#engine").onchange = (e) => act({ cmd: "set-engine", value: e.target.value });
+  $("#vt").onchange = (e) => act({ cmd: "set-bool", key: "vertical_tabs", value: e.target.checked });
+  for (const b of document.querySelectorAll("button[data-theme]"))
+    b.onclick = () => act({ cmd: "set-theme", theme: b.dataset.theme, accent: st.accent }).then(() => location.reload());
+  if ($("#imp")) $("#imp").onclick = async () => {
+    $("#imp").disabled = true; $("#impres").textContent = T("Import en cours…");
+    const r = await act({ cmd: "import", source: d.importSources[0][0], bookmarks: true, history: true }).then(r => r.json());
+    $("#impres").textContent = r.ok ? T("Importé : {0} favoris et {1} pages d'historique.", r.bookmarks, r.history) : T("L'import a échoué : {0}", r.error);
+  };
+  $("#go").onclick = () => { location.href = location.origin + "/newtab"; };
+}
+
+window.refresh = () => { if (PAGE === "extensions") extensions(); else if (PAGE === "settings") settings(); };
+({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome })[PAGE]();
 </script>
 </body>
 </html>
