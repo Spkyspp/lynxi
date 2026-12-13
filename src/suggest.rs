@@ -23,7 +23,7 @@ fn agent() -> ureq::Agent {
     #[cfg(windows)]
     let cfg = cfg.tls_config(
         ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
+            .provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build(),
     );
     cfg.build().new_agent()

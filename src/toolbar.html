@@ -306,6 +306,24 @@ tabsEl.addEventListener("mousedown", (e) => {
   send("select:" + t.dataset.id);
   drag = { id: t.dataset.id, x: e.clientX, el: t, moved: false };
 });
+// ----- Aperçu des onglets au survol -----
+let hoverT = 0, hoverId = null, hoverShown = false;
+function endHover() { clearTimeout(hoverT); hoverId = null; if (hoverShown) { hoverShown = false; send("hoverend"); } }
+function hoverOver(e, side) {
+  const t = e.target.closest("[data-id]");
+  if (!t || drag) return;
+  if (t.dataset.id === hoverId) return;
+  hoverId = t.dataset.id; clearTimeout(hoverT);
+  hoverT = setTimeout(() => {
+    const r = t.getBoundingClientRect();
+    send(side ? `hover:${t.dataset.id},${Math.round(r.right + 6)},${Math.round(r.top)},side` : `hover:${t.dataset.id},${Math.round(r.left)},${Math.round(r.bottom + 4)}`);
+    hoverShown = true;
+  }, hoverShown ? 60 : 600);
+}
+tabsEl.addEventListener("mouseover", (e) => { if (e.target.closest(".tab")) hoverOver(e, false); });
+tabsEl.addEventListener("mouseleave", endHover);
+tabsEl.addEventListener("mousedown", endHover, true);
+tabsEl.addEventListener("wheel", endHover, { passive: true });
 tabsEl.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   const g = e.target.closest(".gchip");
@@ -352,7 +370,7 @@ function tabHtml(t, s, g, hidden) {
   const ico = t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>';
   const aud = t.muted ? `<button class="aud muted" title="${esc(T("Réactiver le son"))}">${ICON_MUTED}</button>`
             : t.audible ? `<button class="aud" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>` : "";
-  return `<div class="${cls}" data-id="${t.id}" title="${esc(t.title)}" ${g ? `style="--g:${esc(g.color)}"` : ""}>
+  return `<div class="${cls}" data-id="${t.id}" ${g ? `style="--g:${esc(g.color)}"` : ""}>
       <span class="ico">${ico}</span>
       <span class="ttl" dir="auto">${esc(t.title)}</span>${aud}
       <button class="cls" title="Fermer l'onglet (Ctrl+W)">${ICON_CLOSE}</button>

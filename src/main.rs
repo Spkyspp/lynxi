@@ -222,6 +222,8 @@ pub enum UserEvent {
     #[allow(dead_code)]
     Tasks(Vec<(u32, String, Vec<String>, u64)>), // processus : (pid, type, pages, mémoire)
     Synced(bool, Result<(usize, usize), String>), // synchronisation terminée : (première fois, résultat)
+    #[allow(dead_code)]
+    Thumb(u32, String),          // miniature d'un onglet (data: URL JPEG)
 }
 
 /// Actions qu'on peut associer à un raccourci personnalisé : (action, nom, raccourci par défaut).
@@ -319,6 +321,8 @@ struct Tab {
     audible: bool,
     /// Adresse http d'origine si la page a été passée en HTTPS (pour proposer de revenir en HTTP).
     upgraded: Option<String>,
+    /// Miniature pour l'aperçu au survol (data: URL).
+    thumb: String,
 }
 
 /// Fenêtre + conteneur où sont placées les webviews.
@@ -366,6 +370,10 @@ struct App {
     ticks: u64,
     /// Synchronisation en cours.
     syncing: bool,
+    /// Carte d'aperçu d'un onglet (survol) et l'onglet affiché.
+    hover: Option<WebView>,
+    hover_tab: Option<u32>,
+    hover_pos: (f64, f64),
     /// Autorisation en attente de réponse (identifiant, site, type).
     pending_perm: Option<(u64, String, String)>,
     popup: Option<Popup>,
@@ -621,6 +629,9 @@ fn main() -> wry::Result<()> {
         keys_js: keys_script.clone(),
         ticks: 0,
         syncing: false,
+        hover: None,
+        hover_tab: None,
+        hover_pos: (0.0, 0.0),
         pending_perm: None,
         popup: None,
         popup_closed: (String::new(), Instant::now()),
@@ -756,6 +767,11 @@ fn main() -> wry::Result<()> {
             *control_flow = ControlFlow::Exit;
         }
     });
+}
+
+#[cfg(windows)]
+fn t_view_exists(app: &App, id: u32) -> bool {
+    app.tab(id).map(|t| t.view.is_some()).unwrap_or(false)
 }
 
 /// Supprime les données des sites (cookies, cache, stockage) en gardant le profil Lynxeye.
@@ -939,7 +955,7 @@ impl App {
         self.next_id += 1;
         let tab = Tab {
             id, view: None, icon: String::new(), blocked: 0, title, url, private, zoom: 1.0, loading: false,
-            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, upgraded: None,
+            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, upgraded: None, thumb: String::new(),
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
@@ -1074,6 +1090,10 @@ impl App {
         if self.tab(id).is_none() {
             return;
         }
+        if id != self.active {
+            self.capture_thumb(self.active);
+        }
+        self.hide_hover();
         self.close_popup();
         self.close_suggest();
         self.active = id;
@@ -1680,6 +1700,84 @@ impl App {
         self.open_popup("tabsearch", html, x, TABS_H, 370.0, 460.0);
     }
 
+    /// Miniature de l'onglet (pour l'aperçu au survol). Pas pour les onglets privés.
+    fn capture_thumb(&self, id: u32) {
+        #[cfg(windows)]
+        if let Some(t) = self.tab(id).filter(|t| !t.private) {
+            if let Some(v) = &t.view {
+                let (_, _, w, h) = self.content_box();
+                win::thumbnail(v, id, w, h, self.proxy.clone());
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = id;
+    }
+
+    /// Aperçu d'un onglet survolé : titre, adresse, miniature et mémoire.
+    fn show_hover(&mut self, arg: &str) {
+        let args: Vec<&str> = arg.split(',').collect();
+        let Some(id) = args.first().and_then(|v| v.parse::<u32>().ok()) else { return };
+        if self.popup.is_some() {
+            return;
+        }
+        let Some(t) = self.tab(id) else { return };
+        let title = if t.title.is_empty() { display_url(&t.url) } else { t.title.clone() };
+        let url = if internal_page(&t.url).is_some() { display_url(&t.url) } else { adblock::host_of(&t.url) };
+        let state = if t.view.is_none() {
+            self.tr("Onglet déchargé : il se recharge quand tu cliques dessus.", &[])
+        } else if t.suspended {
+            self.tr("En veille", &[])
+        } else {
+            String::new()
+        };
+        let thumb = if t.id == self.active || t.private { String::new() } else { t.thumb.clone() };
+        let data = json!({ "title": title, "url": url, "thumb": thumb, "state": state });
+        let (x, y) = self.popup_pos(&args);
+        let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+        let x = x.min(size.width - 290.0).max(4.0);
+        if self.hover.is_none() {
+            let p = self.proxy.clone();
+            let html = include_str!("hovercard.html").replace("{{I18N}}", &self.head());
+            let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
+                .with_bounds(rect(x, y, 280.0, 80.0))
+                .with_html(html)
+                .with_transparent(true)
+                .with_focused(false)
+                .with_ipc_handler(move |req| {
+                    let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+                });
+            self.hover = self.host.build(builder).ok();
+            if let Some(h) = &self.hover { let _ = h.set_visible(false); }
+            // La page n'est pas encore prête : on réessaie juste après son chargement.
+            let p = self.proxy.clone();
+            let again = format!("hoverretry:{arg}");
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(250));
+                let _ = p.send_event(UserEvent::Toolbar(again));
+            });
+            self.hover_tab = Some(id);
+            return;
+        }
+        if let Some(h) = &self.hover {
+            self.hover_pos = (x, y);
+            let _ = h.evaluate_script(&format!("show({data})"));
+            let _ = h.set_visible(true);
+        }
+        self.hover_tab = Some(id);
+        #[cfg(windows)]
+        if t_view_exists(self, id) {
+            win::process_infos(&self.toolbar, self.proxy.clone());
+        }
+    }
+
+    fn hide_hover(&mut self) {
+        if self.hover_tab.take().is_some() {
+            if let Some(h) = &self.hover {
+                let _ = h.set_visible(false);
+            }
+        }
+    }
+
     /// Lance une synchronisation en arrière-plan.
     fn start_sync(&mut self, first: bool) {
         if self.syncing {
@@ -2178,6 +2276,9 @@ impl App {
                         }
                     }
                     self.save_session();
+                    if id == self.active {
+                        self.capture_thumb(id);
+                    }
                 }
                 if id == self.active {
                     self.update_title();
@@ -2382,7 +2483,22 @@ impl App {
                 self.sync();
             }
             UserEvent::Tasks(procs) => {
-                self.store.lock().unwrap().tasks = self.tasks_json(procs);
+                let v = self.tasks_json(procs);
+                // Carte de survol ouverte : on y ajoute la mémoire de l'onglet.
+                if let (Some(h), Some(tab)) = (&self.hover, self.hover_tab) {
+                    let mem = v["tabs"].as_array().and_then(|rows| rows.iter().find(|r| r["tab"] == tab)).and_then(|r| r["mem"].as_u64()).unwrap_or(0);
+                    if mem > 0 {
+                        let mb = format!("{} {}", (mem as f64 / 1_048_576.0).round(), self.tr("Mo", &[]));
+                        let text = self.tr("Mémoire utilisée : {0}", &[&mb]);
+                        let _ = h.evaluate_script(&format!("setMem({})", json!(text)));
+                    }
+                }
+                self.store.lock().unwrap().tasks = v;
+            }
+            UserEvent::Thumb(id, data) => {
+                if let Some(t) = self.tab_mut(id) {
+                    t.thumb = data;
+                }
             }
             UserEvent::Audio(id, on) => {
                 if let Some(t) = self.tab_mut(id) { t.audible = on; }
@@ -2401,6 +2517,20 @@ impl App {
             return quit;
         }
         match name {
+            "hover" => self.show_hover(arg),
+            "hoverretry" => {
+                // Toujours sur le même onglet ? On affiche la carte, maintenant prête.
+                let id = arg.split(',').next().and_then(|v| v.parse::<u32>().ok());
+                if id.is_some() && id == self.hover_tab {
+                    self.show_hover(arg);
+                }
+            }
+            "hoverend" => self.hide_hover(),
+            "hoversize" => {
+                if let (Some(h), Ok(hh)) = (&self.hover, arg.parse::<f64>()) {
+                    let _ = h.set_bounds(rect(self.hover_pos.0, self.hover_pos.1, 280.0, hh));
+                }
+            }
             "focused" => {
                 // Clic dans la barre d'outils : la fenêtre d'une extension se ferme.
                 if self.popup.as_ref().map(|p| p.kind == "extpopup").unwrap_or(false) {

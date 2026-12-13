@@ -68,7 +68,7 @@ function render(s) {
   if (drag) return;
   const groups = Object.fromEntries((s.groups || []).map(g => [g.id, g]));
   pinned.innerHTML = s.tabs.filter(t => t.pinned).map(t =>
-    `<div class="pin tab-like ${t.id === s.active ? "active" : ""}" data-id="${t.id}" title="${esc(t.title)}">${icon(t)}</div>`).join("");
+    `<div class="pin tab-like ${t.id === s.active ? "active" : ""}" data-id="${t.id}">${icon(t)}</div>`).join("");
   let html = "", prev = null;
   for (const t of s.tabs.filter(t => !t.pinned)) {
     const g = t.group != null ? groups[t.group] : null;
@@ -77,12 +77,30 @@ function render(s) {
     prev = t.group;
     const hidden = g && g.collapsed && t.id !== s.active;
     const aud = t.muted ? `<button class="aud muted">${ICON_MUTED}</button>` : t.audible ? `<button class="aud">${ICON_AUDIO}</button>` : "";
-    html += `<div class="tab ${t.id === s.active ? "active" : ""} ${t.private ? "private" : ""} ${g ? "grouped" : ""} ${hidden ? "hidden" : ""}" data-id="${t.id}" title="${esc(t.title)}" ${g ? `style="--g:${esc(g.color)}"` : ""}>
+    html += `<div class="tab ${t.id === s.active ? "active" : ""} ${t.private ? "private" : ""} ${g ? "grouped" : ""} ${hidden ? "hidden" : ""}" data-id="${t.id}" ${g ? `style="--g:${esc(g.color)}"` : ""}>
       <span class="ico">${icon(t)}</span><span class="ttl" dir="auto">${t.split ? "◫ " : ""}${esc(t.title)}</span>${aud}<button class="cls">${ICON_CLOSE}</button></div>`;
   }
   list.innerHTML = html;
 }
 document.getElementById("new").onclick = () => send("new");
+// ----- Aperçu des onglets au survol -----
+let hoverT = 0, hoverId = null, hoverShown = false;
+function endHover() { clearTimeout(hoverT); hoverId = null; if (hoverShown) { hoverShown = false; send("hoverend"); } }
+function hoverOver(e, side) {
+  const t = e.target.closest("[data-id]");
+  if (!t || drag) return;
+  if (t.dataset.id === hoverId) return;
+  hoverId = t.dataset.id; clearTimeout(hoverT);
+  hoverT = setTimeout(() => {
+    const r = t.getBoundingClientRect();
+    send(side ? `hover:${t.dataset.id},${Math.round(r.right + 6)},${Math.round(r.top)},side` : `hover:${t.dataset.id},${Math.round(r.left)},${Math.round(r.bottom + 4)}`);
+    hoverShown = true;
+  }, hoverShown ? 60 : 600);
+}
+
+document.body.addEventListener("mouseover", (e) => { if (e.target.closest("[data-id]")) hoverOver(e, true); else if (hoverId) endHover(); });
+document.body.addEventListener("mouseleave", endHover);
+document.body.addEventListener("mousedown", endHover, true);
 document.body.addEventListener("mousedown", (e) => {
   const g = e.target.closest(".ghead");
   if (g && e.button === 0) { send("groupcollapse:" + g.dataset.g); return; }

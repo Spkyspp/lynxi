@@ -675,3 +675,28 @@ pub fn process_memory(pid: u32) -> u64 {
         if ok { c.PrivateUsage as u64 } else { 0 }
     }
 }
+
+/// Miniature de l'onglet (JPEG d'environ 280 px de large), pour l'aperçu au survol.
+pub fn thumbnail(view: &wry::WebView, tab: u32, width: f64, height: f64, proxy: EventLoopProxy<UserEvent>) {
+    let wv = view.webview();
+    let h = (width * 9.0 / 16.0).min(height).max(1.0);
+    let params = serde_json::json!({
+        "format": "jpeg", "quality": 70, "fromSurface": true,
+        "clip": { "x": 0, "y": 0, "width": width.max(1.0), "height": h, "scale": (560.0 / width.max(1.0)).min(1.0) }
+    });
+    unsafe {
+        let _ = wv.CallDevToolsProtocolMethod(
+            &windows_core::HSTRING::from("Page.captureScreenshot"),
+            &windows_core::HSTRING::from(params.to_string()),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
+                if err.is_ok() {
+                    let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                    if let Some(data) = v["data"].as_str().filter(|d| d.len() > 200) {
+                        let _ = proxy.send_event(UserEvent::Thumb(tab, format!("data:image/jpeg;base64,{data}")));
+                    }
+                }
+                Ok(())
+            })),
+        );
+    }
+}
