@@ -1209,6 +1209,7 @@ impl App {
         #[cfg(windows)]
         {
             let _ = win::setup(&view, id, self.proxy.clone(), self.store.clone());
+            win::hide_webview_brand(&view);
             if self.tab(id).map(|t| t.muted).unwrap_or(false) {
                 win::set_muted(&view, true);
             }

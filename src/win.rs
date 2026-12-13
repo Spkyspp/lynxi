@@ -749,6 +749,64 @@ pub fn thumbnail(view: &wry::WebView, tab: u32, width: f64, height: f64, proxy: 
 }
 
 /// Fuseau horaire vu par les pages (onglets « autre pays »).
+/// Retire la marque « Microsoft Edge WebView2 » des Client Hints (sec-ch-ua, navigator.userAgentData).
+/// Google s'en sert pour refuser la connexion (« Ce navigateur n'est peut-être pas sécurisé »).
+/// La chaîne User-Agent reste celle de WebView2 (identique à Edge) ; seule la liste des marques change.
+pub fn hide_webview_brand(view: &wry::WebView) {
+    let wv = view.webview();
+    let wv2 = wv.clone();
+    unsafe {
+        let _ = wv.CallDevToolsProtocolMethod(
+            &windows_core::HSTRING::from("Browser.getVersion"),
+            &windows_core::HSTRING::from("{}"),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
+                if err.is_err() {
+                    return Ok(());
+                }
+                let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                let Some(ua) = v["userAgent"].as_str() else { return Ok(()) };
+                let full = ua
+                    .split("Chrome/")
+                    .nth(1)
+                    .and_then(|r| r.split_whitespace().next())
+                    .unwrap_or("0.0.0.0")
+                    .to_string();
+                let edge = ua
+                    .split("Edg/")
+                    .nth(1)
+                    .and_then(|r| r.split_whitespace().next())
+                    .unwrap_or(&full)
+                    .to_string();
+                let major = |s: &str| s.split('.').next().unwrap_or("0").to_string();
+                let params = serde_json::json!({
+                    "userAgent": ua,
+                    "userAgentMetadata": {
+                        "brands": [
+                            { "brand": "Microsoft Edge", "version": major(&edge) },
+                            { "brand": "Chromium", "version": major(&full) },
+                            { "brand": "Not_A Brand", "version": "24" }
+                        ],
+                        "fullVersionList": [
+                            { "brand": "Microsoft Edge", "version": edge },
+                            { "brand": "Chromium", "version": full },
+                            { "brand": "Not_A Brand", "version": "24.0.0.0" }
+                        ],
+                        "platform": "Windows", "platformVersion": "15.0.0",
+                        "architecture": "x86", "bitness": "64", "model": "",
+                        "mobile": false, "wow64": false
+                    }
+                });
+                let _ = wv2.CallDevToolsProtocolMethod(
+                    &windows_core::HSTRING::from("Emulation.setUserAgentOverride"),
+                    &windows_core::HSTRING::from(params.to_string()),
+                    &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+                );
+                Ok(())
+            })),
+        );
+    }
+}
+
 pub fn set_timezone(view: &wry::WebView, tz: &str) {
     let params = serde_json::json!({ "timezoneId": tz }).to_string();
     unsafe {
