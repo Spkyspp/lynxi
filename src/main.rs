@@ -5,6 +5,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod adblock;
+mod extensions;
 mod i18n;
 mod importer;
 mod pages;
@@ -77,6 +78,7 @@ const KEYS_JS: &str = r#"(() => {
     else if (ctrl && e.shiftKey && k === "b") c = "togglebar";
     else if (ctrl && e.shiftKey && k === "p") { e.preventDefault(); e.stopPropagation(); window.__rfPip && window.__rfPip(); return; }
     else if (ctrl && e.shiftKey && k === "a") c = "tabsearch";
+    else if (e.shiftKey && !ctrl && k === "escape") c = "tasks";
     else if (ctrl && k === "tab") c = e.shiftKey ? "prevtab" : "nexttab";
     else if (ctrl && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k)) c = "tab" + k;
     else if (ctrl && !e.shiftKey && !e.altKey) c = ({ t: "new", w: "close", l: "focusurl", f: "find", d: "star",
@@ -170,7 +172,7 @@ const PW_JS: &str = r#"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tasks", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -195,6 +197,20 @@ pub enum UserEvent {
     Upgrade(u32, String, String), // passage en HTTPS : (onglet, adresse http, adresse https)
     NavDone(u32, bool, bool),    // fin de navigation : (onglet, réussie, annulée)
     Permission(u32, u64, String, String), // un site demande une autorisation : (onglet, id, origine, type)
+    ExtInstalled(String, Result<std::path::PathBuf, String>), // extension téléchargée et décompressée
+    #[allow(dead_code)]
+    ExtAdded(Result<String, String>), // extension chargée par WebView2 (nom ou erreur)
+    #[allow(dead_code)]
+    ExtList(Vec<(String, String, bool)>), // extensions chargées : (id, nom, activée)
+    #[allow(dead_code)]
+    ExtChanged,                  // extension activée, désactivée ou supprimée
+    #[allow(dead_code)]
+    Tasks(Vec<(u32, String, Vec<String>, u64)>), // processus : (pid, type, pages, mémoire)
+}
+
+/// Dossier des extensions décompressées.
+fn extensions_dir() -> std::path::PathBuf {
+    data_dir().join("extensions")
 }
 
 /// Fenêtre surgissante (menu ⋮, menu d'un onglet, recherche d'onglets…).
@@ -373,7 +389,8 @@ fn with_engine_options<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBu
     #[cfg(windows)]
     {
         use wry::WebViewBuilderExtWindows;
-        builder.with_additional_browser_args(args)
+        // Extensions Chrome autorisées (même réglage pour toutes les vues).
+        builder.with_additional_browser_args(args).with_browser_extensions_enabled(true)
     }
     #[cfg(not(windows))]
     {
@@ -566,6 +583,16 @@ fn main() -> wry::Result<()> {
         let st = app.store.lock().unwrap();
         if st.settings.restore_session { st.load_session() } else { Session::default() }
     };
+    #[cfg(windows)]
+    win::list_extensions(&app.toolbar, app.proxy.clone());
+    {
+        // Filet de sécurité : la fenêtre s'affiche même si la barre d'outils tarde à répondre.
+        let p = app.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            let _ = p.send_event(UserEvent::Toolbar("show".into()));
+        });
+    }
     app.groups = session.groups.clone();
     app.next_group = app.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
     if session.tabs.is_empty() {
@@ -1082,6 +1109,7 @@ impl App {
                 "color": GROUP_COLORS.iter().find(|c| c.0 == g.color).map(|c| c.1).unwrap_or("#8e8c86"),
             })).collect::<Vec<_>>(),
             "vertical": st.settings.vertical_tabs,
+            "exts": st.ext_loaded.iter().filter(|e| e.2).count(),
             "maximized": self.host.window.is_maximized(),
             "info": self.info.as_ref().map(|i| json!({
                 "text": i.text,
@@ -1543,6 +1571,97 @@ impl App {
         self.open_popup("tabsearch", html, x, TABS_H, 370.0, 460.0);
     }
 
+    /// Recharge les pages internes ouvertes d'un type donné.
+    fn refresh_pages(&self, page: &str) {
+        for t in &self.tabs {
+            if let (Some(v), Some(p)) = (&t.view, internal_page(&t.url)) {
+                if p == page { let _ = v.evaluate_script("window.refresh && refresh()"); }
+            }
+        }
+    }
+
+    /// Menu du bouton Extensions de la barre d'outils.
+    fn ext_menu(&mut self, arg: &str) {
+        let args: Vec<&str> = std::iter::once("0").chain(arg.split(',')).collect();
+        let loaded = self.store.lock().unwrap().ext_loaded.clone();
+        let mut items = Vec::new();
+        for e in extensions::installed(&extensions_dir(), &self.lang) {
+            if loaded.iter().any(|(id, _, on)| *id == e.id && !on) {
+                continue;
+            }
+            items.push(json!({ "label": e.name, "cmd": format!("extpopup:{}", e.id), "img": e.icon }));
+        }
+        if !items.is_empty() {
+            items.push(json!({ "sep": true }));
+        }
+        items.push(json!({ "label": self.tr("Gérer les extensions", &[]), "cmd": "extensions" }));
+        let (x, y) = self.popup_pos(&args);
+        self.open_ctx("extmenu", json!(items), x - 250.0, y);
+    }
+
+    /// Ouvre la fenêtre d'une extension (sa page « popup ») sous la barre d'outils.
+    fn ext_popup(&mut self, id: &str) {
+        let Some(e) = extensions::installed(&extensions_dir(), &self.lang).into_iter().find(|e| e.id == id) else { return };
+        match (&e.popup, &e.options) {
+            (Some(p), _) => {
+                let url = format!("chrome-extension://{}/{}", e.id, p);
+                let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+                let x = if self.lang == "ar" { 8.0 } else { size.width - 420.0 };
+                self.open_popup_url("extpopup", url, x, TABS_H + NAV_H - 4.0, 400.0, 560.0);
+            }
+            (None, Some(o)) => {
+                let url = format!("chrome-extension://{}/{}", e.id, o);
+                self.open_tab(Some(url), false, Some(self.active));
+            }
+            _ => self.open_internal("extensions"),
+        }
+    }
+
+    /// Fenêtre surgissante qui affiche une adresse (page d'une extension).
+    fn open_popup_url(&mut self, kind: &str, url: String, x: f64, y: f64, w: f64, h: f64) {
+        self.close_popup();
+        let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
+            .with_bounds(rect(x.max(0.0), y, w, h))
+            .with_url(url)
+            .with_focused(true);
+        if let Ok(view) = self.host.build(builder) {
+            let _ = view.focus();
+            self.popup = Some(Popup { kind: kind.to_string(), view, x, y, w });
+        }
+    }
+
+    /// Tableau du gestionnaire des tâches : un rang par onglet, puis les processus de RustFox.
+    fn tasks_json(&self, procs: Vec<(u32, String, Vec<String>, u64)>) -> serde_json::Value {
+        let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+        let mut rows = Vec::new();
+        let mut used = std::collections::HashSet::new();
+        for t in &self.tabs {
+            let title = if t.title.is_empty() { display_url(&t.url) } else { t.title.clone() };
+            let page = t.view.as_ref().and_then(|v| v.url().ok()).unwrap_or_else(|| t.url.clone());
+            let proc = procs.iter().find(|(_, k, urls, _)| k == "renderer" && urls.iter().any(|u| same(u, &page)));
+            if let Some(p) = proc { used.insert(p.0); }
+            rows.push(json!({
+                "tab": t.id, "title": title, "icon": if t.private { String::new() } else { t.icon.clone() },
+                "pid": proc.map(|p| p.0), "mem": proc.map(|p| p.3).unwrap_or(0),
+                "state": if t.view.is_none() { "discarded" } else if t.suspended { "asleep" } else if t.id == self.active { "active" } else { "open" },
+                "audible": t.audible,
+            }));
+        }
+        let mut others = Vec::new();
+        #[cfg(windows)]
+        others.push(json!({ "kind": "app", "pid": std::process::id(), "mem": win::process_memory(std::process::id()) }));
+        for (pid, kind, urls, mem) in &procs {
+            if used.contains(pid) { continue; }
+            let ext = urls.iter().find_map(|u| u.strip_prefix("chrome-extension://").map(|r| r.split('/').next().unwrap_or("").to_string()));
+            let kind = if ext.is_some() { "extension" } else if kind == "renderer" && urls.iter().any(|u| internal_page(u).is_some() || u.starts_with("about:")) { "ui" } else { kind.as_str() };
+            let name = ext.and_then(|id| extensions::installed(&extensions_dir(), &self.lang).into_iter().find(|e| e.id == id).map(|e| e.name));
+            others.push(json!({ "kind": kind, "pid": pid, "mem": mem, "name": name }));
+        }
+        let total: u64 = procs.iter().map(|p| p.3).sum::<u64>()
+            + others.iter().filter(|o| o["kind"] == "app").filter_map(|o| o["mem"].as_u64()).sum::<u64>();
+        json!({ "tabs": rows, "others": others, "total": total, "time": store::now() })
+    }
+
     /// Crée ou supprime la colonne des onglets verticaux selon le réglage.
     fn ensure_sidebar(&mut self) {
         if !self.vertical() {
@@ -1753,6 +1872,21 @@ impl App {
 
     /// Met en veille les onglets cachés depuis trop longtemps.
     fn sleep_tick(&mut self) {
+        // Déchargement complet : la page est fermée et sera rechargée au prochain clic.
+        let discard = self.store.lock().unwrap().settings.discard_minutes;
+        if discard > 0 {
+            let limit = Duration::from_secs(discard as u64 * 60);
+            let split = self.split;
+            for t in &mut self.tabs {
+                let keep = t.id == self.active || t.audible || t.view.is_none()
+                    || split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false);
+                if !keep && t.hidden_since.map(|h| h.elapsed() >= limit).unwrap_or(false) {
+                    t.view = None;
+                    t.suspended = false;
+                    t.loading = false;
+                }
+            }
+        }
         let minutes = self.store.lock().unwrap().settings.sleep_minutes;
         if minutes == 0 {
             return;
@@ -2035,6 +2169,47 @@ impl App {
                     self.select(id);
                 }
             }
+            UserEvent::ExtInstalled(id, res) => {
+                match res {
+                    Ok(path) => {
+                        self.store.lock().unwrap().ext_status = format!("loading:{id}");
+                        #[cfg(windows)]
+                        win::add_extension(&self.toolbar, &path, self.proxy.clone());
+                        #[cfg(not(windows))]
+                        let _ = path;
+                    }
+                    Err(e) => self.store.lock().unwrap().ext_status = format!("error:{e}"),
+                }
+                self.refresh_pages("extensions");
+            }
+            UserEvent::ExtAdded(res) => {
+                self.store.lock().unwrap().ext_status = match res {
+                    Ok(name) => format!("done:{name}"),
+                    Err(e) => format!("error:{e}"),
+                };
+                #[cfg(windows)]
+                win::list_extensions(&self.toolbar, self.proxy.clone());
+                self.refresh_pages("extensions");
+            }
+            UserEvent::ExtChanged => {
+                #[cfg(windows)]
+                win::list_extensions(&self.toolbar, self.proxy.clone());
+            }
+            UserEvent::ExtList(list) => {
+                // Extensions présentes sur le disque mais pas dans le profil (profil effacé) : on les recharge.
+                #[cfg(windows)]
+                for e in extensions::installed(&extensions_dir(), &self.lang) {
+                    if !list.iter().any(|(id, _, _)| *id == e.id) {
+                        win::add_extension(&self.toolbar, &extensions_dir().join(&e.id), self.proxy.clone());
+                    }
+                }
+                self.store.lock().unwrap().ext_loaded = list;
+                self.refresh_pages("extensions");
+                self.sync();
+            }
+            UserEvent::Tasks(procs) => {
+                self.store.lock().unwrap().tasks = self.tasks_json(procs);
+            }
             UserEvent::Audio(id, on) => {
                 if let Some(t) = self.tab_mut(id) { t.audible = on; }
                 self.sync();
@@ -2052,6 +2227,15 @@ impl App {
             return quit;
         }
         match name {
+            "show" => {
+                if !self.host.window.is_visible() {
+                    self.host.window.set_visible(true);
+                }
+            }
+            "exts" => self.ext_menu(arg),
+            "extpopup" => self.ext_popup(arg),
+            "extensions" => self.open_internal("extensions"),
+            "tasks" => self.open_internal("tasks"),
             "ready" => {
                 // La fenêtre n'apparaît qu'une fois la barre d'outils prête (pas de flash blanc).
                 if !self.host.window.is_visible() {
@@ -2277,8 +2461,8 @@ impl App {
 
     /// Actions demandées par la page des téléchargements.
     fn page_action(&mut self, action: &str) {
-        let (cmd, id) = action.split_once(':').unwrap_or((action, "0"));
-        let id: u32 = id.parse().unwrap_or(0);
+        let (cmd, arg) = action.split_once(':').unwrap_or((action, "0"));
+        let (name, id): (&str, u32) = (cmd, arg.parse().unwrap_or(0));
         let any_view = self.tabs.iter().find(|t| !t.private).and_then(|t| t.view.as_ref());
         match cmd {
             #[cfg(windows)]
@@ -2299,6 +2483,64 @@ impl App {
                     if let Some(v) = &t.view {
                         win::apply_autofill(v, false, af);
                     }
+                }
+                return;
+            }
+            "extinstall" => {
+                let id = arg.to_string();
+                self.store.lock().unwrap().ext_status = format!("download:{id}");
+                let p = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = std::fs::create_dir_all(extensions_dir());
+                    #[cfg(windows)]
+                    let res = extensions::install(&id, &extensions_dir());
+                    #[cfg(not(windows))]
+                    let res = Err("les extensions ne sont disponibles que sous Windows".to_string());
+                    let _ = p.send_event(UserEvent::ExtInstalled(id, res));
+                });
+                return;
+            }
+            "extenable" | "extremove" => {
+                let (id, on) = arg.split_once(',').unwrap_or((arg, "0"));
+                #[cfg(windows)]
+                win::change_extension(&self.toolbar, id.to_string(), (name == "extenable").then_some(on == "1"), self.proxy.clone());
+                if name == "extremove" && id.len() == 32 && id.bytes().all(|c| c.is_ascii_lowercase()) {
+                    let _ = std::fs::remove_dir_all(extensions_dir().join(id));
+                    #[cfg(not(windows))]
+                    self.store.lock().unwrap().ext_loaded.retain(|e| e.0 != id);
+                }
+                let _ = on;
+                return;
+            }
+            "extopen" => {
+                // Page de l'extension (popup ou options) dans un nouvel onglet.
+                let (id, which) = arg.split_once(',').unwrap_or((arg, "popup"));
+                if let Some(e) = extensions::installed(&extensions_dir(), &self.lang).into_iter().find(|e| e.id == id) {
+                    let page = if which == "options" { e.options.or(e.popup) } else { e.popup.or(e.options) };
+                    if let Some(p) = page {
+                        self.open_tab(Some(format!("chrome-extension://{id}/{p}")), false, Some(self.active));
+                    }
+                }
+                return;
+            }
+            "tasks" => {
+                #[cfg(windows)]
+                win::process_infos(&self.toolbar, self.proxy.clone());
+                #[cfg(not(windows))]
+                {
+                    let v = self.tasks_json(Vec::new());
+                    self.store.lock().unwrap().tasks = v;
+                }
+                return;
+            }
+            "taskclose" | "taskdiscard" => {
+                if let Ok(id) = arg.parse::<u32>() {
+                    if name == "taskclose" {
+                        self.close_tab(id);
+                    } else if id != self.active {
+                        if let Some(t) = self.tab_mut(id) { t.view = None; t.suspended = false; }
+                    }
+                    self.sync();
                 }
                 return;
             }

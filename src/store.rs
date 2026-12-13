@@ -68,6 +68,8 @@ pub struct Settings {
     pub color_scheme: String,
     /// Forcer le mode sombre sur tous les sites (redémarrage nécessaire).
     pub force_dark: bool,
+    /// Décharger complètement les onglets inactifs après ce nombre de minutes (0 = jamais).
+    pub discard_minutes: u32,
 }
 
 /// Choix de l'utilisateur pour une autorisation d'un site.
@@ -125,6 +127,7 @@ impl Default for Settings {
             site_perms: Vec::new(),
             color_scheme: "auto".into(),
             force_dark: false,
+            discard_minutes: 60,
         }
     }
 }
@@ -199,6 +202,12 @@ pub struct Store {
     privacy_dirty: bool,
     /// Sites pour lesquels l'utilisateur a choisi de continuer en HTTP (jusqu'à la fermeture).
     pub http_ok: HashSet<String>,
+    /// Extensions chargées par WebView2 : (identifiant, nom, activée).
+    pub ext_loaded: Vec<(String, String, bool)>,
+    /// Message d'installation d'une extension en cours ("" si rien).
+    pub ext_status: String,
+    /// Dernier relevé du gestionnaire des tâches.
+    pub tasks: serde_json::Value,
 }
 
 pub fn now() -> u64 {
@@ -240,6 +249,9 @@ impl Store {
             privacy,
             privacy_dirty: false,
             http_ok: HashSet::new(),
+            ext_loaded: Vec::new(),
+            ext_status: String::new(),
+            tasks: serde_json::Value::Null,
             settings: load(&dir.join("settings.json")),
             bookmarks: load(&dir.join("bookmarks.json")),
             history: load(&dir.join("history.json")),

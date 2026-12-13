@@ -100,6 +100,14 @@
   .switch input { opacity: 0; width: 0; height: 0; }
   .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 12px; cursor: pointer; transition: .2s; }
   .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: .2s; }
+  /* Extensions et tâches */
+  .ext img, .task img, .eic { width: 32px; height: 32px; border-radius: 8px; flex: none; object-fit: contain; }
+  .task img, .task .eic { width: 20px; height: 20px; border-radius: 4px; }
+  .eic { background: var(--c4); display: grid; place-items: center; font-weight: 700; }
+  .ext .acts { display: flex; gap: 6px; margin-top: 8px; }
+  .extst { margin-top: 10px; color: var(--acc); } .extst.error { color: var(--miss, #e66); }
+  .task .mem { width: 90px; text-align: end; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .task { gap: 14px; }
   /* Rapport de confidentialité */
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
   .stat { background: var(--c2); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 4px; }
@@ -418,6 +426,10 @@ async function settings() {
         <h3>Performances et mémoire</h3>
         <div class="opt"><div><b>Mettre en veille les onglets inactifs</b><p>Un onglet que tu ne regardes pas est mis en pause pour libérer de la mémoire. Il se réveille dès que tu cliques dessus. Les onglets qui jouent du son ne sont jamais mis en veille.</p></div>
           <select id="sleep">${sleepOpts.map(([v, l]) => `<option value="${v}" ${v === st.sleep_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Décharger les onglets inactifs</b><p>Un onglet que tu n'as pas regardé depuis longtemps est complètement fermé en arrière-plan (0 Mo). Il se recharge quand tu cliques dessus.</p></div>
+          <select id="discard">${[[0, "Jamais"], [30, "Après 30 minutes"], [60, "Après 1 heure"], [180, "Après 3 heures"], [720, "Après 12 heures"]].map(([v, l]) => `<option value="${v}" ${v === st.discard_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>Gestionnaire des tâches</b><p>Mémoire utilisée par chaque onglet, extension et processus.</p></div>
+          <a href="${location.origin}/tasks"><button>Ouvrir</button></a></div>
         <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de RustFox.</p></div>
           ${sw("eco")}</div>
       </section>
@@ -447,6 +459,12 @@ async function settings() {
           ${sw("autofill")}</div>
         <div class="opt"><div><b>Données de formulaires</b><p>Efface les noms, adresses et autres données de formulaires enregistrés.</p></div>
           <button class="danger" id="clearaf">Effacer les formulaires</button></div>
+      </section>
+
+      <section class="card">
+        <h3>Extensions</h3>
+        <div class="opt"><div><b>Extensions Chrome</b><p>Installe des extensions du Chrome Web Store : uBlock Origin Lite, Bitwarden, Dark Reader…</p></div>
+          <a href="${location.origin}/extensions"><button>Gérer les extensions</button></a></div>
       </section>
 
       <section class="card">
@@ -527,6 +545,7 @@ async function settings() {
     b.onclick = () => act({ cmd: "allow-remove", value: h }).then(() => { b.remove(); saved(); });
     allow.appendChild(b);
   }
+  $("#discard").onchange = (e) => act({ cmd: "set-discard", value: +e.target.value }).then(saved);
   $("#tracking").onchange = (e) => act({ cmd: "set-tracking", value: e.target.value }).then(saved);
   $("#doh").onchange = (e) => act({ cmd: "set-doh", value: e.target.value }).then(saved);
   const PERM = { camera: "Caméra", microphone: "Micro", geolocation: "Position", notifications: "Notifications", clipboard: "Presse-papiers",
@@ -573,7 +592,89 @@ async function privacy() {
   confirmButton($("#reset"), "Remettre à zéro", async () => { await act({ cmd: "privacy-reset" }); location.reload(); });
 }
 
-({ newtab, history, bookmarks, downloads, settings, passwords, privacy })[PAGE]();
+// ---------- Extensions ----------
+async function extensions() {
+  document.title = "Extensions";
+  const d = await api("extensions");
+  const st = d.status || "", [stKind, stVal] = [st.split(":")[0], st.slice(st.indexOf(":") + 1)];
+  const busy = stKind === "download" || stKind === "loading";
+  const have = new Set(d.installed.map(i => i.ext.id));
+  $("#app").innerHTML = `
+    <div class="page">
+      <div class="head"><h2>Extensions</h2></div>
+      ${d.supported ? "" : `<p class="card hint">${esc(T("Les extensions ne sont disponibles que sous Windows."))}</p>`}
+      <section class="card">
+        <h3>Ajouter une extension</h3>
+        <div class="opt"><div><b>Depuis le Chrome Web Store</b><p>Colle l'adresse de la page de l'extension sur le Chrome Web Store (ou son identifiant). Les extensions Manifest V3 fonctionnent.</p>
+          <input id="extin" class="search" style="margin:10px 0 0" placeholder="https://chromewebstore.google.com/detail/…" ${busy ? "disabled" : ""}></div>
+          <button class="primary" id="extgo" ${busy ? "disabled" : ""}>Installer</button></div>
+        ${st ? `<p class="extst ${stKind}">${esc(stKind === "download" ? T("Téléchargement de l'extension…") : stKind === "loading" ? T("Installation…") : stKind === "done" ? T("« {0} » est installée.", stVal) : T("L'installation a échoué : {0}", stVal))}</p>` : ""}
+      </section>
+      <section class="card">
+        <h3>Extensions installées</h3>
+        ${d.installed.length ? d.installed.map(({ ext: e, enabled, loaded }) => `
+          <div class="opt ext">
+            ${e.icon ? `<img src="${e.icon}" alt="">` : `<span class="eic">${esc(e.name.charAt(0))}</span>`}
+            <div><b>${esc(e.name)}</b> <span class="hint">${esc(e.version)}</span><p>${esc(e.description)}</p>
+              <p class="acts">${e.popup ? `<button data-open="${e.id}">${esc(T("Ouvrir"))}</button>` : ""}${e.options ? `<button data-options="${e.id}">${esc(T("Options"))}</button>` : ""}<button class="danger" data-remove="${e.id}">${esc(T("Supprimer"))}</button></p></div>
+            <label class="switch"><input type="checkbox" data-ext="${e.id}" ${enabled || !loaded ? "checked" : ""}><span></span></label>
+          </div>`).join("") : `<p class="hint">${esc(T("Aucune extension pour l'instant."))}</p>`}
+      </section>
+      <section class="card">
+        <h3>Suggestions</h3>
+        ${d.suggested.map(([id, n, desc]) => `<div class="opt"><div><b>${esc(n)}</b><p>${esc(T(desc))}</p></div>
+          ${have.has(id) ? `<span class="pill on">${esc(T("Installée"))}</span>` : `<button data-install="${id}" ${busy ? "disabled" : ""}>${esc(T("Installer"))}</button>`}</div>`).join("")}
+      </section>
+      <p class="help">${esc(T("Astuce : le bouton en forme de pièce de puzzle dans la barre d'outils ouvre tes extensions."))}</p>
+    </div>`;
+  const install = (v) => act({ cmd: "ext-install", value: v }).then(r => { if (!r.ok) alert(T("Adresse ou identifiant d'extension introuvable.")); extensions(); });
+  if ($("#extgo")) $("#extgo").onclick = () => install($("#extin").value);
+  for (const b of document.querySelectorAll("[data-install]")) b.onclick = () => install(b.dataset.install);
+  for (const b of document.querySelectorAll("[data-open]")) b.onclick = () => act({ cmd: "ext-open", id: b.dataset.open, which: "popup" });
+  for (const b of document.querySelectorAll("[data-options]")) b.onclick = () => act({ cmd: "ext-open", id: b.dataset.options, which: "options" });
+  for (const b of document.querySelectorAll("[data-remove]")) confirmButton(b, T("Supprimer"), () => act({ cmd: "ext-remove", id: b.dataset.remove }).then(() => setTimeout(extensions, 400)));
+  for (const i of document.querySelectorAll("[data-ext]")) i.onchange = () => act({ cmd: "ext-enable", id: i.dataset.ext, on: i.checked });
+  if (busy) setTimeout(extensions, 1500);
+}
+
+// ---------- Gestionnaire des tâches ----------
+async function tasks() {
+  document.title = "Gestionnaire des tâches";
+  const mb = (b) => b ? (b / 1048576).toLocaleString(LANG, { maximumFractionDigits: b < 104857600 ? 1 : 0 }) + " " + T("Mo") : "—";
+  const KIND = { app: "RustFox (interface)", browser: "Moteur WebView2", gpu: "Processeur graphique (GPU)", utility: "Service (réseau, audio, stockage)",
+    renderer: "Page", ui: "Barre d'outils et menus", extension: "Extension", other: "Autre processus" };
+  const STATE = { active: "Affiché", open: "Ouvert", asleep: "En veille", discarded: "Déchargé" };
+  const draw = (d) => {
+    if (!d || !d.tabs) { $("#app").innerHTML = `<div class="page"><div class="head"><h2>Gestionnaire des tâches</h2></div><p class="empty">${esc(T("Chargement…"))}</p></div>`; return; }
+    $("#app").innerHTML = `
+      <div class="page">
+        <div class="head"><h2>Gestionnaire des tâches</h2><span class="hint">${esc(T("Mémoire totale : {0}", mb(d.total)))}</span></div>
+        <section class="card">
+          <h3>Onglets</h3>
+          ${d.tabs.map(t => `<div class="opt task">
+            ${t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.style.visibility='hidden'">` : `<span class="eic"></span>`}
+            <div><b>${t.audible ? "🔊 " : ""}${esc(t.title)}</b><p>${esc(T(STATE[t.state]))}${t.pid ? " · PID " + t.pid : ""}</p></div>
+            <span class="mem">${t.state === "discarded" ? "0 " + esc(T("Mo")) : mb(t.mem)}</span>
+            ${t.state === "open" || t.state === "asleep" ? `<button data-discard="${t.tab}" title="${esc(T("Libère toute la mémoire de l'onglet. Il se recharge quand tu cliques dessus."))}">${esc(T("Décharger"))}</button>` : `<span style="width:92px"></span>`}
+            <button class="sm" data-close="${t.tab}" title="${esc(T("Fermer l'onglet"))}">✕</button></div>`).join("")}
+        </section>
+        <section class="card">
+          <h3>Processus du navigateur</h3>
+          ${d.others.map(o => `<div class="opt task"><span class="eic"></span><div><b>${esc(o.name || T(KIND[o.kind] || o.kind))}</b><p>PID ${o.pid}</p></div><span class="mem">${mb(o.mem)}</span></div>`).join("")}
+        </section>
+        <p class="help">${esc(T("Les pages d'un même site peuvent partager un processus : leur mémoire est alors comptée une seule fois."))}</p>
+      </div>`;
+    for (const b of document.querySelectorAll("[data-discard]")) b.onclick = () => act({ cmd: "task-discard", tab: +b.dataset.discard }).then(tick);
+    for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => act({ cmd: "task-close", tab: +b.dataset.close }).then(tick);
+  };
+  const tick = async () => { await act({ cmd: "tasks-refresh" }); setTimeout(async () => draw(await api("tasks")), 500); };
+  draw(await api("tasks"));
+  tick();
+  setInterval(() => { if (!document.hidden) tick(); }, 3000);
+}
+
+window.refresh = () => { if (PAGE === "extensions") extensions(); };
+({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks })[PAGE]();
 </script>
 </body>
 </html>

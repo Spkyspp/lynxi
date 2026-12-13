@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "rustfox";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://rustfox.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -98,6 +98,19 @@ pub fn handler(
                     json_resp(json!({ "engine": { "name": e.name, "url": e.search_url }, "bookmarks": bm, "blocked": st.privacy.blocked }))
                 }
                 "history" => json_resp(json!(st.history)),
+                "tasks" => json_resp(st.tasks.clone()),
+                "extensions" => {
+                    let lang = crate::i18n::resolve(&st.settings.language);
+                    let list: Vec<_> = crate::extensions::installed(&crate::extensions_dir(), &lang)
+                        .into_iter()
+                        .map(|e| {
+                            let on = st.ext_loaded.iter().find(|l| l.0 == e.id).map(|l| l.2);
+                            json!({ "ext": e, "loaded": on.is_some(), "enabled": on.unwrap_or(false) })
+                        })
+                        .collect();
+                    let suggested: Vec<_> = crate::extensions::SUGGESTED.iter().map(|(id, n, d)| json!([id, n, d])).collect();
+                    json_resp(json!({ "supported": cfg!(windows), "installed": list, "suggested": suggested, "status": st.ext_status }))
+                }
                 "privacy" => {
                     let mut hosts: Vec<_> = st.privacy.hosts.iter().collect();
                     hosts.sort_by(|a, b| b.1.cmp(a.1));
@@ -232,6 +245,40 @@ pub fn handler(
                             st.set_perm(&s("origin"), &s("kind"), None);
                         }
                         "privacy-reset" => st.reset_privacy(),
+                        "ext-install" => {
+                            let Some(id) = crate::extensions::parse_id(&s("value")) else {
+                                return respond(400, "text/plain", b"identifiant introuvable".to_vec());
+                            };
+                            st.ext_status = format!("download:{id}");
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(format!("extinstall:{id}")));
+                        }
+                        cmd @ ("ext-enable" | "ext-remove" | "ext-open") => {
+                            let id = s("id");
+                            if crate::extensions::parse_id(&id).as_deref() != Some(id.as_str()) {
+                                return respond(400, "text/plain", b"identifiant invalide".to_vec());
+                            }
+                            let action = match cmd {
+                                "ext-enable" => format!("extenable:{id},{}", if a.get("on").and_then(|v| v.as_bool()) == Some(true) { 1 } else { 0 }),
+                                "ext-remove" => format!("extremove:{id}"),
+                                _ => format!("extopen:{id},{}", if s("which") == "options" { "options" } else { "popup" }),
+                            };
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action));
+                        }
+                        cmd @ ("tasks-refresh" | "task-close" | "task-discard") => {
+                            let action = match cmd {
+                                "tasks-refresh" => "tasks:0".to_string(),
+                                "task-close" => format!("taskclose:{}", n("tab")),
+                                _ => format!("taskdiscard:{}", n("tab")),
+                            };
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action));
+                        }
+                        "set-discard" => {
+                            st.settings.discard_minutes = n("value").min(1440) as u32;
+                            st.save_settings();
+                        }
                         "set-sleep" => {
                             st.settings.sleep_minutes = n("value").min(240) as u32;
                             st.save_settings();

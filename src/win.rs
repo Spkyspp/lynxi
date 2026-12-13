@@ -512,3 +512,166 @@ fn save_png(json: &str) -> std::result::Result<String, String> {
     std::fs::write(&path, png).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
 }
+
+// ----- Extensions -----
+
+fn profile7(view: &wry::WebView) -> windows_core::Result<ICoreWebView2Profile7> {
+    unsafe { view.webview().cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile7>() }
+}
+
+/// Charge une extension décompressée dans le profil.
+pub fn add_extension(view: &wry::WebView, path: &std::path::Path, proxy: EventLoopProxy<UserEvent>) {
+    let p = proxy.clone();
+    let res = (|| unsafe {
+        let profile = profile7(view)?;
+        let path = windows_core::HSTRING::from(path.as_os_str());
+        profile.AddBrowserExtension(
+            &path,
+            &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |err, ext| {
+                let msg = match (err, ext) {
+                    (Ok(()), Some(ext)) => Ok(pwstr(|v| ext.Name(v))),
+                    (Err(e), _) => Err(e.message().to_string()),
+                    _ => Err(String::new()),
+                };
+                let _ = p.send_event(UserEvent::ExtAdded(msg));
+                Ok(())
+            })),
+        )
+    })();
+    if let Err(e) = res {
+        let _ = proxy.send_event(UserEvent::ExtAdded(Err(e.message().to_string())));
+    }
+}
+
+/// Liste les extensions chargées : (identifiant, nom, activée).
+pub fn list_extensions(view: &wry::WebView, proxy: EventLoopProxy<UserEvent>) {
+    unsafe {
+        let Ok(profile) = profile7(view) else { return };
+        let _ = profile.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, list| {
+            let mut out = Vec::new();
+            if let Some(list) = list {
+                let mut n = 0u32;
+                list.Count(&mut n)?;
+                for i in 0..n {
+                    let e = list.GetValueAtIndex(i)?;
+                    let mut on = BOOL::default();
+                    let _ = e.IsEnabled(&mut on);
+                    out.push((pwstr(|v| e.Id(v)), pwstr(|v| e.Name(v)), on.as_bool()));
+                }
+            }
+            let _ = proxy.send_event(UserEvent::ExtList(out));
+            Ok(())
+        })));
+    }
+}
+
+/// Active, désactive (Some) ou supprime (None) une extension, puis relance la liste.
+pub fn change_extension(view: &wry::WebView, id: String, enable: Option<bool>, proxy: EventLoopProxy<UserEvent>) {
+    unsafe {
+        let Ok(profile) = profile7(view) else { return };
+        let _ = profile.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |_, list| {
+            let Some(list) = list else { return Ok(()) };
+            let mut n = 0u32;
+            list.Count(&mut n)?;
+            for i in 0..n {
+                let e = list.GetValueAtIndex(i)?;
+                if pwstr(|v| e.Id(v)) != id {
+                    continue;
+                }
+                let p = proxy.clone();
+                match enable {
+                    Some(on) => {
+                        e.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| {
+                            let _ = p.send_event(UserEvent::ExtChanged);
+                            Ok(())
+                        })))?;
+                    }
+                    None => {
+                        e.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(move |_| {
+                            let _ = p.send_event(UserEvent::ExtChanged);
+                            Ok(())
+                        })))?;
+                    }
+                }
+                return Ok(());
+            }
+            let _ = proxy.send_event(UserEvent::ExtChanged);
+            Ok(())
+        })));
+    }
+}
+
+// ----- Gestionnaire des tâches -----
+
+/// Processus de WebView2 : (pid, type, adresses des pages principales, mémoire privée en octets).
+pub fn process_infos(view: &wry::WebView, proxy: EventLoopProxy<UserEvent>) {
+    unsafe {
+        let Ok(env) = view.environment().cast::<ICoreWebView2Environment13>() else { return };
+        let _ = env.GetProcessExtendedInfos(&GetProcessExtendedInfosCompletedHandler::create(Box::new(move |_, list| {
+            let mut out = Vec::new();
+            if let Some(list) = list {
+                let mut n = 0u32;
+                list.Count(&mut n)?;
+                for i in 0..n {
+                    let info = list.GetValueAtIndex(i)?;
+                    let pi = info.ProcessInfo()?;
+                    let mut pid = 0i32;
+                    pi.ProcessId(&mut pid)?;
+                    let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
+                    pi.Kind(&mut kind)?;
+                    let kind = match kind {
+                        COREWEBVIEW2_PROCESS_KIND_BROWSER => "browser",
+                        COREWEBVIEW2_PROCESS_KIND_GPU => "gpu",
+                        COREWEBVIEW2_PROCESS_KIND_RENDERER => "renderer",
+                        COREWEBVIEW2_PROCESS_KIND_UTILITY => "utility",
+                        _ => "other",
+                    };
+                    let mut urls = Vec::new();
+                    if let Ok(frames) = info.AssociatedFrameInfos() {
+                        if let Ok(it) = frames.GetIterator() {
+                            let mut has = BOOL::default();
+                            let _ = it.HasCurrent(&mut has);
+                            while has.as_bool() {
+                                if let Ok(f) = it.GetCurrent() {
+                                    let main = f.cast::<ICoreWebView2FrameInfo2>().ok().map(|f2| {
+                                        let mut k = COREWEBVIEW2_FRAME_KIND::default();
+                                        let _ = f2.FrameKind(&mut k);
+                                        k == COREWEBVIEW2_FRAME_KIND_MAIN_FRAME
+                                    });
+                                    if main != Some(false) {
+                                        urls.push(pwstr(|v| f.Source(v)));
+                                    }
+                                }
+                                if it.MoveNext(&mut has).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    out.push((pid as u32, kind.to_string(), urls, process_memory(pid as u32)));
+                }
+            }
+            let _ = proxy.send_event(UserEvent::Tasks(out));
+            Ok(())
+        })));
+    }
+}
+
+/// Mémoire privée d'un processus, en octets (0 si inconnue).
+pub fn process_memory(pid: u32) -> u64 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
+        let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+        let ok = GetProcessMemoryInfo(
+            h,
+            &mut c as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
+            std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        )
+        .is_ok();
+        let _ = CloseHandle(h);
+        if ok { c.PrivateUsage as u64 } else { 0 }
+    }
+}
