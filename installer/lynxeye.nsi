@@ -128,6 +128,15 @@ Section "$(SecMainName)" SecMain
   SetOutPath "$INSTDIR"
   File "${EXE_DIR}\${EXE}"
   File "WebView2Loader.dll"
+  ; Tor (Tor Project) pour les onglets « dans un autre pays »
+  !ifdef TOR_DIR
+    SetOutPath "$INSTDIR\tor"
+    File /r /x pluggable_transports "${TOR_DIR}\tor\*.*"
+    SetOutPath "$INSTDIR\tor\data"
+    File "${TOR_DIR}\data\geoip"
+    File "${TOR_DIR}\data\geoip6"
+    SetOutPath "$INSTDIR"
+  !endif
   File "..\assets\icon.ico"
   WriteUninstaller "$INSTDIR\Desinstaller.exe"
 

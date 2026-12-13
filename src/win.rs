@@ -749,3 +749,15 @@ pub fn thumbnail(view: &wry::WebView, tab: u32, width: f64, height: f64, proxy: 
         );
     }
 }
+
+/// Fuseau horaire vu par les pages (onglets « autre pays »).
+pub fn set_timezone(view: &wry::WebView, tz: &str) {
+    let params = serde_json::json!({ "timezoneId": tz }).to_string();
+    unsafe {
+        let _ = view.webview().CallDevToolsProtocolMethod(
+            &windows_core::HSTRING::from("Emulation.setTimezoneOverride"),
+            &windows_core::HSTRING::from(params),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+        );
+    }
+}

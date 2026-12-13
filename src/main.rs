@@ -16,6 +16,7 @@ mod store;
 mod suggest;
 mod sync;
 mod theme;
+mod tor;
 #[cfg(windows)]
 mod win;
 
@@ -231,6 +232,7 @@ pub enum UserEvent {
     #[allow(dead_code)]
     Thumb(u32, String),          // miniature d'un onglet (data: URL JPEG)
     Pdf(u32, String),            // un PDF va s'ouvrir : on l'affiche dans le lecteur de Lynxeye
+    Tor(u8, String),             // connexion à Tor : (avancement en %, erreur éventuelle)
 }
 
 /// Actions qu'on peut associer à un raccourci personnalisé : (action, nom, raccourci par défaut).
@@ -332,6 +334,8 @@ struct Tab {
     upgraded: Option<String>,
     /// Miniature pour l'aperçu au survol (data: URL).
     thumb: String,
+    /// Onglet « dans un autre pays » (passe par Tor) : code du pays.
+    country: Option<String>,
 }
 
 /// Fenêtre + conteneur où sont placées les webviews.
@@ -381,6 +385,10 @@ struct App {
     syncing: bool,
     /// Profil ouvert (nom, couleur, nombre de profils).
     profile_state: serde_json::Value,
+    /// Tor (onglets « autre pays ») et son contexte de navigation séparé.
+    tor: Option<tor::Tor>,
+    tor_context: Option<WebContext>,
+    tor_protocol: bool,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
     strip: Option<WebView>,
     panel_views: std::collections::HashMap<u32, WebView>,
@@ -650,6 +658,9 @@ fn main() -> wry::Result<()> {
         ticks: 0,
         syncing: false,
         profile_state: App::read_profile_state(),
+        tor: None,
+        tor_context: None,
+        tor_protocol: false,
         strip: None,
         panel_views: std::collections::HashMap::new(),
         panel_open: None,
@@ -739,6 +750,9 @@ fn main() -> wry::Result<()> {
             app.sleep_tick();
             app.store.lock().unwrap().save_privacy();
             app.ticks += 1;
+            if app.tor.is_some() && !app.tabs.iter().any(|t| t.country.is_some()) {
+                app.tor = None; // arrête Tor
+            }
             if app.ticks % 20 == 0 && !app.store.lock().unwrap().settings.sync_dir.is_empty() {
                 app.start_sync(false);
             }
@@ -773,6 +787,7 @@ fn main() -> wry::Result<()> {
             _ => false,
         };
         if exit {
+            app.tor = None; // arrête Tor
             app.save_session();
             let mut st = app.store.lock().unwrap();
             st.save_history();
@@ -1008,7 +1023,7 @@ impl App {
         self.next_id += 1;
         let tab = Tab {
             id, view: None, icon: String::new(), blocked: 0, title, url, private, zoom: 1.0, loading: false,
-            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, upgraded: None, thumb: String::new(),
+            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, upgraded: None, thumb: String::new(), country: None,
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
@@ -1017,18 +1032,36 @@ impl App {
 
     fn create_view(&mut self, id: u32, target: String, private: bool) -> Option<WebView> {
         let bounds = self.content_rect();
+        // Onglet « autre pays » : contexte séparé qui passe par Tor.
+        let country = self.tab(id).and_then(|t| t.country.clone());
+        let tor_port = if country.is_some() { self.tor.as_ref().map(|t| t.socks_port) } else { None };
+        if country.is_some() && tor_port.is_none() {
+            return None;
+        }
+        if tor_port.is_some() && self.tor_context.is_none() {
+            self.tor_context = Some(WebContext::new(Some(data_dir().join("tor-web"))));
+        }
+        let args = match tor_port {
+            Some(p) => tor::engine_args(&self.engine_args, p),
+            None => self.engine_args.clone(),
+        };
 
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
-        let register_protocol =
-            cfg!(windows) || private || !self.context.is_custom_protocol_registered(pages::SCHEME);
+        let register_protocol = if tor_port.is_some() {
+            cfg!(windows) || !std::mem::replace(&mut self.tor_protocol, true)
+        } else {
+            cfg!(windows) || private || !self.context.is_custom_protocol_registered(pages::SCHEME)
+        };
 
         // Sous Linux, un onglet privé utilise son propre contexte éphémère.
-        let base = if cfg!(target_os = "linux") && private {
+        let base = if let (Some(_), Some(ctx)) = (tor_port, self.tor_context.as_mut()) {
+            WebViewBuilder::new_with_web_context(ctx)
+        } else if cfg!(target_os = "linux") && private {
             WebViewBuilder::new()
         } else {
             WebViewBuilder::new_with_web_context(&mut self.context)
         };
-        let mut builder = with_engine_options(base, &self.engine_args)
+        let mut builder = with_engine_options(base, &args)
             .with_bounds(bounds)
             .with_url(&target)
             .with_visible(false)
@@ -1148,6 +1181,10 @@ impl App {
                 });
         }
 
+        #[cfg(not(windows))]
+        if let Some(p) = tor_port {
+            builder = builder.with_proxy_config(wry::ProxyConfig::Socks5(wry::ProxyEndpoint { host: "127.0.0.1".into(), port: p.to_string() }));
+        }
         let view = match self.host.build(builder) {
             Ok(v) => v,
             Err(e) => {
@@ -1161,6 +1198,10 @@ impl App {
             let _ = win::setup(&view, id, self.proxy.clone(), self.store.clone());
             if self.tab(id).map(|t| t.muted).unwrap_or(false) {
                 win::set_muted(&view, true);
+            }
+            // Autre pays : l'heure du pays choisi, pour que les sites ne voient pas de décalage.
+            if let Some(c) = country.as_deref().and_then(tor::country) {
+                win::set_timezone(&view, c.2);
             }
         }
         Some(view)
@@ -1309,13 +1350,16 @@ impl App {
                     t.title.clone()
                 } else if internal_page(&t.url) == Some("newtab") || t.url.is_empty() {
                     "Nouvel onglet".into()
+                } else if internal_page(&t.url) == Some("country") {
+                    "Autre pays".into()
                 } else {
                     display_url(&t.url)
                 };
                 let icon = if t.private { String::new() } else { t.icon.clone() };
-                json!({ "id": t.id, "title": title, "private": t.private, "loading": t.loading, "icon": icon,
+                json!({ "id": t.id, "title": title, "private": t.private && t.country.is_none(), "loading": t.loading, "icon": icon,
                         "pinned": t.pinned, "group": t.group, "muted": t.muted, "audible": t.audible,
-                        "split": self.split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false) })
+                        "split": self.split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false),
+                        "country": t.country.as_deref().and_then(tor::country).map(|c| c.3) })
             })
             .collect();
         let cur = self.current();
@@ -1331,7 +1375,8 @@ impl App {
             "star": web && st.is_bookmarked(&url),
             "reading": web && st.in_reading(&url),
             "zoom": cur.map(|t| t.zoom).unwrap_or(1.0),
-            "private": cur.map(|t| t.private).unwrap_or(false),
+            "private": cur.map(|t| t.private && t.country.is_none()).unwrap_or(false),
+            "country": cur.and_then(|t| t.country.as_deref()).and_then(tor::country).map(|c| json!({ "code": c.0, "name": i18n::tr(&self.lang, c.1, &[]), "flag": c.3 })),
             "loading": cur.map(|t| t.loading).unwrap_or(false),
             "engine": st.settings.engine,
             "find": self.find_open,
@@ -1817,6 +1862,93 @@ impl App {
             self.border() + 6.0
         };
         self.open_popup("tabsearch", html, x, TABS_H, 370.0, 460.0);
+    }
+
+    /// État de Tor pour la page « autre pays ».
+    fn tor_status(&self, err: &str) -> serde_json::Value {
+        let country = self.tor.as_ref().map(|t| t.country.clone()).unwrap_or_default();
+        json!({
+            "available": tor::available(),
+            "running": self.tor.is_some(),
+            "progress": self.tor.as_ref().map(|t| t.progress).unwrap_or(0),
+            "country": country,
+            "error": err,
+            "countries": tor::COUNTRIES.iter().map(|c| json!([c.0, i18n::tr(&self.lang, c.1, &[]), c.3])).collect::<Vec<_>>(),
+        })
+    }
+
+    fn refresh_country_pages(&self) {
+        for t in self.tabs.iter().filter(|t| t.country.is_some()) {
+            if let (Some(v), Some("country")) = (&t.view, internal_page(&t.url)) {
+                let _ = v.evaluate_script("window.refresh && refresh()");
+            }
+        }
+    }
+
+    /// Choix du pays (menu ⋮ ou bouton du pays dans la barre d'adresse).
+    fn country_menu(&mut self, cmd: &str, arg: &str) {
+        let args: Vec<&str> = std::iter::once("0").chain(arg.split(',')).collect();
+        let current = self.current().and_then(|t| t.country.clone());
+        let items: Vec<_> = tor::COUNTRIES.iter().map(|c| {
+            let name = i18n::tr(&self.lang, c.1, &[]);
+            let mark = if current.as_deref() == Some(c.0) { " ✓" } else { "" };
+            json!({ "label": format!("{} {name}{mark}", c.3), "cmd": format!("{cmd}:{}", c.0) })
+        }).collect();
+        let (x, y) = if arg.is_empty() {
+            let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+            (self.menu_x(size.width), TABS_H + NAV_H - 4.0)
+        } else {
+            self.popup_pos(&args)
+        };
+        self.open_ctx("country", json!(items), x, y);
+    }
+
+    /// Ouvre un onglet qui passe par Tor, avec une sortie dans le pays choisi.
+    fn open_country_tab(&mut self, cc: &str) {
+        if tor::country(cc).is_none() {
+            return;
+        }
+        if !tor::available() {
+            let text = self.tr("Tor est introuvable. Réinstalle Lynxeye pour utiliser les onglets dans un autre pays.", &[]);
+            self.show_info(text, vec![], Some(8));
+            return;
+        }
+        self.ensure_tor(cc);
+        let id = self.add_tab(internal_url("country"), String::new(), true, Some(self.active));
+        if let Some(t) = self.tab_mut(id) {
+            t.country = Some(cc.to_string());
+        }
+        self.select(id);
+    }
+
+    /// Lance Tor (ou change son pays de sortie).
+    fn ensure_tor(&mut self, cc: &str) {
+        match &mut self.tor {
+            Some(t) if t.country == cc => {}
+            Some(t) => {
+                t.set_country(cc);
+                // Les onglets déjà ouverts passent aussi par le nouveau pays.
+                for tab in self.tabs.iter_mut().filter(|t| t.country.is_some()) {
+                    tab.country = Some(cc.to_string());
+                    if let Some(v) = &tab.view {
+                        #[cfg(windows)]
+                        if let Some(c) = tor::country(cc) { win::set_timezone(v, c.2); }
+                        let _ = v.reload();
+                    }
+                }
+            }
+            None => match tor::Tor::start(cc, data_dir().join("tor"), self.proxy.clone()) {
+                Ok(t) => self.tor = Some(t),
+                Err(e) => {
+                    let text = self.tr("Impossible de lancer Tor : {0}", &[&e]);
+                    self.show_info(text, vec![], Some(8));
+                }
+            },
+        }
+        let status = self.tor_status("");
+        self.store.lock().unwrap().tor_status = status;
+        self.refresh_country_pages();
+        self.sync();
     }
 
     /// Crée la barre du panneau latéral si elle est activée.
@@ -2779,6 +2911,20 @@ impl App {
                     if let Some(v) = &t.view { let _ = v.load_url(&viewer); }
                 }
             }
+            UserEvent::Tor(progress, err) => {
+                let stopped = err == "stopped";
+                if let Some(t) = &mut self.tor {
+                    if !stopped && err.is_empty() {
+                        t.progress = progress;
+                    }
+                }
+                if stopped {
+                    self.tor = None;
+                }
+                let status = self.tor_status(if stopped { "stopped" } else { &err });
+                self.store.lock().unwrap().tor_status = status;
+                self.refresh_country_pages();
+            }
             UserEvent::Thumb(id, data) => {
                 if let Some(t) = self.tab_mut(id) {
                     t.thumb = data;
@@ -2804,6 +2950,14 @@ impl App {
             return false;
         }
         match name {
+            "countrytab" if arg.is_empty() => self.country_menu("countrytab", ""),
+            "countrytab" => self.open_country_tab(arg),
+            "countrypick" => self.country_menu("setcountry", arg),
+            "setcountry" => {
+                if tor::country(arg).is_some() {
+                    self.ensure_tor(arg);
+                }
+            }
             "hover" => self.show_hover(arg),
             "hoverretry" => {
                 // Toujours sur le même onglet ? On affiche la carte, maintenant prête.
@@ -3058,6 +3212,11 @@ impl App {
                 self.profile_state = App::read_profile_state();
                 self.update_title();
                 self.sync();
+            }
+            "torcountry" => {
+                if tor::country(arg).is_some() {
+                    self.ensure_tor(arg);
+                }
             }
             "readingopen" => {
                 // Ouvre un article de la liste dans un nouvel onglet et le marque comme lu.

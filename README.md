@@ -18,6 +18,7 @@
 - **Mute a tab** (🔊 icon or right-click), **vertical tabs** (option), **split view** (two tabs side by side)
 - **Side panel**: keep sites open next to the page (ChatGPT, Discord, Spotify, WhatsApp… or any site)
 - **Reading list**: save articles for later, available in the side panel
+- **Tab in another country**: browse as if you were in the United States, the UK, Japan… to watch videos and sites blocked where you live. These tabs go through the [Tor](https://www.torproject.org) network (bundled with the installer), with the matching time zone, and keep nothing when closed
 - **Profiles** (personal / work…): each one has its own bookmarks, history, passwords, cookies and extensions, in its own window
 - **PDF viewer with annotations** (Mozilla [PDF.js](https://github.com/mozilla/pdf.js), Apache-2.0): highlight, write, draw, add images, sign and save
 - **Picture-in-picture** (`Ctrl+Shift+P`), **page translation** (Google Translate, on demand)
@@ -91,6 +92,7 @@ src/                 the browser (wry + tao)
   sync.rs            encrypted folder sync (AES-256-GCM + PBKDF2)
   profiles.rs        profiles (one data folder and one window per profile)
   pdfviewer.rs       PDF viewer (PDF.js served from the executable)
+  tor.rs             "tab in another country" (Tor with a chosen exit country)
   theme.rs           color themes
   i18n.rs, i18n.json translations
   reader.js          reader view (with vendor/Readability.js)
@@ -128,4 +130,5 @@ translation, edit `i18n/translations.py` (or `i18n/extra.py`, `i18n/v07.py`) and
 - An experimental Servo engine version is kept in the `servo-experimental` branch.
 - Block list: StevenBlack/hosts (MIT).
 - PDF viewer: Mozilla PDF.js (Apache-2.0), packaged in `assets/pdfjs.zip`.
+- Tor (BSD-3-Clause, The Tor Project) is downloaded from torproject.org during the build and shipped with the installer.
 - `installer/WebView2Loader.dll` is redistributed from the Microsoft WebView2 SDK.

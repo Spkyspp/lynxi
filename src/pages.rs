@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "lynxeye";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles", "country"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://lynxeye.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -41,7 +41,7 @@ pub fn internal_page(url: &str) -> Option<&str> {
 /// Adresse affichée dans la barre : « lynxeye://history », vide pour le nouvel onglet.
 pub fn display_url(url: &str) -> String {
     match internal_page(url) {
-        Some("newtab") => String::new(),
+        Some("newtab") | Some("country") => String::new(),
         // Lecteur PDF : on affiche l'adresse du document.
         Some("pdf") => crate::pdfviewer::original(url).unwrap_or_default(),
         Some(p) => format!("{SCHEME}://{p}"),
@@ -124,6 +124,12 @@ pub fn handler(
                 "history" => json_resp(json!(st.history)),
                 "tasks" => json_resp(st.tasks.clone()),
                 "reading" => json_resp(json!(st.reading)),
+                "tor" => {
+                    let e = ENGINES.iter().find(|e| e.id == st.settings.engine).unwrap_or(&ENGINES[0]);
+                    let mut v = st.tor_status.clone();
+                    v["engine"] = json!({ "name": e.name, "url": e.search_url });
+                    json_resp(v)
+                }
                 "profiles" => json_resp(json!({
                     "list": crate::profiles::list(&crate::base_dir()),
                     "current": crate::profiles::current(),
@@ -283,6 +289,11 @@ pub fn handler(
                         "reading-read" => st.set_read(&s("url"), a.get("read").and_then(|v| v.as_bool()).unwrap_or(true)),
                         "reading-remove" => st.remove_reading(&s("url")),
                         "reading-clear-read" => st.clear_read(),
+                        "tor-country" => {
+                            let cc = s("value");
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(format!("torcountry:{cc}")));
+                        }
                         "profile-create" => {
                             let p = crate::profiles::create(&crate::base_dir(), &s("name"), &s("color"));
                             if a.get("open").and_then(|v| v.as_bool()) == Some(true) {

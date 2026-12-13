@@ -16,12 +16,27 @@ jobs:
         run: cargo build --release --locked
       - name: Tests
         run: cargo test --release --locked
+      - name: Download Tor (official Tor Expert Bundle)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $info = Invoke-RestMethod "https://aus1.torproject.org/torbrowser/update_3/release/downloads.json"
+          $v = $info.version
+          Write-Host "Tor Browser version: $v"
+          $name = "tor-expert-bundle-windows-x86_64-$v.tar.gz"
+          $urls = @("https://dist.torproject.org/torbrowser/$v/$name", "https://archive.torproject.org/tor-package-archive/torbrowser/$v/$name")
+          foreach ($u in $urls) { try { Invoke-WebRequest $u -OutFile tor.tar.gz; break } catch { Write-Host "failed: $u" } }
+          New-Item -ItemType Directory -Force torbundle | Out-Null
+          tar -xzf tor.tar.gz -C torbundle
+          Get-ChildItem -Recurse torbundle -Depth 1 | Select-Object -ExpandProperty FullName
+          & torbundle\tor\tor.exe --version
+          if (!(Test-Path torbundle\data\geoip)) { throw "geoip missing" }
       - name: Build installer
         shell: pwsh
         run: |
           $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
-          & $nsis /V2 "/DEXE_DIR=..\target\release" installer\lynxeye.nsi
+          & $nsis /V2 "/DEXE_DIR=..\target\release" "/DTOR_DIR=..\torbundle" installer\lynxeye.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

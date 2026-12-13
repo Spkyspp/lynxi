@@ -274,6 +274,8 @@ pub struct Store {
     pub reading: Vec<ReadingItem>,
     /// Clé qui autorise le lecteur PDF à télécharger un document (change à chaque lancement).
     pub pdf_key: String,
+    /// État de Tor (onglets « autre pays »).
+    pub tor_status: serde_json::Value,
 }
 
 pub fn now() -> u64 {
@@ -321,6 +323,7 @@ impl Store {
             removed_bookmarks: load(&dir.join("bookmarks-removed.json")),
             sync_status: String::new(),
             reading: load(&dir.join("reading.json")),
+            tor_status: serde_json::Value::Null,
             pdf_key: {
                 let mut b = [0u8; 16];
                 let _ = getrandom::getrandom(&mut b);
