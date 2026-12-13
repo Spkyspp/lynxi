@@ -32,6 +32,9 @@ pub fn internal_page(url: &str) -> Option<&str> {
         .or_else(|| url.strip_prefix("http://rustfox.localhost/"))
         .or_else(|| url.strip_prefix("rustfox://localhost/"))?;
     let page = rest.split(['?', '#']).next().unwrap_or("");
+    if page.starts_with("pdfjs/") {
+        return Some("pdf");
+    }
     PAGES.iter().find(|p| **p == page).copied()
 }
 
@@ -39,13 +42,15 @@ pub fn internal_page(url: &str) -> Option<&str> {
 pub fn display_url(url: &str) -> String {
     match internal_page(url) {
         Some("newtab") => String::new(),
+        // Lecteur PDF : on affiche l'adresse du document.
+        Some("pdf") => crate::pdfviewer::original(url).unwrap_or_default(),
         Some(p) => format!("{SCHEME}://{p}"),
         None if url == "about:blank" => String::new(),
         None => url.to_string(),
     }
 }
 
-type Resp = Response<Cow<'static, [u8]>>;
+pub type Resp = Response<Cow<'static, [u8]>>;
 
 /// Décodage des %XX d'une adresse.
 fn percent_decode(s: &str) -> String {
@@ -75,7 +80,7 @@ fn suggested_sync_dir() -> String {
     base.map(|b| b.join("Lynxeye Sync").display().to_string()).unwrap_or_default()
 }
 
-fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
+pub fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
     Response::builder()
         .status(status)
         .header(CONTENT_TYPE, mime)
@@ -97,6 +102,13 @@ pub fn handler(
     move |_id, req| {
         let path = req.uri().path().trim_start_matches('/').to_string();
 
+        // Fichiers du lecteur PDF (PDF.js).
+        if let Some(f) = path.strip_prefix("pdfjs/") {
+            return match crate::pdfviewer::file(f) {
+                Some(data) => respond(200, crate::pdfviewer::mime(f), data),
+                None => respond(404, "text/plain", b"introuvable".to_vec()),
+            };
+        }
         if let Some(api) = path.strip_prefix("api/") {
             let ok = req.headers().get("x-token").and_then(|v| v.to_str().ok()) == Some(token.as_str());
             if !ok {
@@ -400,6 +412,8 @@ pub fn handler(
                                 "gpc" => st.settings.gpc = v,
                                 "clear_on_exit" => st.settings.clear_on_exit = v,
                                 "force_dark" => st.settings.force_dark = v,
+                                "pdf_viewer" => st.settings.pdf_viewer = v,
+                                "panel_bar" => st.settings.panel_bar = v,
                                 "adblock" => st.settings.adblock = v,
                                 "passwords" => st.settings.passwords = v,
                                 "autofill" => st.settings.autofill = v,

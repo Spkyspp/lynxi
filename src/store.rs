@@ -86,6 +86,8 @@ pub struct Settings {
     pub panels: Vec<PanelSite>,
     /// Largeur du panneau ouvert.
     pub panel_width: f64,
+    /// Ouvrir les PDF dans le lecteur de Lynxeye (avec annotations).
+    pub pdf_viewer: bool,
 }
 
 /// Site gardé dans le panneau latéral (Discord, Spotify…).
@@ -171,6 +173,7 @@ impl Default for Settings {
             .map(|(i, (u, t))| PanelSite { id: i as u32 + 1, url: u.to_string(), title: t.to_string(), icon: String::new() })
             .collect(),
             panel_width: 420.0,
+            pdf_viewer: true,
         }
     }
 }
@@ -269,6 +272,8 @@ pub struct Store {
     pub sync_status: String,
     /// Liste de lecture.
     pub reading: Vec<ReadingItem>,
+    /// Clé qui autorise le lecteur PDF à télécharger un document (change à chaque lancement).
+    pub pdf_key: String,
 }
 
 pub fn now() -> u64 {
@@ -316,6 +321,11 @@ impl Store {
             removed_bookmarks: load(&dir.join("bookmarks-removed.json")),
             sync_status: String::new(),
             reading: load(&dir.join("reading.json")),
+            pdf_key: {
+                let mut b = [0u8; 16];
+                let _ = getrandom::getrandom(&mut b);
+                b.iter().map(|x| format!("{x:02x}")).collect()
+            },
             settings: load(&dir.join("settings.json")),
             bookmarks: load(&dir.join("bookmarks.json")),
             history: load(&dir.join("history.json")),

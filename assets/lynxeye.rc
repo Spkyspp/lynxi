@@ -1,7 +1,7 @@
 1 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 0,7,0,0
-PRODUCTVERSION 0,7,0,0
+FILEVERSION 0,8,0,0
+PRODUCTVERSION 0,8,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -9,8 +9,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Lynxeye"
       VALUE "ProductName", "Lynxeye"
-      VALUE "FileVersion", "0.7.0"
-      VALUE "ProductVersion", "0.7.0"
+      VALUE "FileVersion", "0.8.0"
+      VALUE "ProductVersion", "0.8.0"
       VALUE "OriginalFilename", "lynxeye.exe"
     END
   END

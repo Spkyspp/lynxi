@@ -24,6 +24,54 @@ thread_local! {
 }
 static NEXT_PERM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// PDF dont l'adresse ne finit pas par .pdf : repéré par son type (application/pdf)
+/// et ouvert dans le lecteur de Lynxeye.
+fn setup_pdf(
+    view: &wry::WebView,
+    tab: u32,
+    proxy: EventLoopProxy<UserEvent>,
+    store: Arc<Mutex<Store>>,
+) -> windows_core::Result<()> {
+    let wv = view.webview();
+    // Adresse de la navigation en cours (page principale).
+    let nav = Rc::new(RefCell::new(String::new()));
+    let mut t1 = 0i64;
+    let mut t2 = 0i64;
+    unsafe {
+        let n = nav.clone();
+        wv.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    *n.borrow_mut() = pwstr(|u| args.Uri(u));
+                }
+                Ok(())
+            })),
+            &mut t1,
+        )?;
+        let Ok(wv2) = wv.cast::<ICoreWebView2_2>() else { return Ok(()) };
+        wv2.add_WebResourceResponseReceived(
+            &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let uri = pwstr(|u| args.Request()?.Uri(u));
+                if uri.is_empty() || *nav.borrow() != uri || !uri.starts_with("http") {
+                    return Ok(());
+                }
+                let headers = args.Response()?.Headers()?;
+                let header = |name: &str| pwstr(|v| headers.GetHeader(&windows_core::HSTRING::from(name), v)).to_ascii_lowercase();
+                let pdf = header("content-type").starts_with("application/pdf");
+                let attachment = header("content-disposition").starts_with("attachment");
+                if pdf && !attachment && store.lock().unwrap().settings.pdf_viewer {
+                    nav.borrow_mut().clear();
+                    let _ = proxy.send_event(UserEvent::Pdf(tab, uri));
+                }
+                Ok(())
+            })),
+            &mut t2,
+        )?;
+    }
+    Ok(())
+}
+
 /// Réglages communs au profil : protection contre le pistage et thème des sites.
 pub fn apply_profile(view: &wry::WebView, tracking: &str, scheme: &str) {
     unsafe {
@@ -204,6 +252,7 @@ pub fn setup(
             &mut tn,
         )?;
 
+        setup_pdf(view, tab, proxy.clone(), store.clone())?;
         setup_permissions(view, tab, proxy.clone(), store.clone())?;
         setup_adblock(view, tab, proxy.clone(), store.clone())?;
 

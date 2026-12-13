@@ -10,6 +10,7 @@ mod i18n;
 mod importer;
 mod pages;
 mod passwords;
+mod pdfviewer;
 mod profiles;
 mod store;
 mod suggest;
@@ -229,6 +230,7 @@ pub enum UserEvent {
     Synced(bool, Result<(usize, usize), String>), // synchronisation terminée : (première fois, résultat)
     #[allow(dead_code)]
     Thumb(u32, String),          // miniature d'un onglet (data: URL JPEG)
+    Pdf(u32, String),            // un PDF va s'ouvrir : on l'affiche dans le lecteur de Lynxeye
 }
 
 /// Actions qu'on peut associer à un raccourci personnalisé : (action, nom, raccourci par défaut).
@@ -719,7 +721,7 @@ fn main() -> wry::Result<()> {
     } else {
         for t in &session.tabs {
             // Pages internes enregistrées sous l'ancien nom (rustfox://…) : nouvelle adresse.
-            let url = internal_page(&t.url).map(internal_url).unwrap_or_else(|| t.url.clone());
+            let url = t.url.replace("http://rustfox.localhost/", &internal_url("")).replace("rustfox://localhost/", &internal_url(""));
             let id = app.add_tab(url, t.title.clone(), false, None);
             if let Some(tab) = app.tab_mut(id) {
                 tab.pinned = t.pinned;
@@ -1038,6 +1040,11 @@ impl App {
             .with_navigation_handler({
                 let (st, px) = (self.store.clone(), self.proxy.clone());
                 move |url| {
+                    // PDF : lecteur de Lynxeye (avec annotations).
+                    if pdfviewer::looks_like_pdf(&url) && st.lock().unwrap().settings.pdf_viewer {
+                        let _ = px.send_event(UserEvent::Pdf(id, url.clone()));
+                        return false;
+                    }
                     // Mode HTTPS uniquement : http:// devient https:// (sauf adresses locales et exceptions).
                     if let Some(rest) = url.strip_prefix("http://") {
                         if !is_local_host(&url) {
@@ -1086,10 +1093,32 @@ impl App {
             });
 
         if register_protocol {
-            builder = builder.with_custom_protocol(
-                pages::SCHEME.into(),
-                pages::handler(self.store.clone(), self.vault.clone(), self.token.clone(), self.shared_proxy.clone()),
-            );
+            let sync = pages::handler(self.store.clone(), self.vault.clone(), self.token.clone(), self.shared_proxy.clone());
+            let st = self.store.clone();
+            builder = builder.with_asynchronous_custom_protocol(pages::SCHEME.into(), move |wid, req, responder| {
+                if req.uri().path() == "/pdf-file" {
+                    // Le PDF est téléchargé en arrière-plan : la fenêtre reste fluide.
+                    let (key, url) = pdfviewer::request_params(&req.uri().to_string());
+                    let ok = !key.is_empty() && key == st.lock().unwrap().pdf_key;
+                    std::thread::spawn(move || {
+                        let resp = match (ok, pdfviewer::fetch(&url)) {
+                            (false, _) => pages::respond(403, "text/plain", b"interdit".to_vec()),
+                            (true, Ok(data)) => {
+                                let mut r = pages::respond(200, "application/pdf", data);
+                                let name = pdfviewer::file_name(&url).replace('"', "");
+                                if let Ok(v) = format!("inline; filename=\"{name}\"").parse() {
+                                    r.headers_mut().insert("content-disposition", v);
+                                }
+                                r
+                            }
+                            (true, Err(e)) => pages::respond(502, "text/plain", e.into_bytes()),
+                        };
+                        responder.respond(resp);
+                    });
+                } else {
+                    responder.respond(sync(wid, req));
+                }
+            });
         }
 
         // Hors Windows : téléchargements sans progression détaillée.
@@ -2740,6 +2769,15 @@ impl App {
                     }
                 }
                 self.store.lock().unwrap().tasks = v;
+            }
+            UserEvent::Pdf(id, url) => {
+                let viewer = pdfviewer::viewer_url(&url, &self.store.lock().unwrap().pdf_key);
+                if id >= PANEL_BASE {
+                    if let Some(v) = self.panel_views.get(&(id - PANEL_BASE)) { let _ = v.load_url(&viewer); }
+                } else if let Some(t) = self.tab_mut(id) {
+                    t.url = viewer.clone();
+                    if let Some(v) = &t.view { let _ = v.load_url(&viewer); }
+                }
             }
             UserEvent::Thumb(id, data) => {
                 if let Some(t) = self.tab_mut(id) {

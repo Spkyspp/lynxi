@@ -444,6 +444,10 @@ async function settings() {
           <select id="scheme">${[["auto", "Comme Windows"], ["dark", "Sombre"], ["light", "Clair"]].map(([v, l]) => `<option value="${v}" ${v === st.color_scheme ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Forcer le mode sombre sur tous les sites</b><p>Assombrit aussi les sites qui n'ont pas de mode sombre. Prend effet au prochain démarrage.</p></div>
           ${sw("force_dark")}</div>
+        <div class="opt"><div><b>Panneau latéral</b><p>Une barre à droite pour garder des sites ouverts à côté (Discord, Spotify, ChatGPT…) et ta liste de lecture.</p></div>
+          ${sw("panel_bar")}</div>
+        <div class="opt"><div><b>Lecteur PDF de Lynxeye</b><p>Ouvre les PDF avec un lecteur qui permet de surligner, écrire, dessiner, signer et enregistrer le document annoté.</p></div>
+          ${sw("pdf_viewer")}</div>
         <div class="opt"><div><b>Onglets verticaux</b><p>Affiche les onglets dans une colonne à gauche, pratique avec beaucoup d'onglets.</p></div>
           ${sw("vertical_tabs")}</div>
       </section>

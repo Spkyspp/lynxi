@@ -250,6 +250,8 @@ def build():
     table.update(NEW)
     from v07 import V07
     table.update(V07)
+    from v08 import V08
+    table.update(V08)
     out = {"languages": LANGS, "strings": {code: {} for code, _ in LANGS}}
     for fr, tr in table.items():
         assert len(tr) == len(COLS), fr
