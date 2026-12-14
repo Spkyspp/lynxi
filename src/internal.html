@@ -694,7 +694,10 @@ async function settings() {
 
       <section class="card">
         <h3>À propos</h3>
-        <p class="about"><b>Lynxi ${esc(d.version)}</b> — navigateur léger écrit en Rust, moteur d'affichage Microsoft Edge WebView2, moteurs de recherche de Firefox. Liste de blocage : StevenBlack/hosts (licence MIT).</p>
+        <p class="about"><b>Lynxi ${esc(d.version)}</b> — ${esc(T("navigateur léger et respectueux de la vie privée, écrit en Rust, avec le moteur d'affichage Microsoft Edge WebView2. Licence Apache-2.0."))}</p>
+        ${d.updates ? `<div class="opt"><div><b>${esc(T("Mises à jour automatiques"))}</b><p>${esc(T("Lynxi vérifie une fois par jour s'il existe une nouvelle version et te propose de l'installer. Rien n'est installé sans ton accord."))}</p></div>
+          ${sw("auto_update")}</div>
+        <div class="opt"><div></div><button id="updcheck">${esc(T("Rechercher les mises à jour"))}</button></div>` : ""}
       </section>
       <p id="saved" class="hint" style="text-align:center;margin-top:16px;opacity:0;transition:opacity .3s">Enregistré</p>
     </div>`;
@@ -726,6 +729,7 @@ async function settings() {
   };
   $("#modsave").onclick = () => style("custom_css", $("#mods").value);
   if ($("#setdef")) $("#setdef").onclick = () => act({ cmd: "set-default" });
+  if ($("#updcheck")) $("#updcheck").onclick = () => act({ cmd: "update-check" });
   if ($("#keepsave")) $("#keepsave").onclick = () => act({ cmd: "set-keep", value: $("#keep").value }).then(saved);
   // Conteneurs : toute modification renvoie la liste complète.
   const ctrList = () => [...document.querySelectorAll(".ctrrow")].map((r) => ({ id: +r.dataset.id, color: r.querySelector("[type=color]").value, name: r.querySelector("[type=text]").value.trim() }));

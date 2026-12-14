@@ -19,6 +19,7 @@ mod suggest;
 mod sync;
 mod theme;
 mod tor;
+mod update;
 #[cfg(windows)]
 mod win;
 
@@ -309,6 +310,8 @@ pub enum UserEvent {
     Tor(u8, String),             // connexion à Tor : (avancement en %, erreur éventuelle)
     WinCmd(u32, String),         // commande venant d'une vue d'une fenêtre précise : (fenêtre, commande)
     Open(Vec<String>, bool),     // une autre copie de Lynxi transmet des adresses (et « nouvelle fenêtre ? »)
+    Update(Result<Option<update::Update>, String>, bool), // résultat de la recherche de mise à jour (demandée à la main ?)
+    UpdateReady(Result<std::path::PathBuf, String>),      // installateur de la mise à jour téléchargé et vérifié
 }
 
 /// Fenêtre à créer (traité dans la boucle d'événements, qui seule peut créer des fenêtres).
@@ -632,6 +635,8 @@ struct App {
     sweep_origins: std::collections::HashSet<String>,
     /// Mesure de mémoire demandée par le limiteur (et non par le gestionnaire des tâches).
     ram_check: bool,
+    /// Mise à jour proposée (en attente d'un clic sur « Mettre à jour »).
+    pending_update: Option<update::Update>,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
     strip: Option<WebView>,
     panel_views: std::collections::HashMap<u32, WebView>,
@@ -1085,6 +1090,7 @@ fn main() -> wry::Result<()> {
         sweep_gen: 0,
         sweep_origins: std::collections::HashSet::new(),
         ram_check: false,
+        pending_update: None,
         strip: None,
         panel_views: std::collections::HashMap::new(),
         panel_open: None,
@@ -1182,6 +1188,14 @@ fn main() -> wry::Result<()> {
         app.sweep_origins.extend(origins);
         app.schedule_sweep();
     }
+    // Mises à jour : première vérification 20 s après le démarrage (Windows : installateur).
+    if cfg!(windows) && app.store.lock().unwrap().settings.auto_update {
+        let p = app.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(20));
+            update::check(p, false);
+        });
+    }
     // Quelques secondes après le démarrage : proposer Lynxi comme navigateur par défaut.
     if !welcome {
         let p = app.proxy.clone();
@@ -1209,6 +1223,10 @@ fn main() -> wry::Result<()> {
             app.ticks += 1;
             if app.tor.is_some() && !app.any_tab(|t| t.country.is_some()) {
                 app.tor = None; // arrête Tor
+            }
+            // Mises à jour : une vérification par jour (le minuteur passe toutes les 30 s).
+            if cfg!(windows) && app.ticks % 2880 == 0 && app.store.lock().unwrap().settings.auto_update {
+                update::check(app.proxy.clone(), false);
             }
             if app.ticks % 20 == 0 && !app.store.lock().unwrap().settings.sync_dir.is_empty() {
                 app.start_sync(false);
@@ -3494,6 +3512,43 @@ impl App {
     fn handle(&mut self, ev: UserEvent) -> bool {
         match ev {
             UserEvent::Toolbar(cmd) => return self.command(&cmd),
+            UserEvent::Update(res, manual) => match res {
+                Ok(Some(u)) => {
+                    let text = self.tr("Lynxi {0} est disponible.", &[&u.version]);
+                    let buttons = vec![
+                        (self.tr("Mettre à jour", &[]), "updatenow".to_string(), true),
+                        (self.tr("Nouveautés", &[]), "updatenotes".to_string(), false),
+                        (self.tr("Plus tard", &[]), "infoclose".to_string(), false),
+                    ];
+                    self.pending_update = Some(u);
+                    self.show_info(text, buttons, None);
+                }
+                Ok(None) => {
+                    if manual {
+                        let text = self.tr("Lynxi est à jour.", &[]);
+                        self.show_info(text, vec![], Some(5));
+                    }
+                }
+                Err(e) => {
+                    if manual {
+                        let text = self.tr("Impossible de vérifier les mises à jour : {0}", &[&e]);
+                        self.show_info(text, vec![], Some(10));
+                    }
+                }
+            },
+            UserEvent::UpdateReady(res) => {
+                match res.and_then(|path| update::install(&path)) {
+                    // L'installateur remplace Lynxi puis le relance : on ferme tout proprement.
+                    Ok(()) => {
+                        self.quit_all = true;
+                        return true;
+                    }
+                    Err(e) => {
+                        let text = self.tr("La mise à jour a échoué : {0}", &[&e]);
+                        self.show_info(text, vec![], Some(10));
+                    }
+                }
+            }
             // Normalement aiguillés par `dispatch` avant d'arriver ici.
             UserEvent::WinCmd(_, cmd) => return self.command(&cmd),
             UserEvent::Open(..) => {}
@@ -3968,6 +4023,18 @@ impl App {
             "new" => self.open_tab(None, false, None),
             "newprivate" => self.open_tab(None, true, None),
             "newwindow" => self.win_reqs.push(WinReq::Urls(Vec::new(), false)),
+            "updatenow" => {
+                if let Some(u) = self.pending_update.clone() {
+                    let text = self.tr("Téléchargement de la mise à jour…", &[]);
+                    self.show_info(text, vec![], None);
+                    update::download(u, self.proxy.clone());
+                }
+            }
+            "updatenotes" => {
+                if let Some(page) = self.pending_update.as_ref().map(|u| u.page.clone()).filter(|p| p.starts_with("https://")) {
+                    self.open_tab(Some(page), false, None);
+                }
+            }
             // Proposition « navigateur par défaut » (barre d'information au démarrage).
             "defaultask" => {
                 let ask = self.store.lock().unwrap().settings.default_prompt;
@@ -4300,6 +4367,10 @@ impl App {
                         win::apply_autofill(v, false, af);
                     }
                 }
+                return;
+            }
+            "updatecheck" => {
+                update::check(self.proxy.clone(), true);
                 return;
             }
             "cookiesweep" => {

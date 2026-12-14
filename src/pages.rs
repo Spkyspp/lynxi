@@ -216,6 +216,8 @@ pub fn handler(
                         "settings": st.settings,
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
+                        // Mises à jour : seulement la version Windows (installée avec l'installateur).
+                        "updates": cfg!(windows),
                         // Navigateur par défaut (Windows seulement) : null ailleurs.
                         "defaultBrowser": if cfg!(windows) { json!(crate::is_default_browser()) } else { Value::Null },
                         "counts": { "history": st.history.len(), "bookmarks": st.bookmarks.len() },
@@ -288,6 +290,11 @@ pub fn handler(
                             let v = n("value") as u32;
                             st.settings.ram_limit_mb = if v == 0 { 0 } else { v.clamp(512, 65_536) };
                             st.save_settings();
+                            return json_resp(json!({ "ok": true }));
+                        }
+                        "update-check" => {
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("updatecheck:0".into()));
                             return json_resp(json!({ "ok": true }));
                         }
                         "pw-check" => {
@@ -554,6 +561,7 @@ pub fn handler(
                                 "newtab_tiles" => st.settings.newtab_tiles = v,
                                 "fingerprint" => st.settings.fingerprint = v,
                                 "gestures" => st.settings.gestures = v,
+                                "auto_update" => st.settings.auto_update = v,
                                 "cookie_autodelete" => st.settings.cookie_autodelete = v,
                                 "vertical_tabs" => st.settings.vertical_tabs = v,
                                 "block_third_party_cookies" => st.settings.block_third_party_cookies = v,

@@ -2,7 +2,7 @@
 name = "lynxi"
 version = "0.10.0"
 edition = "2021"
-description = "Navigateur web léger écrit en Rust, avec les moteurs de recherche de Firefox"
+description = "Lightweight, privacy-focused web browser for Windows, written in Rust"
 license = "Apache-2.0"
 
 [dependencies]

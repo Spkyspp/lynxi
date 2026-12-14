@@ -1,0 +1,49 @@
+name: Release
+
+# Bouton « Run workflow » (onglet Actions → Release) : construit Lynxi et prépare un BROUILLON
+# de version sur GitHub, avec l'installateur et son empreinte SHA-256. Rien n'est public tant
+# que tu n'as pas cliqué sur « Publish release » dans l'onglet Releases.
+on:
+  workflow_dispatch:
+    inputs:
+      beta:
+        description: "Version bêta (pre-release)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/windows.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lynxi-Setup
+          path: dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA: ${{ inputs.beta }}
+        run: |
+          set -e
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "::error::La version v$v existe déjà. Change la version dans Cargo.toml avant de refaire une release."
+            exit 1
+          fi
+          (cd dist && sha256sum Lynxi-Setup.exe | cut -d' ' -f1 > Lynxi-Setup.exe.sha256)
+          # Notes de version : la section de cette version dans CHANGELOG.md.
+          awk -v v="$v" '/^## /{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Lynxi $v" > notes.md
+          flags="--draft"
+          [ "$BETA" = "true" ] && flags="$flags --prerelease"
+          gh release create "v$v" dist/Lynxi-Setup.exe dist/Lynxi-Setup.exe.sha256 $flags \
+            --title "Lynxi $v" --notes-file notes.md --target "$GITHUB_SHA"
+          echo "Brouillon créé : onglet Releases → Lynxi $v → Edit → Publish release."

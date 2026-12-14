@@ -2,9 +2,21 @@
 
 <h1 align="center">Lynxi</h1>
 
-<p align="center"><i>Formerly Lynxeye and RustFox.</i></p>
+<p align="center">A lightweight, privacy-focused web browser for Windows, written in Rust.<br>Ad &amp; tracker blocking, fingerprinting protection, containers, a built-in password manager and Opera GX-style customization — without being heavy.</p>
 
-<p align="center">A lightweight web browser written in Rust, built on the WebView2 (Chromium) engine, with Firefox's search engines.</p>
+<p align="center"><b>⚠️ Beta</b> — Lynxi is young: expect a few bugs, and please <a href="../../issues">report them</a>.</p>
+
+---
+
+## Installation
+
+1. Download **Lynxi-Setup.exe** from the [latest release](../../releases).
+2. Run it. Windows will probably show **"Windows protected your PC"**: click **More info**, then **Run anyway**. This warning appears because the installer isn't signed with a paid code-signing certificate — Lynxi is open source, and every installer is built publicly by [GitHub Actions](../../actions) from this repository.
+3. That's it. Lynxi updates itself: once a day it checks for a new version and asks before installing it (you can turn this off in Settings → About).
+
+**Requirements**: Windows 10 or 11 (64-bit) with Microsoft Edge WebView2, which is already installed on almost every PC (the installer offers to install it otherwise).
+
+To make Lynxi your default browser: Settings → *Make default*, or Windows Settings → Apps → Default apps → Lynxi.
 
 ---
 
@@ -65,6 +77,24 @@
 - **Task manager** (`Shift+Esc`): memory used by each tab, extension and process
 - The window only appears once the interface is ready (no white flash at startup)
 - Same search engines and search URLs as Firefox: Google, Bing, DuckDuckGo, Qwant, Wikipedia
+
+## What Lynxi connects to
+
+Lynxi has **no telemetry, no analytics and no account**. Besides the sites you visit, it only connects to:
+
+| When | To | What is sent |
+|---|---|---|
+| You type in the address bar (*search suggestions*, can be turned off) | your search engine (Google by default, or Bing, DuckDuckGo, Qwant, Wikipedia) | what you type |
+| You visit a site | your secure DNS provider (Quad9 by default, or Cloudflare, Mullvad, AdGuard) | the site's domain name, encrypted |
+| Once a day (*automatic updates*, can be turned off) | `api.github.com` (this repository's releases) | nothing but the request |
+| You click *Check* in Passwords | `api.pwnedpasswords.com` (Have I Been Pwned) | the first 5 characters of each password's SHA-1 hash — never the password |
+| You ask to translate a page | Google Translate | the page's address |
+| You install an extension | the Chrome Web Store (`clients2.google.com`) | the extension's ID |
+| You open a *tab in another country* | the Tor network | your traffic, through Tor |
+
+The Microsoft Edge WebView2 engine itself may send diagnostic data to Microsoft depending on your Windows privacy settings (Settings → Privacy & security → Diagnostics & feedback).
+
+Your bookmarks, history and passwords stay on your PC (passwords are encrypted with Windows DPAPI). Sync, if you turn it on, only writes an encrypted file to a folder you choose.
 
 ## Keyboard shortcuts
 

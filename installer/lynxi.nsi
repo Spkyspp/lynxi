@@ -122,6 +122,9 @@ FunctionEnd
 
 Section "$(SecMainName)" SecMain
   SectionIn RO
+  ; Mise à jour lancée par Lynxi : on lui laisse le temps de se fermer proprement.
+  IfSilent 0 +2
+    Sleep 3000
   nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme Lynxi s'il est ouvert (mise à jour)
 
 
@@ -181,13 +184,18 @@ Section "$(SecMainName)" SecMain
   !insertmacro LYNXI_FILE ".pdf"
   WriteRegStr HKCU "Software\RegisteredApplications" "${APP}" "${CAPS}\Capabilities"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ; Mise à jour lancée par Lynxi (installation silencieuse) : on le relance une fois installé.
+  IfSilent 0 +2
+    Exec '"$INSTDIR\${EXE}"'
 SectionEnd
 
 Section "$(SecDesktopName)" SecDesktop
+  IfSilent +2   ; mise à jour : on ne recrée pas un raccourci que tu aurais supprimé
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico" 0
 SectionEnd
 
 Section "$(SecStartName)" SecStart
+  IfSilent +2
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico" 0
 SectionEnd
 

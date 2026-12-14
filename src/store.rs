@@ -45,6 +45,8 @@ pub struct Settings {
     pub fingerprint: bool,
     /// Conteneurs (comme dans Firefox) : chacun garde ses propres cookies et connexions.
     pub containers: Vec<Container>,
+    /// Chercher les mises à jour une fois par jour.
+    pub auto_update: bool,
     /// Gestes de la souris (clic droit maintenu + glisser).
     pub gestures: bool,
     /// Limiteur de mémoire (comme Opera GX) : maximum en Mo, 0 = sans limite.
@@ -181,6 +183,7 @@ impl Default for Settings {
             newtab_tiles: true,
             default_prompt: true,
             fingerprint: true,
+            auto_update: true,
             gestures: true,
             ram_limit_mb: 0,
             cookie_autodelete: false,
