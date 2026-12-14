@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP      "Lynxi"
-!define VERSION  "0.9.0"
+!define VERSION  "0.10.0"
 !define EXE      "lynxi.exe"
 !ifndef EXE_DIR
   !define EXE_DIR "..\target\release"   ; dossier de lynxi.exe (passé par la compilation)
@@ -20,7 +20,7 @@ RequestExecutionLevel user          ; pas besoin des droits administrateur
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "0.9.0.0"
+VIProductVersion "0.10.0.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
@@ -149,6 +149,38 @@ Section "$(SecMainName)" SecMain
   WriteRegStr HKCU "${UNINST}" "UninstallString" '"$INSTDIR\Desinstaller.exe"'
   WriteRegDWORD HKCU "${UNINST}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST}" "NoRepair" 1
+
+  ; Lynxi se déclare comme navigateur : il apparaît dans Paramètres > Applications > Applications par défaut.
+  ; (Windows ne laisse aucune application se choisir elle-même : c'est l'utilisateur qui la choisit.)
+  WriteRegStr HKCU "Software\Classes\LynxiURL" "" "Lynxi URL"
+  WriteRegStr HKCU "Software\Classes\LynxiURL" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\LynxiURL\DefaultIcon" "" "$INSTDIR\icon.ico,0"
+  WriteRegStr HKCU "Software\Classes\LynxiURL\shell\open\command" "" '"$INSTDIR\${EXE}" --url "%1"'
+  WriteRegStr HKCU "Software\Classes\LynxiHTML" "" "Document Lynxi"
+  WriteRegStr HKCU "Software\Classes\LynxiHTML\DefaultIcon" "" "$INSTDIR\icon.ico,0"
+  WriteRegStr HKCU "Software\Classes\LynxiHTML\shell\open\command" "" '"$INSTDIR\${EXE}" --url "%1"'
+  !define CAPS "Software\Clients\StartMenuInternet\${APP}"
+  WriteRegStr HKCU "${CAPS}" "" "${APP}"
+  WriteRegStr HKCU "${CAPS}\DefaultIcon" "" "$INSTDIR\icon.ico,0"
+  WriteRegStr HKCU "${CAPS}\shell\open\command" "" '"$INSTDIR\${EXE}"'
+  WriteRegStr HKCU "${CAPS}\Capabilities" "ApplicationName" "${APP}"
+  WriteRegStr HKCU "${CAPS}\Capabilities" "ApplicationDescription" "Fast, private web browser"
+  WriteRegStr HKCU "${CAPS}\Capabilities" "ApplicationIcon" "$INSTDIR\icon.ico,0"
+  WriteRegStr HKCU "${CAPS}\Capabilities\StartMenu" "StartMenuInternet" "${APP}"
+  WriteRegStr HKCU "${CAPS}\Capabilities\URLAssociations" "http" "LynxiURL"
+  WriteRegStr HKCU "${CAPS}\Capabilities\URLAssociations" "https" "LynxiURL"
+  !macro LYNXI_FILE EXT
+    WriteRegStr HKCU "${CAPS}\Capabilities\FileAssociations" "${EXT}" "LynxiHTML"
+    WriteRegStr HKCU "Software\Classes\${EXT}\OpenWithProgids" "LynxiHTML" ""
+  !macroend
+  !insertmacro LYNXI_FILE ".htm"
+  !insertmacro LYNXI_FILE ".html"
+  !insertmacro LYNXI_FILE ".shtml"
+  !insertmacro LYNXI_FILE ".xhtml"
+  !insertmacro LYNXI_FILE ".svg"
+  !insertmacro LYNXI_FILE ".pdf"
+  WriteRegStr HKCU "Software\RegisteredApplications" "${APP}" "${CAPS}\Capabilities"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 Section "$(SecDesktopName)" SecDesktop
@@ -181,6 +213,20 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP}.lnk"
   DeleteRegKey HKCU "${UNINST}"
   DeleteRegKey HKCU "Software\${APP}"
+  DeleteRegKey HKCU "Software\Classes\LynxiURL"
+  DeleteRegKey HKCU "Software\Classes\LynxiHTML"
+  DeleteRegKey HKCU "Software\Clients\StartMenuInternet\${APP}"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "${APP}"
+  !macro LYNXI_UNFILE EXT
+    DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "LynxiHTML"
+  !macroend
+  !insertmacro LYNXI_UNFILE ".htm"
+  !insertmacro LYNXI_UNFILE ".html"
+  !insertmacro LYNXI_UNFILE ".shtml"
+  !insertmacro LYNXI_UNFILE ".xhtml"
+  !insertmacro LYNXI_UNFILE ".svg"
+  !insertmacro LYNXI_UNFILE ".pdf"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   MessageBox MB_YESNO "$(TxtDeleteData)" IDNO +2
     RMDir /r "$LOCALAPPDATA\${APP}"
 SectionEnd

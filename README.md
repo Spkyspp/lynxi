@@ -13,6 +13,8 @@
 ### Comfort
 - **Chrome-style title bar**: tabs live in the window's title bar, with your own minimize / maximize / close buttons
 - **Tabs**: drag to reorder, middle-click to close, `Ctrl+Shift+T` to reopen, session restore with lazy loading
+- **Multiple windows** (`Ctrl+N`): drag a tab out of the tab strip to move it into its own window; all windows are restored next time
+- **Default browser**: Lynxi registers itself with Windows (Settings → Apps → Default apps) and opens links from your other apps; a second launch hands its links to the running Lynxi instead of opening a copy
 - **Tab search** (`⌄` button or `Ctrl+Shift+A`), **pinned tabs**, **colored tab groups** (rename, recolor, collapse)
 - **Tab hover previews** with a thumbnail and the tab's memory use
 - **Mute a tab** (🔊 icon or right-click), **vertical tabs** (option), **split view** (two tabs side by side)
@@ -25,7 +27,9 @@
 - **Private tabs** (`Ctrl+Shift+N`): no history, no cookies kept
 - **Address bar suggestions**: history, bookmarks and search-engine suggestions
 - **Bookmarks, history, downloads** with progress, cancel, open and show in folder
-- **Password manager**: saves logins when you sign in, fills them automatically, encrypted with Windows DPAPI; view, edit, generate, import/export CSV
+- **Password manager**: saves logins when you sign in, fills them automatically, encrypted with Windows DPAPI; view, edit, import/export CSV
+- **Strong password generator** offered right in sign-up forms (fills the password and its confirmation)
+- **Password checkup**: leaked passwords (via [Have I Been Pwned](https://haveibeenpwned.com/Passwords) with k-anonymity — only the first 5 characters of the SHA-1 hash leave your PC), reused and weak passwords
 - **Sync** of bookmarks and passwords between your PCs **without any server or account**: an AES-256-GCM encrypted file (key derived from your passphrase with PBKDF2) is placed in a folder you sync yourself (OneDrive, Google Drive, Dropbox, Syncthing, USB drive…)
 - **Chrome extensions** (Manifest V3) from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader, SponsorBlock…
 - **Import** bookmarks and history from Chrome, Edge, Firefox, Brave, Opera and Opera GX
@@ -34,7 +38,7 @@
 - **Themes**: warm gray, black, night blue, light — with 5 accent colors; site theme (light / dark / like Windows) and optional **forced dark mode**
 - **Opera GX-style customization**: any accent and background color, new-tab wallpapers (gradients or your own picture, with dimming), square or rounded corners, interface fonts, interface sounds, and **mods** (custom CSS applied to every site)
 - **Zoom remembered per site**, **find in page** (`Ctrl+F`), **full screen** (`F11`), developer tools (`F12`)
-- **Customizable keyboard shortcuts**
+- **Customizable keyboard shortcuts** and **mouse gestures** (hold right-click and drag: ← back, → forward, ↑ new tab, ↓ close tab, ↑↓ reload)
 - **Welcome page** on first launch
 - **11 languages**: English, Français, Español, Deutsch, Italiano, Português, Русский, 中文, 日本語, हिन्दी, العربية (right-to-left); follows the Windows display language
 
@@ -46,6 +50,9 @@
 - **WebRTC IP leak protection**
 - **Cookie banners rejected automatically** (OneTrust, Didomi, Cookiebot, Quantcast, Axeptio… and generic "Reject all" buttons)
 - **Global Privacy Control** and Do Not Track sent to every site
+- **Fingerprinting protection**: canvas and audio readouts get invisible per-site noise (different on each site and each session), the graphics card and hardware are reported as a common PC
+- **Containers** (like Firefox Multi-Account Containers): Personal, Work, Banking, Shopping… each with its own cookies and logins, so you can be signed in to two accounts of the same site at once
+- **Delete cookies of closed sites** (option): when the last tab of a site closes, its cookies and storage are cleared after a few seconds, except for the sites you choose to keep
 - **Clear data on exit** (option)
 - **Site permissions**: camera, microphone, location, notifications… asked in an info bar and remembered per site
 - **Privacy report**: ads and trackers blocked, most blocked domains, pages upgraded to HTTPS, cookie banners rejected
@@ -54,6 +61,7 @@
 ### Performance
 - **Lightweight**: Lynxi itself is ~5 MB because it reuses the WebView2 (Chromium) engine already installed on Windows
 - **Memory saver**: inactive tabs are put to sleep, then fully **discarded** (0 MB) after a while; fewer processes
+- **Memory limiter** (like Opera GX's RAM limiter): pick a maximum (1–8 GB) and the least recently used tabs are unloaded when Lynxi goes over it
 - **Task manager** (`Shift+Esc`): memory used by each tab, extension and process
 - The window only appears once the interface is ready (no white flash at startup)
 - Same search engines and search URLs as Firefox: Google, Bing, DuckDuckGo, Qwant, Wikipedia

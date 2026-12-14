@@ -79,7 +79,7 @@
   .card { background: var(--c2); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
   .card h3 { font-size: 15px; margin-bottom: 6px; color: var(--fox); }
   .opt { display: flex; align-items: center; gap: 20px; padding: 12px 0; border-top: 1px solid var(--c4); }
-  .card h3 + .opt { border-top: 0; }
+  .card h3 + .opt, .card > .opt:first-child { border-top: 0; }
   .opt > div { flex: 1; } .opt > button + button { margin-left: -12px; } .opt p { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.4; }
   .about { color: var(--muted); line-height: 1.5; } .about b { color: var(--fg); }
   .card select { -webkit-appearance: none; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--fg) 50%), linear-gradient(135deg, var(--fg) 50%, transparent 50%); background-position: calc(100% - 12px) 50%, calc(100% - 8px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; height: 32px; border: 0; border-radius: 6px; padding: 0 30px 0 10px; font: inherit; color: inherit;
@@ -103,6 +103,17 @@
   .wp { width: 46px; height: 32px; padding: 2px; border-radius: 8px; border: 2px solid transparent; background: none; cursor: pointer; }
   .wp span { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 5px; border: 1px solid var(--c5); font-size: 14px; }
   .wp.on { border-color: var(--acc); }
+  .badge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 9px; font-size: 11px; font-weight: 600; vertical-align: 1px; }
+  .badge.bad { background: #e5484d; color: #fff; }
+  .badge.warn { background: #f5a524; color: #1d1d1b; }
+  .pwcheck .bad { color: #e5484d; font-weight: 600; }
+  .pwcheck .ok { color: #46a758; font-weight: 600; }
+  #keep { width: 100%; background: var(--c2); color: inherit; border: 1px solid var(--c5); border-radius: 8px; padding: 8px 10px; font: inherit; resize: vertical; margin: 8px 0; }
+  .opt.col { flex-direction: column; align-items: stretch; }
+  .ctrrow { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+  .ctrrow [type=color] { width: 34px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .ctrrow [type=text] { flex: 1; height: 30px; background: var(--c2); color: inherit; border: 1px solid var(--c5); border-radius: 6px; padding: 0 10px; font: inherit; }
+  .ctrrow .del { width: 30px; height: 30px; padding: 0; }
   #mods { width: 100%; min-height: 90px; margin-top: 8px; background: var(--c2); color: inherit; border: 1px solid var(--c5); border-radius: 8px; padding: 8px 10px; font: 12.5px "Cascadia Code", Consolas, monospace; resize: vertical; }
   code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; background: var(--c3); padding: 1px 5px; border-radius: 4px; }
   .pv-black i { background: #0b0b0c; } .pv-black i + i { background: #141416; }
@@ -367,6 +378,8 @@ async function passwords() {
     <div class="page">
       <div class="head"><h2>Mots de passe</h2>
         <button id="add">Ajouter</button><button id="imp">Importer (CSV)</button><button id="exp">Exporter (CSV)</button></div>
+      <section class="card pwcheck"><div class="opt"><div><b>${esc(T("Bilan de sécurité"))}</b><p id="pwcs">${esc(T("Vérifie si tes mots de passe ont fuité sur Internet, et repère ceux qui sont réutilisés ou faibles. Ton mot de passe n'est jamais envoyé : seuls les 5 premiers caractères de son empreinte le sont (Have I Been Pwned)."))}</p></div>
+        <button class="primary" id="pwcbtn">${esc(T("Vérifier"))}</button></div></section>
       <input class="search" id="filter" placeholder="Rechercher dans les mots de passe">
       <div id="edit" class="card hidden"></div>
       <div id="list"></div>
@@ -381,13 +394,39 @@ async function passwords() {
     </div>`;
   let data = await api("passwords");
   const shown = new Set();
+  // Bilan de sécurité : badges sur chaque identifiant et résumé en haut.
+  let report = await api("pw-report");
+  const badges = (id) => {
+    if (!report || report.status !== "done") return "";
+    const b = [];
+    const n = report.leaked && report.leaked[id];
+    if (n) b.push(`<span class="badge bad" title="${esc(T("Ce mot de passe apparaît dans des fuites de données connues : change-le."))}">${esc(T("Fuité ({0})", n.toLocaleString()))}</span>`);
+    if (report.reused.includes(id)) b.push(`<span class="badge warn">${esc(T("Réutilisé"))}</span>`);
+    if (report.weak.includes(id)) b.push(`<span class="badge warn">${esc(T("Faible"))}</span>`);
+    return b.join("");
+  };
+  const showReport = () => {
+    const el = $("#pwcs"); if (!report) return;
+    if (report.status === "running") { el.textContent = T("Vérification… {0}/{1}", report.done, report.total || "?"); return; }
+    if (report.status === "error") { el.textContent = T("La vérification a échoué (connexion à Internet ?) : {0}", report.error || ""); return; }
+    const leaked = Object.keys(report.leaked).length;
+    el.innerHTML = leaked + report.reused.length + report.weak.length === 0
+      ? `<span class="ok">✓ ${esc(T("Aucun problème trouvé sur {0} mots de passe.", report.count))}</span>`
+      : [leaked && `<span class="bad">${esc(T("{0} mot(s) de passe trouvé(s) dans des fuites", leaked))}</span>`,
+         report.reused.length && esc(T("{0} réutilisé(s)", report.reused.length)),
+         report.weak.length && esc(T("{0} faible(s)", report.weak.length))].filter(Boolean).join(" · ")
+        + `<br><span class="hint">${esc(T("Change-les sur les sites concernés, puis mets-les à jour ici."))}</span>`;
+  };
+  const poll = async () => { report = await api("pw-report"); showReport(); if (report && report.status === "running") setTimeout(poll, 700); else render(); };
+  showReport();
+  $("#pwcbtn").onclick = async () => { await act({ cmd: "pw-check" }); poll(); };
   const render = () => {
     const f = $("#filter").value.toLowerCase();
     const items = data.logins.filter(l => !f || l.origin.toLowerCase().includes(f) || l.username.toLowerCase().includes(f));
     $("#list").innerHTML = items.length ? items.map(l => `
       <div class="row pw" data-id="${l.id}">
         <div class="ic" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-weight:700;color:#1d1d1b;flex:none;background:hsl(${hue(host(l.origin))} 85% 68%)">${esc(host(l.origin).charAt(0).toUpperCase())}</div>
-        <div class="main"><span class="t">${esc(host(l.origin))}</span><span class="u">${esc(l.username || "—")}</span></div>
+        <div class="main"><span class="t">${esc(host(l.origin))}${badges(l.id)}</span><span class="u">${esc(l.username || "—")}</span></div>
         <code class="pwv">${shown.has(l.id) ? esc(l.password) : "••••••••"}</code>
         <button class="sm" data-a="show" title="${esc(T(shown.has(l.id) ? "Masquer" : "Afficher"))}">${shown.has(l.id) ? ICO.eyeoff : ICO.eye}</button>
         <button class="sm" data-a="cu" title="${esc(T("Copier l'identifiant"))}">${ICO.user}</button>
@@ -459,6 +498,9 @@ async function settings() {
   $("#app").innerHTML = `
     <div class="page">
       <div class="head"><h2>Paramètres</h2></div>
+      ${d.defaultBrowser === false ? `<section class="card defbr"><div class="opt"><div><b>${esc(T("Lynxi n'est pas ton navigateur par défaut"))}</b><p>${esc(T("Les liens ouverts depuis tes autres applications (Discord, mails…) s'ouvriront dans Lynxi."))}</p></div>
+        <button class="primary" id="setdef">${esc(T("Définir par défaut"))}</button></div></section>` : ""}
+      ${d.defaultBrowser === true ? `<section class="card"><div class="opt"><div><b>✓ ${esc(T("Lynxi est ton navigateur par défaut"))}</b></div></div></section>` : ""}
 
       <section class="card">
         <h3>Apparence</h3>
@@ -521,6 +563,8 @@ async function settings() {
 
       <section class="card">
         <h3>Performances et mémoire</h3>
+        <div class="opt"><div><b>${esc(T("Limiteur de mémoire"))}</b><p>${esc(T("Lynxi ne dépasse pas cette quantité de mémoire : au-delà, les onglets que tu n'as pas regardés depuis le plus longtemps sont déchargés (ils se rechargent quand tu cliques dessus)."))}</p></div>
+          <select id="ram">${[[0, T("Sans limite")], [1024, "1 Go"], [2048, "2 Go"], [3072, "3 Go"], [4096, "4 Go"], [6144, "6 Go"], [8192, "8 Go"]].map(([v, l]) => `<option value="${v}" ${v === st.ram_limit_mb ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Mettre en veille les onglets inactifs</b><p>Un onglet que tu ne regardes pas est mis en pause pour libérer de la mémoire. Il se réveille dès que tu cliques dessus. Les onglets qui jouent du son ne sont jamais mis en veille.</p></div>
           <select id="sleep">${sleepOpts.map(([v, l]) => `<option value="${v}" ${v === st.sleep_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Décharger les onglets inactifs</b><p>Un onglet que tu n'as pas regardé depuis longtemps est complètement fermé en arrière-plan (0 Mo). Il se recharge quand tu cliques dessus.</p></div>
@@ -595,8 +639,22 @@ async function settings() {
           ${sw("cookie_banners")}</div>
         <div class="opt"><div><b>Global Privacy Control</b><p>Demande aux sites de ne pas vendre ni partager tes données (signal GPC et Do Not Track).</p></div>
           ${sw("gpc")}</div>
+        <div class="opt"><div><b>Protection contre l'empreinte</b><p>Les sites ne peuvent plus te reconnaître grâce aux détails de ton PC (dessin, son, carte graphique) : Lynxi les brouille légèrement, différemment sur chaque site.</p></div>
+          ${sw("fingerprint")}</div>
         <div class="opt"><div><b>Effacer les données à la fermeture</b><p>Cookies, cache et historique sont supprimés quand tu fermes Lynxi. Tu seras déconnecté des sites. Les favoris et les mots de passe sont gardés.</p></div>
           ${sw("clear_on_exit")}</div>
+        <div class="opt"><div><b>Effacer les cookies des sites fermés</b><p>Quand tu fermes le dernier onglet d'un site, ses cookies et ses données sont effacés au bout de quelques secondes. Les sites de la liste ci-dessous sont gardés (tu y restes connecté).</p></div>
+          ${sw("cookie_autodelete")}</div>
+        ${st.cookie_autodelete ? `<div class="opt col"><div><b>${esc(T("Sites à garder"))}</b><p>${esc(T("Un site par ligne, par exemple google.com"))}</p></div>
+          <textarea id="keep" rows="4" spellcheck="false">${esc(st.cookie_keep.join("\n"))}</textarea>
+          <button id="keepsave">${esc(T("Enregistrer"))}</button></div>` : ""}
+      </section>
+
+      <section class="card">
+        <h3>${esc(T("Conteneurs"))}</h3>
+        <p class="hint">${esc(T("Chaque conteneur garde ses propres cookies : tu peux par exemple être connecté à deux comptes Google en même temps. Menu ⋮ → Onglet dans un conteneur."))}</p>
+        <div id="ctrs">${st.containers.map((c) => `<div class="ctrrow" data-id="${c.id}"><input type="color" value="${esc(c.color)}"><input type="text" maxlength="40" value="${esc(T(c.name))}"><button class="del" title="${esc(T("Supprimer"))}">✕</button></div>`).join("")}</div>
+        <button id="ctradd">${esc(T("Ajouter un conteneur"))}</button>
       </section>
 
       <section class="card">
@@ -620,6 +678,8 @@ async function settings() {
 
       <section class="card">
         <h3>Raccourcis clavier</h3>
+        <div class="opt"><div><b>${esc(T("Gestes de la souris"))}</b><p>${esc(T("Maintiens le clic droit et glisse : ← précédent, → suivant, ↑ nouvel onglet, ↓ fermer l'onglet, ↑ puis ↓ actualiser."))}</p></div>
+          ${sw("gestures")}</div>
         <div class="opt"><div><b>Personnaliser les raccourcis</b><p>Clique sur « Modifier » puis appuie sur la combinaison de touches voulue. Le raccourci d'origine continue de fonctionner.</p>
           <div id="keys" style="margin-top:8px"></div></div></div>
       </section>
@@ -665,6 +725,14 @@ async function settings() {
     r.readAsDataURL(f);
   };
   $("#modsave").onclick = () => style("custom_css", $("#mods").value);
+  if ($("#setdef")) $("#setdef").onclick = () => act({ cmd: "set-default" });
+  if ($("#keepsave")) $("#keepsave").onclick = () => act({ cmd: "set-keep", value: $("#keep").value }).then(saved);
+  // Conteneurs : toute modification renvoie la liste complète.
+  const ctrList = () => [...document.querySelectorAll(".ctrrow")].map((r) => ({ id: +r.dataset.id, color: r.querySelector("[type=color]").value, name: r.querySelector("[type=text]").value.trim() }));
+  const ctrSave = (reload) => act({ cmd: "set-containers", list: ctrList() }).then(() => reload ? settings() : saved());
+  $("#ctrs").addEventListener("change", () => ctrSave(false));
+  $("#ctrs").onclick = (e) => { const d = e.target.closest(".del"); if (d && confirm(T("Supprimer ce conteneur et ses données ?"))) { d.closest(".ctrrow").remove(); ctrSave(true); } };
+  $("#ctradd").onclick = () => act({ cmd: "set-containers", list: [...ctrList(), { id: 0, color: "#14b8a6", name: T("Nouveau conteneur") }] }).then(() => settings());
   if ($("#impgo")) $("#impgo").onclick = async () => {
     $("#impgo").disabled = true; $("#impres").textContent = T("Import en cours…");
     const r = await act({ cmd: "import", source: $("#impsrc").value, bookmarks: $("#impbm").checked, history: $("#imphist").checked }).then(r => r.json());
@@ -672,9 +740,10 @@ async function settings() {
     $("#impgo").disabled = false;
   };
   $("#lang").onchange = (e) => act({ cmd: "set-language", value: e.target.value }).then(() => location.reload());
+  $("#ram").onchange = (e) => act({ cmd: "set-ram", value: +e.target.value }).then(saved);
   $("#sleep").onchange = (e) => act({ cmd: "set-sleep", value: +e.target.value }).then(saved);
   for (const el of document.querySelectorAll("input[data-key]"))
-    el.onchange = (e) => act({ cmd: "set-bool", key: e.target.dataset.key, value: e.target.checked }).then(saved);
+    el.onchange = (e) => act({ cmd: "set-bool", key: e.target.dataset.key, value: e.target.checked }).then(() => e.target.dataset.key === "cookie_autodelete" ? settings() : saved());
   const allow = $("#allow");
   for (const h of st.adblock_allow) {
     const b = document.createElement("button");

@@ -199,6 +199,8 @@ pub fn handler(
                     list.sort_by(|a, b| a.origin.cmp(&b.origin).then(a.username.cmp(&b.username)));
                     json_resp(json!({ "logins": list, "never": st.settings.pw_never, "enabled": st.settings.passwords }))
                 }
+                // Bilan de sécurité des mots de passe (fuites, réutilisés, faibles).
+                "pw-report" => json_resp(crate::pwcheck::REPORT.lock().unwrap().clone().unwrap_or(Value::Null)),
                 "pwexport" => respond(200, "text/csv; charset=utf-8", vault.lock().unwrap().export_csv().into_bytes()),
                 "bookmarks" => json_resp(json!(st.bookmarks)),
                 "downloads" => json_resp(json!(st.downloads)),
@@ -214,6 +216,8 @@ pub fn handler(
                         "settings": st.settings,
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
+                        // Navigateur par défaut (Windows seulement) : null ailleurs.
+                        "defaultBrowser": if cfg!(windows) { json!(crate::is_default_browser()) } else { Value::Null },
                         "counts": { "history": st.history.len(), "bookmarks": st.bookmarks.len() },
                         "doh": crate::DOH.iter().map(|d| json!([d.0, d.1])).collect::<Vec<_>>(),
                         "blocked": st.privacy.blocked,
@@ -235,6 +239,67 @@ pub fn handler(
                     let s = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let n = |k: &str| a.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
                     match s("cmd").as_str() {
+                        "set-keep" => {
+                            // Un site par ligne : on garde le nom de domaine seul (sans https://, www., chemin).
+                            let mut keep: Vec<String> = s("value")
+                                .lines()
+                                .map(|l| {
+                                    let l = l.trim().to_ascii_lowercase();
+                                    let l = l.split("://").last().unwrap_or("").to_string();
+                                    let l = l.split(['/', '?', '#', ':']).next().unwrap_or("").trim_start_matches("www.").to_string();
+                                    l
+                                })
+                                .filter(|l| !l.is_empty() && l.len() <= 253 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+                                .collect();
+                            keep.sort();
+                            keep.dedup();
+                            st.settings.cookie_keep = keep;
+                            st.save_settings();
+                            return json_resp(json!({ "ok": true }));
+                        }
+                        "set-containers" => {
+                            let list = a.get("list").and_then(|l| l.as_array()).cloned().unwrap_or_default();
+                            let mut next = st.settings.containers.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                            let mut out: Vec<crate::store::Container> = Vec::new();
+                            for c in list.iter().take(30) {
+                                let name: String = c["name"].as_str().unwrap_or("").trim().chars().take(40).collect();
+                                let color = c["color"].as_str().unwrap_or("").to_string();
+                                let color = if crate::theme::valid_hex(&color) { color } else { "#8e8c86".into() };
+                                let mut id = c["id"].as_u64().unwrap_or(0) as u32;
+                                if id == 0 || out.iter().any(|o| o.id == id) {
+                                    id = next;
+                                    next += 1;
+                                }
+                                // Nom vide : on garde l'ancien.
+                                let name = if name.is_empty() {
+                                    st.settings.containers.iter().find(|o| o.id == id).map(|o| o.name.clone()).unwrap_or_else(|| "Conteneur".into())
+                                } else {
+                                    name
+                                };
+                                out.push(crate::store::Container { id, name, color });
+                            }
+                            st.settings.containers = out;
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Refresh);
+                            return json_resp(json!({ "ok": true }));
+                        }
+                        "set-ram" => {
+                            let v = n("value") as u32;
+                            st.settings.ram_limit_mb = if v == 0 { 0 } else { v.clamp(512, 65_536) };
+                            st.save_settings();
+                            return json_resp(json!({ "ok": true }));
+                        }
+                        "pw-check" => {
+                            drop(st);
+                            crate::pwcheck::start(vault.clone());
+                            return json_resp(json!({ "ok": true }));
+                        }
+                        "set-default" => {
+                            #[cfg(windows)]
+                            crate::win::open_default_apps();
+                            return json_resp(json!({ "ok": true }));
+                        }
                         "pw-update" => {
                             let ok = vault.lock().unwrap().update(n("id"), &s("origin"), &s("username"), &s("password"));
                             return json_resp(json!({ "ok": ok }));
@@ -487,6 +552,9 @@ pub fn handler(
                                 "suggest" => st.settings.suggest = v,
                                 "bookmarks_bar" => st.settings.bookmarks_bar = v,
                                 "newtab_tiles" => st.settings.newtab_tiles = v,
+                                "fingerprint" => st.settings.fingerprint = v,
+                                "gestures" => st.settings.gestures = v,
+                                "cookie_autodelete" => st.settings.cookie_autodelete = v,
                                 "vertical_tabs" => st.settings.vertical_tabs = v,
                                 "block_third_party_cookies" => st.settings.block_third_party_cookies = v,
                                 "https_only" => st.settings.https_only = v,
@@ -504,7 +572,7 @@ pub fn handler(
                             }
                             st.save_settings();
                             drop(st);
-                            let action = if key == "passwords" || key == "autofill" { "autofill:0" } else { "refresh:0" };
+                            let action = if key == "passwords" || key == "autofill" { "autofill:0" } else if key == "gestures" { "keys:0" } else { "refresh:0" };
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action.into()));
                         }
                         "allow-remove" => {

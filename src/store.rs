@@ -39,6 +39,19 @@ pub struct Settings {
     pub bookmarks_bar: bool,
     /// Afficher les favoris sous la recherche, sur la page Nouvel onglet.
     pub newtab_tiles: bool,
+    /// Proposer de faire de Lynxi le navigateur par défaut (au démarrage).
+    pub default_prompt: bool,
+    /// Brouiller l'empreinte du navigateur (canvas, audio, WebGL…).
+    pub fingerprint: bool,
+    /// Conteneurs (comme dans Firefox) : chacun garde ses propres cookies et connexions.
+    pub containers: Vec<Container>,
+    /// Gestes de la souris (clic droit maintenu + glisser).
+    pub gestures: bool,
+    /// Limiteur de mémoire (comme Opera GX) : maximum en Mo, 0 = sans limite.
+    pub ram_limit_mb: u32,
+    /// Effacer les cookies d'un site quand son dernier onglet est fermé (sauf `cookie_keep`).
+    pub cookie_autodelete: bool,
+    pub cookie_keep: Vec<String>,
     /// Sites pour lesquels on ne propose jamais d'enregistrer le mot de passe.
     pub pw_never: Vec<String>,
     /// Mode lecture : fond ("light", "sepia", "dark") et taille du texte.
@@ -166,6 +179,18 @@ impl Default for Settings {
             accent: "cyan".into(),
             bookmarks_bar: true,
             newtab_tiles: true,
+            default_prompt: true,
+            fingerprint: true,
+            gestures: true,
+            ram_limit_mb: 0,
+            cookie_autodelete: false,
+            cookie_keep: Vec::new(),
+            containers: vec![
+                Container { id: 1, name: "Personnel".into(), color: "#3b82f6".into() },
+                Container { id: 2, name: "Travail".into(), color: "#f97316".into() },
+                Container { id: 3, name: "Banque".into(), color: "#22c55e".into() },
+                Container { id: 4, name: "Achats".into(), color: "#d946ef".into() },
+            ],
             pw_never: Vec::new(),
             reader_theme: String::new(),
             reader_size: 20,
@@ -243,6 +268,16 @@ pub struct SessionTab {
     pub pinned: bool,
     #[serde(default)]
     pub group: Option<u32>,
+    #[serde(default)]
+    pub container: Option<u32>,
+}
+
+/// Conteneur : nom et couleur (le numéro donne son dossier de données).
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Container {
+    pub id: u32,
+    pub name: String,
+    pub color: String,
 }
 
 /// Groupe d'onglets (nom, couleur, replié ou non).
@@ -257,6 +292,18 @@ pub struct Group {
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Session {
+    pub tabs: Vec<SessionTab>,
+    pub active: usize,
+    #[serde(default)]
+    pub groups: Vec<Group>,
+    /// Les autres fenêtres (la première est décrite par les champs ci-dessus).
+    #[serde(default)]
+    pub windows: Vec<SessionWindow>,
+}
+
+/// Une fenêtre enregistrée : ses onglets, l'onglet affiché et ses groupes.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct SessionWindow {
     pub tabs: Vec<SessionTab>,
     pub active: usize,
     #[serde(default)]

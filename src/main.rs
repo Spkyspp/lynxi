@@ -8,9 +8,11 @@ mod adblock;
 mod extensions;
 mod i18n;
 mod importer;
+mod instance;
 mod pages;
 mod passwords;
 mod pdfviewer;
+mod pwcheck;
 mod profiles;
 mod store;
 mod suggest;
@@ -149,7 +151,22 @@ const KEYS_JS: &str = r#"(() => {
 })();"#;
 
 /// Gestionnaire de mots de passe : remplit les formulaires de connexion et propose d'enregistrer.
-const PW_JS: &str = r#"(() => {
+/// Script des mots de passe, avec les textes du générateur dans la langue de l'interface
+/// (générateur absent si le gestionnaire de mots de passe est désactivé).
+fn pw_js(lang: &str, enabled: bool) -> String {
+    let labels = if enabled {
+        json!({
+            "title": i18n::tr(lang, "Mot de passe sécurisé suggéré", &[]),
+            "use": i18n::tr(lang, "Utiliser", &[]),
+            "hint": i18n::tr(lang, "Lynxi le retiendra pour toi.", &[]),
+        })
+    } else {
+        serde_json::Value::Null
+    };
+    PW_JS.replace("__PWLABELS__", &labels.to_string())
+}
+
+const PW_JS: &str = r##"(() => {
   if (window.top !== window || window.__rfPw || !location.protocol.startsWith("http")) return; window.__rfPw = 1;
   const send = (m) => window.ipc.postMessage(m);
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -188,7 +205,63 @@ const PW_JS: &str = r#"(() => {
   new MutationObserver(() => { if (!asked && !timer) timer = setTimeout(() => { timer = null; check(); }, 400); })
     .observe(document.documentElement, { childList: true, subtree: true });
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", check); else check();
-})();"#;
+
+  // ----- Mot de passe sécurisé suggéré quand on crée un compte (ou change de mot de passe). -----
+  const L = __PWLABELS__;
+  if (!L) return;
+  const scopeOf = (pw) => pw.form || document;
+  const newFields = (pw) => {
+    let f = [...scopeOf(pw).querySelectorAll('input[type="password"]')].filter(visible).filter((i) => !/current-password/i.test(i.autocomplete));
+    if (f.length >= 3) f = f.slice(-2); // ancien mot de passe, nouveau, confirmation
+    return f;
+  };
+  const isNew = (pw) => {
+    if (/new-password/i.test(pw.autocomplete)) return true;
+    if (/current-password/i.test(pw.autocomplete)) return false;
+    if ([...scopeOf(pw).querySelectorAll('input[type="password"]')].filter(visible).length >= 2) return true;
+    const sc = scopeOf(pw);
+    const hint = [pw.name, pw.id, pw.placeholder, sc.id, sc.action, location.pathname].join(" ").toLowerCase();
+    return /sign.?up|register|regist|inscri|creat|cr[ée]er|nouveau|new.?pass|join|enroll/.test(hint);
+  };
+  const gen = () => {
+    const sets = ["abcdefghijkmnopqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "-_!@$%*+=?"];
+    const all = sets.join("");
+    const r = crypto.getRandomValues(new Uint32Array(20)), s = crypto.getRandomValues(new Uint32Array(20));
+    const out = [...r].map((v, i) => (i < 4 ? sets[i] : all)[v % (i < 4 ? sets[i] : all).length]);
+    for (let i = out.length - 1; i > 0; i--) { const j = s[i] % (i + 1); [out[i], out[j]] = [out[j], out[i]]; }
+    return out.join("");
+  };
+  let bubble = null;
+  const hide = () => { if (bubble) { bubble.remove(); bubble = null; } };
+  document.addEventListener("focusin", (e) => {
+    const pw = e.target;
+    if (!pw || pw.type !== "password" || pw.value || !isNew(pw)) return;
+    hide();
+    const value = gen();
+    const box = document.createElement("div");
+    const r = pw.getBoundingClientRect();
+    box.style.cssText = `position:absolute;z-index:2147483647;left:${r.left + scrollX}px;top:${r.bottom + scrollY + 4}px`;
+    const sh = box.attachShadow({ mode: "closed" });
+    sh.innerHTML = `<style>
+      button{all:initial;display:flex;flex-direction:column;gap:3px;min-width:240px;max-width:360px;padding:10px 12px;border-radius:10px;cursor:pointer;
+        background:#1f1f1d;color:#f2f1ee;font:13px system-ui,"Segoe UI",sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);border:1px solid #3a3a37}
+      button:hover{background:#2a2a27}
+      b{font-weight:600} code{font:13px Consolas,"Cascadia Code",monospace;color:#ff9a4d;word-break:break-all} span{color:#a9a7a1;font-size:12px}
+    </style><button><b></b><code></code><span></span></button>`;
+    sh.querySelector("b").textContent = "🔑 " + L.title;
+    sh.querySelector("code").textContent = value;
+    sh.querySelector("span").textContent = L.use + " · " + L.hint;
+    sh.querySelector("button").addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      for (const f of newFields(pw)) setValue(f, value);
+      hide();
+    });
+    document.documentElement.appendChild(box);
+    bubble = box;
+  }, true);
+  document.addEventListener("focusout", (e) => { if (e.target && e.target.type === "password") setTimeout(hide, 200); }, true);
+  document.addEventListener("input", (e) => { if (e.target && e.target.type === "password" && e.target.value) hide(); }, true);
+})();"##;
 
 /// Commandes qu'une page web a le droit d'envoyer (uniquement des raccourcis clavier).
 const PAGE_KEYS: &[&str] = &[
@@ -198,6 +271,7 @@ const PAGE_KEYS: &[&str] = &[
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
+#[derive(Clone)]
 pub enum UserEvent {
     Toolbar(String),             // commande venant de la barre d'outils
     Key(u32, String),            // raccourci clavier venant d'une page
@@ -233,12 +307,86 @@ pub enum UserEvent {
     Thumb(u32, String),          // miniature d'un onglet (data: URL JPEG)
     Pdf(u32, String),            // un PDF va s'ouvrir : on l'affiche dans le lecteur de Lynxi
     Tor(u8, String),             // connexion à Tor : (avancement en %, erreur éventuelle)
+    WinCmd(u32, String),         // commande venant d'une vue d'une fenêtre précise : (fenêtre, commande)
+    Open(Vec<String>, bool),     // une autre copie de Lynxi transmet des adresses (et « nouvelle fenêtre ? »)
+}
+
+/// Fenêtre à créer (traité dans la boucle d'événements, qui seule peut créer des fenêtres).
+enum WinReq {
+    /// Nouvelle fenêtre avec ces adresses (aucune : nouvel onglet ; privée ?).
+    Urls(Vec<String>, bool),
+    /// Détacher cet onglet dans une nouvelle fenêtre.
+    Move(u32),
+    /// Fenêtre de la session précédente.
+    Restore(store::SessionWindow),
+}
+
+/// État propre à une fenêtre. La fenêtre « courante » est rangée directement dans `App` ;
+/// les autres attendent ici et sont échangées avec elle quand un événement les concerne.
+struct Win {
+    key: u32,
+    tabs: Vec<Tab>,
+    toolbar: WebView,
+    host: Host,
+    active: u32,
+    find_open: bool,
+    fullscreen: bool,
+    page_fullscreen: bool,
+    strip: Option<WebView>,
+    panel_views: std::collections::HashMap<u32, WebView>,
+    panel_open: Option<u32>,
+    hover: Option<WebView>,
+    hover_tab: Option<u32>,
+    hover_pos: (f64, f64),
+    pending_perm: Option<(u64, String, String)>,
+    popup: Option<Popup>,
+    popup_closed: (String, Instant),
+    groups: Vec<store::Group>,
+    next_group: u32,
+    split: Option<(u32, u32)>,
+    sidebar: Option<WebView>,
+    resize_dir: Option<ResizeDirection>,
+    suggest_view: Option<WebView>,
+    suggestions: Vec<Suggestion>,
+    remote: Vec<String>,
+    suggest_sel: Option<usize>,
+    suggest_typed: String,
+    suggest_gen: u64,
+    bar: (f64, f64),
+    info: Option<Info>,
+    info_seq: u64,
+    pending_pw: Option<(String, String, String)>,
+    bar_sent: std::cell::Cell<u64>,
+}
+
+impl Win {
+    fn new(key: u32, host: Host, toolbar: WebView) -> Win {
+        Win {
+            key, tabs: Vec::new(), toolbar, host, active: 0, find_open: false, fullscreen: false, page_fullscreen: false,
+            strip: None, panel_views: std::collections::HashMap::new(), panel_open: None, hover: None, hover_tab: None,
+            hover_pos: (0.0, 0.0), pending_perm: None, popup: None, popup_closed: (String::new(), Instant::now()),
+            groups: Vec::new(), next_group: 1, split: None, sidebar: None, resize_dir: None, suggest_view: None,
+            suggestions: Vec::new(), remote: Vec::new(), suggest_sel: None, suggest_typed: String::new(), suggest_gen: 0,
+            bar: (160.0, 700.0), info: None, info_seq: 0, pending_pw: None, bar_sent: std::cell::Cell::new(0),
+        }
+    }
+}
+
+macro_rules! swap_window_fields {
+    ($app:expr, $w:expr) => {
+        swap_window_fields!(@ $app, $w; key, tabs, toolbar, host, active, find_open, fullscreen, page_fullscreen, strip,
+            panel_views, panel_open, hover, hover_tab, hover_pos, pending_perm, popup, popup_closed, groups, next_group,
+            split, sidebar, resize_dir, suggest_view, suggestions, remote, suggest_sel, suggest_typed, suggest_gen, bar,
+            info, info_seq, pending_pw, bar_sent)
+    };
+    (@ $app:expr, $w:expr; $($f:ident),*) => { $(std::mem::swap(&mut $app.$f, &mut $w.$f);)* };
 }
 
 /// Actions qu'on peut associer à un raccourci personnalisé : (action, nom, raccourci par défaut).
 pub const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("new", "Nouvel onglet", "Ctrl+T"),
     ("newprivate", "Nouvel onglet privé", "Ctrl+Maj+N"),
+    ("newwindow", "Nouvelle fenêtre", "Ctrl+N"),
     ("close", "Fermer l'onglet", "Ctrl+W"),
     ("reopen", "Rouvrir l'onglet fermé", "Ctrl+Maj+T"),
     ("nexttab", "Onglet suivant", "Ctrl+Tab"),
@@ -274,9 +422,70 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
 fn keys_js(st: &store::Settings) -> String {
     let map: std::collections::HashMap<&String, &String> =
         st.shortcuts.iter().filter(|(_, a)| SHORTCUTS.iter().any(|s| s.0 == a.as_str())).collect();
-    format!("window.__rfKeyMap = {};
-{}", serde_json::to_string(&map).unwrap_or_else(|_| "{}".into()), KEYS_JS)
+    let mut js = format!("window.__rfKeyMap = {};
+{}", serde_json::to_string(&map).unwrap_or_else(|_| "{}".into()), KEYS_JS);
+    if st.gestures {
+        let lang = i18n::resolve(&st.language);
+        let t = |s: &str| i18n::tr(&lang, s, &[]);
+        let labels = json!({
+            "L": t("Précédent"), "R": t("Suivant"), "U": t("Nouvel onglet"), "D": t("Fermer l'onglet"), "UD": t("Actualiser"),
+        });
+        js.push_str(&GESTURES_JS.replace("__LABELS__", &labels.to_string()));
+    }
+    js
 }
+
+/// Gestes de la souris : clic droit maintenu puis glisser (← précédent, → suivant, ↑ nouvel onglet,
+/// ↓ fermer l'onglet, ↑↓ actualiser). Sans mouvement, le menu du clic droit s'ouvre normalement.
+const GESTURES_JS: &str = r##"(() => {
+  if (window.top !== window || window.__lxGest || !window.ipc) return; window.__lxGest = 1;
+  const LABELS = __LABELS__;
+  const ACTIONS = { L: "back", R: "forward", U: "new", D: "close", UD: "reload" };
+  let g = null, block = false, ov = null;
+  const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "R" : "L") : (dy > 0 ? "D" : "U");
+  const ARROWS = { L: "←", R: "→", U: "↑", D: "↓" };
+  const draw = () => {
+    if (!ov) {
+      ov = document.createElement("div");
+      ov.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
+      ov.innerHTML = '<svg style="position:absolute;inset:0;width:100%;height:100%"><polyline fill="none" stroke="#ff7a1a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/></svg>'
+        + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(20,20,20,.85);color:#fff;font:600 16px system-ui,sans-serif;padding:10px 16px;border-radius:10px;white-space:nowrap"></div>';
+      document.documentElement.appendChild(ov);
+    }
+    ov.querySelector("polyline").setAttribute("points", g.pts.map((p) => p.join(",")).join(" "));
+    const label = LABELS[g.path];
+    ov.lastChild.textContent = [...g.path].map((d) => ARROWS[d]).join("") + (label ? "  " + label : "");
+  };
+  const end = () => {
+    if (!g) return;
+    const action = g.path && ACTIONS[g.path];
+    if (g.path) { block = true; setTimeout(() => { block = false; }, 500); }
+    if (ov) { ov.remove(); ov = null; }
+    g = null;
+    if (action) window.ipc.postMessage("key:" + action);
+  };
+  addEventListener("mousedown", (e) => {
+    if (e.button === 2) g = { lx: e.clientX, ly: e.clientY, path: "", pts: [[e.clientX, e.clientY]] };
+  }, true);
+  addEventListener("mousemove", (e) => {
+    if (!g) return;
+    if (!(e.buttons & 2)) { end(); return; }
+    g.pts.push([e.clientX, e.clientY]);
+    const dx = e.clientX - g.lx, dy = e.clientY - g.ly;
+    if (Math.hypot(dx, dy) >= 30) {
+      const d = dirOf(dx, dy);
+      if (g.path.slice(-1) !== d && g.path.length < 4) g.path += d;
+      g.lx = e.clientX; g.ly = e.clientY;
+    }
+    if (g.path) draw();
+  }, true);
+  addEventListener("mouseup", (e) => { if (e.button === 2) end(); }, true);
+  addEventListener("contextmenu", (e) => {
+    if (block || (g && g.path)) { e.preventDefault(); e.stopImmediatePropagation(); block = false; }
+  }, true);
+  addEventListener("blur", () => { if (ov) { ov.remove(); ov = null; } g = null; });
+})();
+"##;
 
 /// Dossier des extensions décompressées.
 fn extensions_dir() -> std::path::PathBuf {
@@ -336,6 +545,8 @@ struct Tab {
     thumb: String,
     /// Onglet « dans un autre pays » (passe par Tor) : code du pays.
     country: Option<String>,
+    /// Conteneur (cookies et connexions séparés) : son numéro.
+    container: Option<u32>,
 }
 
 /// Fenêtre + conteneur où sont placées les webviews.
@@ -346,6 +557,21 @@ struct Host {
 }
 
 impl Host {
+    /// Fait passer une vue (onglet) d'une autre fenêtre dans celle-ci.
+    fn adopt(&self, view: &WebView) {
+        #[cfg(windows)]
+        {
+            use tao::platform::windows::WindowExtWindows;
+            use wry::WebViewExtWindows;
+            let _ = view.reparent(self.window.hwnd() as isize);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use wry::WebViewExtUnix;
+            let _ = view.reparent(&self.fixed);
+        }
+    }
+
     fn build(&self, builder: WebViewBuilder) -> wry::Result<WebView> {
         #[cfg(target_os = "linux")]
         {
@@ -360,6 +586,15 @@ impl Host {
 }
 
 struct App {
+    /// Numéro de la fenêtre courante (les vues l'ajoutent à leurs messages).
+    key: u32,
+    /// Les autres fenêtres, et le numéro de la prochaine.
+    others: Vec<Win>,
+    next_key: u32,
+    /// Fenêtres à créer après l'événement en cours.
+    win_reqs: Vec<WinReq>,
+    /// « Quitter » : ferme toutes les fenêtres (et pas seulement la courante).
+    quit_all: bool,
     tabs: Vec<Tab>,
     toolbar: WebView,
     host: Host,
@@ -389,6 +624,14 @@ struct App {
     tor: Option<tor::Tor>,
     tor_context: Option<WebContext>,
     tor_protocol: bool,
+    /// Conteneurs : un contexte (dossier de données) par conteneur, créé au besoin.
+    container_ctx: std::collections::HashMap<u32, WebContext>,
+    container_protocol: std::collections::HashSet<u32>,
+    /// Effacement des cookies des sites fermés : numéro de la dernière demande, sites visités.
+    sweep_gen: u32,
+    sweep_origins: std::collections::HashSet<String>,
+    /// Mesure de mémoire demandée par le limiteur (et non par le gestionnaire des tâches).
+    ram_check: bool,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
     strip: Option<WebView>,
     panel_views: std::collections::HashMap<u32, WebView>,
@@ -520,6 +763,16 @@ fn privacy_js(st: &store::Settings) -> String {
     if st.cookie_banners {
         js.push_str(COOKIE_JS);
     }
+    if st.fingerprint {
+        // Graine tirée au démarrage : le bruit change à chaque session et d'un site à l'autre.
+        static SEED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        let seed = *SEED.get_or_init(|| {
+            let mut b = [0u8; 4];
+            let _ = getrandom::getrandom(&mut b);
+            u32::from_le_bytes(b)
+        });
+        js.push_str(&FINGERPRINT_JS.replace("__SEED__", &seed.to_string()));
+    }
     // « Mods » : CSS personnalisé appliqué à tous les sites.
     if !st.custom_css.trim().is_empty() {
         js.push_str(&format!(
@@ -529,6 +782,81 @@ fn privacy_js(st: &store::Settings) -> String {
     }
     js
 }
+
+/// Brouille l'empreinte du navigateur : un bruit invisible et stable pour un même site pendant
+/// la session (canvas, audio), carte graphique et matériel présentés comme ceux d'un PC courant.
+const FINGERPRINT_JS: &str = r##"(() => {
+  if (window.__lxFp) return; window.__lxFp = 1;
+  let h = __SEED__ >>> 0;
+  for (const c of (location.hostname || "local")) h = Math.imul(h ^ c.charCodeAt(0), 2654435761) >>> 0;
+  const rnd = (i) => { let x = (h ^ Math.imul(i + 1, 0x9E3779B1)) >>> 0; x ^= x >>> 16; x = Math.imul(x, 0x85EBCA6B) >>> 0; x ^= x >>> 13; x = Math.imul(x, 0xC2B2AE35) >>> 0; return (x ^ (x >>> 16)) >>> 0; };
+  // Les fonctions remplacées se présentent comme des fonctions natives.
+  const native = new WeakMap();
+  const fts = Function.prototype.toString;
+  const wrap = (proto, name, make) => {
+    const orig = proto && proto[name]; if (typeof orig !== "function") return;
+    const f = make(orig); native.set(f, fts.call(orig));
+    try { Object.defineProperty(proto, name, { value: f, configurable: true, writable: true }); } catch (e) {}
+  };
+  try {
+    const ts = function toString() { return native.has(this) ? native.get(this) : fts.call(this); };
+    native.set(ts, fts.call(fts));
+    Object.defineProperty(Function.prototype, "toString", { value: ts, configurable: true, writable: true });
+  } catch (e) {}
+
+  // ----- Canvas : quelques pixels changent d'une unité (invisible à l'œil). -----
+  const noise = (data, w, hgt) => {
+    const n = w * hgt; if (!n || n > 4000000) return;
+    const count = 8 + Math.floor(n / 1500);
+    for (let k = 0; k < count; k++) {
+      const p = (rnd(k) % n) * 4; if (data[p + 3] === 0) continue;
+      const ch = rnd(k + 7919) % 3; data[p + ch] = data[p + ch] ^ 1;
+    }
+  };
+  const C2D = window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
+  const origGet = C2D && C2D.getImageData;
+  wrap(C2D, "getImageData", (orig) => function getImageData(...a) {
+    const img = orig.apply(this, a); try { noise(img.data, img.width, img.height); } catch (e) {} return img;
+  });
+  const noisyCopy = (canvas) => {
+    const w = canvas.width, hgt = canvas.height;
+    if (!w || !hgt || w * hgt > 4000000 || !origGet) return null;
+    try {
+      const ctx = canvas.getContext("2d"); if (!ctx) return null;
+      const img = origGet.call(ctx, 0, 0, w, hgt); noise(img.data, w, hgt);
+      const c = document.createElement("canvas"); c.width = w; c.height = hgt;
+      c.getContext("2d").putImageData(img, 0, 0); return c;
+    } catch (e) { return null; }
+  };
+  const HC = window.HTMLCanvasElement && HTMLCanvasElement.prototype;
+  wrap(HC, "toDataURL", (orig) => function toDataURL(...a) { const c = noisyCopy(this); return orig.apply(c || this, a); });
+  wrap(HC, "toBlob", (orig) => function toBlob(...a) { const c = noisyCopy(this); return orig.apply(c || this, a); });
+
+  // ----- WebGL : carte graphique courante (Intel), au lieu du modèle exact. -----
+  for (const G of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+    wrap(G && G.prototype, "getParameter", (orig) => function getParameter(p) {
+      if (p === 37445) return "Google Inc. (Intel)";
+      if (p === 37446) return "ANGLE (Intel, Intel(R) UHD Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)";
+      return orig.call(this, p);
+    });
+  }
+
+  // ----- Audio : bruit infime (inaudible) dans les échantillons lus. -----
+  const seen = new WeakSet();
+  wrap(window.AudioBuffer && AudioBuffer.prototype, "getChannelData", (orig) => function getChannelData(ch) {
+    const d = orig.call(this, ch);
+    if (!seen.has(d)) { seen.add(d); for (let i = 0; i < d.length; i += 97) d[i] += ((rnd(i) % 1000) - 500) * 1e-10; }
+    return d;
+  });
+  wrap(window.AnalyserNode && AnalyserNode.prototype, "getFloatFrequencyData", (orig) => function getFloatFrequencyData(arr) {
+    orig.call(this, arr); for (let i = 0; i < arr.length; i += 7) arr[i] += ((rnd(i) % 100) - 50) * 1e-5;
+  });
+
+  // ----- Matériel : valeurs les plus répandues. -----
+  try { Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { get: () => 8, configurable: true }); } catch (e) {}
+  try { if ("deviceMemory" in Navigator.prototype) Object.defineProperty(Navigator.prototype, "deviceMemory", { get: () => 8, configurable: true }); } catch (e) {}
+})();
+"##;
 
 /// Refuse les bandeaux de cookies : boutons des outils de consentement connus, puis boutons « Tout refuser ».
 const COOKIE_JS: &str = r##"(() => {
@@ -568,10 +896,95 @@ const COOKIE_JS: &str = r##"(() => {
 })();
 "##;
 
+/// Lynxi est-il le navigateur par défaut ? (toujours false hors Windows)
+pub fn is_default_browser() -> bool {
+    #[cfg(windows)]
+    return win::is_default_browser();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Pages internes enregistrées sous un ancien nom (rustfox://…, lynxeye://…) : nouvelle adresse.
+fn migrate_url(url: &str) -> String {
+    let mut url = url.to_string();
+    for old in ["rustfox", "lynxeye"] {
+        url = url.replace(&format!("http://{old}.localhost/"), &internal_url("")).replace(&format!("{old}://localhost/"), &internal_url(""));
+    }
+    url
+}
+
+/// Fenêtre sans cadre Windows : les onglets prennent la place de la barre de titre (comme Chrome).
+fn build_host(target: &tao::event_loop::EventLoopWindowTarget<UserEvent>, near: Option<&Window>) -> Option<Host> {
+    let mut builder = WindowBuilder::new()
+        .with_title("Lynxi")
+        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .with_min_inner_size(LogicalSize::new(520.0, 320.0))
+        .with_decorations(false)
+        .with_visible(false)
+        .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok());
+    // Nouvelle fenêtre : même taille que la courante, un peu décalée.
+    if let Some(w) = near {
+        builder = builder.with_inner_size(w.inner_size());
+        if let Ok(pos) = w.outer_position() {
+            builder = builder.with_position(tao::dpi::PhysicalPosition::new(pos.x + 36, pos.y + 36));
+        }
+    }
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_undecorated_shadow(true)
+    };
+    let window = builder.build(target).ok()?;
+
+    #[cfg(target_os = "linux")]
+    let fixed = {
+        use gtk::prelude::*;
+        use tao::platform::unix::WindowExtUnix;
+        let fixed = gtk::Fixed::new();
+        let vbox = window.default_vbox()?;
+        vbox.pack_start(&fixed, true, true, 0);
+        fixed.show_all();
+        fixed
+    };
+
+    Some(Host {
+        window,
+        #[cfg(target_os = "linux")]
+        fixed,
+    })
+}
+
+/// Barre d'onglets et d'adresse d'une fenêtre (ses messages portent le numéro de la fenêtre).
+fn build_toolbar(
+    host: &Host,
+    context: &mut WebContext,
+    engine_args: &str,
+    html: &str,
+    (r, g, b): (u8, u8, u8),
+    proxy: EventLoopProxy<UserEvent>,
+    key: u32,
+) -> wry::Result<WebView> {
+    host.build(
+        with_engine_options(WebViewBuilder::new_with_web_context(context), engine_args)
+            .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
+            .with_html(html)
+            .with_background_color((r, g, b, 255))
+            .with_ipc_handler(move |req| {
+                let msg = req.body();
+                let msg = msg.strip_prefix("key:").unwrap_or(msg);
+                let _ = proxy.send_event(UserEvent::WinCmd(key, msg.to_string()));
+            }),
+    )
+}
+
 fn main() -> wry::Result<()> {
     profiles::init_from_args();
-    // Ce profil est déjà ouvert dans une autre fenêtre : on ne mélange pas ses données.
+    let startup_urls = instance::startup_urls();
+    // Ce profil est déjà ouvert : on lui passe les liens (ou une nouvelle fenêtre) et on s'arrête là.
     if !profiles::lock(&data_dir()) {
+        if instance::send_to_running(&data_dir(), &startup_urls) {
+            return Ok(());
+        }
         #[cfg(windows)]
         win::alert(&i18n::tr(
             &i18n::resolve("auto"),
@@ -582,38 +995,8 @@ fn main() -> wry::Result<()> {
     }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-
-    // Fenêtre sans cadre Windows : les onglets prennent la place de la barre de titre (comme Chrome).
-    let builder = WindowBuilder::new()
-        .with_title("Lynxi")
-        .with_inner_size(LogicalSize::new(1280.0, 820.0))
-        .with_min_inner_size(LogicalSize::new(520.0, 320.0))
-        .with_decorations(false)
-        .with_visible(false)
-        .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok());
-    #[cfg(windows)]
-    let builder = {
-        use tao::platform::windows::WindowBuilderExtWindows;
-        builder.with_undecorated_shadow(true)
-    };
-    let window = builder.build(&event_loop).expect("impossible de créer la fenêtre");
-
-    #[cfg(target_os = "linux")]
-    let fixed = {
-        use gtk::prelude::*;
-        use tao::platform::unix::WindowExtUnix;
-        let fixed = gtk::Fixed::new();
-        let vbox = window.default_vbox().expect("conteneur GTK introuvable");
-        vbox.pack_start(&fixed, true, true, 0);
-        fixed.show_all();
-        fixed
-    };
-
-    let host = Host {
-        window,
-        #[cfg(target_os = "linux")]
-        fixed,
-    };
+    instance::listen(data_dir(), proxy.clone());
+    let host = build_host(&event_loop, None).expect("impossible de créer la fenêtre");
 
     let dir = data_dir();
     let _ = std::fs::create_dir_all(dir.join("profil"));
@@ -623,6 +1006,17 @@ fn main() -> wry::Result<()> {
     // « Effacer à la fermeture » : cookies, cache et données des sites sont supprimés au démarrage suivant.
     if store.lock().unwrap().settings.clear_on_exit {
         wipe_web_data(&dir);
+    }
+    // Conteneurs supprimés : leurs données (cookies, cache…) sont effacées.
+    {
+        let ids: Vec<String> = store.lock().unwrap().settings.containers.iter().map(|c| c.id.to_string()).collect();
+        if let Ok(entries) = std::fs::read_dir(dir.join("containers")) {
+            for e in entries.flatten() {
+                if !ids.contains(&e.file_name().to_string_lossy().to_string()) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
     }
     let engine_args = engine_args(&store.lock().unwrap().settings);
     let privacy_script = privacy_js(&store.lock().unwrap().settings);
@@ -635,20 +1029,14 @@ fn main() -> wry::Result<()> {
         host.window.set_background_color(Some((r, g, b, 255)));
     }
 
-    let p = proxy.clone();
-    let toolbar = host.build(
-        with_engine_options(WebViewBuilder::new_with_web_context(&mut context), &engine_args)
-            .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
-            .with_html(toolbar_html(&head, &keys_script))
-            .with_background_color({
-                let (r, g, b) = theme::background(&store.lock().unwrap().settings);
-                (r, g, b, 255)
-            })
-            .with_ipc_handler(move |req| {
-                let msg = req.body();
-                let msg = msg.strip_prefix("key:").unwrap_or(msg);
-                let _ = p.send_event(UserEvent::Toolbar(msg.to_string()));
-            }),
+    let toolbar = build_toolbar(
+        &host,
+        &mut context,
+        &engine_args,
+        &toolbar_html(&head, &keys_script),
+        theme::background(&store.lock().unwrap().settings),
+        proxy.clone(),
+        1,
     );
     // Sans moteur WebView2 qui fonctionne, Lynxi ne peut rien afficher : on le dit au lieu de se fermer en silence.
     let toolbar = match toolbar {
@@ -665,6 +1053,11 @@ fn main() -> wry::Result<()> {
     };
 
     let mut app = App {
+        key: 1,
+        others: Vec::new(),
+        next_key: 2,
+        win_reqs: Vec::new(),
+        quit_all: false,
         tabs: Vec::new(),
         toolbar,
         host,
@@ -687,6 +1080,11 @@ fn main() -> wry::Result<()> {
         tor: None,
         tor_context: None,
         tor_protocol: false,
+        container_ctx: std::collections::HashMap::new(),
+        container_protocol: std::collections::HashSet::new(),
+        sweep_gen: 0,
+        sweep_origins: std::collections::HashSet::new(),
+        ram_check: false,
         strip: None,
         panel_views: std::collections::HashMap::new(),
         panel_open: None,
@@ -731,7 +1129,7 @@ fn main() -> wry::Result<()> {
         let p = app.proxy.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(3));
-            let _ = p.send_event(UserEvent::Toolbar("show".into()));
+            let _ = p.send_event(UserEvent::WinCmd(1, "show".into()));
         });
     }
     app.groups = session.groups.clone();
@@ -754,32 +1152,62 @@ fn main() -> wry::Result<()> {
     if welcome {
         app.open_tab(Some(internal_url("welcome")), false, None);
     } else if session.tabs.is_empty() {
-        app.open_tab(None, false, None);
+        if startup_urls.is_empty() {
+            app.open_tab(None, false, None);
+        }
     } else {
         for t in &session.tabs {
-            // Pages internes enregistrées sous l'ancien nom (rustfox://…) : nouvelle adresse.
-            let mut url = t.url.clone();
-            for old in ["rustfox", "lynxeye"] {
-                url = url.replace(&format!("http://{old}.localhost/"), &internal_url("")).replace(&format!("{old}://localhost/"), &internal_url(""));
-            }
-            let id = app.add_tab(url, t.title.clone(), false, None);
+            let id = app.add_tab(migrate_url(&t.url), t.title.clone(), false, None);
             if let Some(tab) = app.tab_mut(id) {
                 tab.pinned = t.pinned;
                 tab.group = t.group;
+                tab.container = t.container;
             }
         }
         app.groups.retain(|g| session.tabs.iter().any(|t| t.group == Some(g.id)));
         let id = app.tabs[session.active.min(app.tabs.len() - 1)].id;
         app.select(id);
+        // Les autres fenêtres de la dernière fois.
+        for w in session.windows {
+            app.win_reqs.push(WinReq::Restore(w));
+        }
+    }
+    // Effacement des cookies des sites fermés : les sites de l'historique récent sont vérifiés
+    // (au cas où Lynxi aurait été fermé brusquement la dernière fois).
+    if app.store.lock().unwrap().settings.cookie_autodelete {
+        let origins: Vec<String> = app.store.lock().unwrap().history.iter().rev().take(3000)
+            .filter(|v| v.url.starts_with("http"))
+            .map(|v| format!("{}://{}", v.url.split("://").next().unwrap_or("https"), adblock::host_of(&v.url)))
+            .collect();
+        app.sweep_origins.extend(origins);
+        app.schedule_sweep();
+    }
+    // Quelques secondes après le démarrage : proposer Lynxi comme navigateur par défaut.
+    if !welcome {
+        let p = app.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(6));
+            let _ = p.send_event(UserEvent::WinCmd(1, "defaultask".into()));
+        });
+    }
+    // Liens reçus au lancement (Lynxi navigateur par défaut, fichier ouvert avec Lynxi…).
+    for u in startup_urls {
+        app.open_tab(Some(u), false, None);
     }
 
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         if Instant::now() >= app.next_tick {
             app.next_tick = Instant::now() + Duration::from_secs(30);
-            app.sleep_tick();
+            app.for_all_windows(|a| a.sleep_tick());
+            // Limiteur de mémoire : on mesure, puis `limit_memory` décharge des onglets si besoin.
+            #[cfg(windows)]
+            if app.store.lock().unwrap().settings.ram_limit_mb > 0 {
+                app.ram_check = true;
+                win::process_infos(&app.toolbar, app.proxy.clone());
+            }
             app.store.lock().unwrap().save_privacy();
             app.ticks += 1;
-            if app.tor.is_some() && !app.tabs.iter().any(|t| t.country.is_some()) {
+            if app.tor.is_some() && !app.any_tab(|t| t.country.is_some()) {
                 app.tor = None; // arrête Tor
             }
             if app.ticks % 20 == 0 && !app.store.lock().unwrap().settings.sync_dir.is_empty() {
@@ -789,32 +1217,14 @@ fn main() -> wry::Result<()> {
         *control_flow = ControlFlow::WaitUntil(app.next_tick);
         let exit = match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => false,
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => true,
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                app.close_popup();
-                app.close_suggest();
-                app.layout();
-                false
-            }
-            Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {
-                app.close_popup();
-                app.close_suggest();
-                false
-            }
-            // Bordures de la fenêtre : redimensionnement à la souris.
-            Event::WindowEvent { event: WindowEvent::CursorMoved { position, .. }, .. } => {
-                app.update_resize_cursor(position.x, position.y);
-                false
-            }
-            Event::WindowEvent { event: WindowEvent::MouseInput { state: tao::event::ElementState::Pressed, button: tao::event::MouseButton::Left, .. }, .. } => {
-                if let Some(dir) = app.resize_dir {
-                    let _ = app.host.window.drag_resize_window(dir);
-                }
-                false
-            }
-            Event::UserEvent(ev) => app.handle(ev),
+            Event::WindowEvent { window_id, event, .. } => app.window_event(window_id, event),
+            Event::UserEvent(ev) => app.dispatch(ev),
             _ => false,
         };
+        // Fenêtres demandées pendant l'événement (seule la boucle peut les créer).
+        for req in std::mem::take(&mut app.win_reqs) {
+            app.open_window(target, req);
+        }
         if exit {
             app.tor = None; // arrête Tor
             app.save_session();
@@ -1053,6 +1463,8 @@ impl App {
         let tab = Tab {
             id, view: None, icon: String::new(), blocked: 0, title, url, private, zoom: 1.0, loading: false,
             hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, upgraded: None, thumb: String::new(), country: None,
+            // Un onglet ouvert depuis un onglet de conteneur reste dans ce conteneur.
+            container: if private { None } else { after.and_then(|a| self.tab(a)).and_then(|t| t.container) },
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
@@ -1075,15 +1487,27 @@ impl App {
             None => self.engine_args.clone(),
         };
 
+        // Conteneur : son propre dossier de données (cookies, connexions, cache).
+        let container = if tor_port.is_none() && !private { self.tab(id).and_then(|t| t.container) } else { None };
+        if let Some(c) = container {
+            self.container_ctx
+                .entry(c)
+                .or_insert_with(|| WebContext::new(Some(data_dir().join("containers").join(c.to_string()))));
+        }
+
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         let register_protocol = if tor_port.is_some() {
             cfg!(windows) || !std::mem::replace(&mut self.tor_protocol, true)
+        } else if let Some(c) = container {
+            cfg!(windows) || self.container_protocol.insert(c)
         } else {
             cfg!(windows) || private || !self.context.is_custom_protocol_registered(pages::SCHEME)
         };
 
         // Sous Linux, un onglet privé utilise son propre contexte éphémère.
         let base = if let (Some(_), Some(ctx)) = (tor_port, self.tor_context.as_mut()) {
+            WebViewBuilder::new_with_web_context(ctx)
+        } else if let Some(ctx) = container.and_then(|c| self.container_ctx.get_mut(&c)) {
             WebViewBuilder::new_with_web_context(ctx)
         } else if cfg!(target_os = "linux") && private {
             WebViewBuilder::new()
@@ -1100,7 +1524,7 @@ impl App {
             .with_incognito(private)
             .with_devtools(true)
             .with_initialization_script(self.keys_js.clone())
-            .with_initialization_script(PW_JS)
+            .with_initialization_script(pw_js(&self.lang, self.store.lock().unwrap().settings.passwords))
             .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
             .with_navigation_handler({
                 let (st, px) = (self.store.clone(), self.proxy.clone());
@@ -1299,12 +1723,61 @@ impl App {
     }
 
     /// Ferme un onglet. Renvoie true s'il n'en reste plus (le navigateur se ferme).
+    /// Onglet du profil principal (ni privé, ni conteneur, ni autre pays) : concerné par l'effacement des cookies.
+    fn main_profile(t: &Tab) -> bool {
+        !t.private && t.container.is_none() && t.country.is_none()
+    }
+
+    /// Demande un effacement des cookies des sites fermés, dans 15 s (repoussé à chaque nouvelle demande).
+    fn schedule_sweep(&mut self) {
+        if !cfg!(windows) || !self.store.lock().unwrap().settings.cookie_autodelete {
+            return;
+        }
+        self.sweep_gen += 1;
+        let (g, p) = (self.sweep_gen, self.proxy.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(15));
+            let _ = p.send_event(UserEvent::Action(format!("cookiesweep:{g}")));
+        });
+    }
+
+    /// Efface les cookies et données des sites sans onglet ouvert (sauf les sites gardés).
+    fn sweep_cookies(&mut self) {
+        let mut keep: std::collections::HashSet<String> = {
+            let st = self.store.lock().unwrap();
+            if !st.settings.cookie_autodelete {
+                return;
+            }
+            st.settings.cookie_keep.iter().map(|k| adblock::base_domain(k).to_string()).collect()
+        };
+        let open = self.tabs.iter().chain(self.others.iter().flat_map(|w| w.tabs.iter()));
+        for t in open.filter(|t| Self::main_profile(t) && t.url.starts_with("http")) {
+            keep.insert(adblock::base_domain(&adblock::host_of(&t.url)).to_string());
+        }
+        let origins: Vec<String> = self
+            .sweep_origins
+            .iter()
+            .filter(|o| !keep.contains(adblock::base_domain(&adblock::host_of(o))))
+            .cloned()
+            .collect();
+        for o in &origins {
+            self.sweep_origins.remove(o);
+        }
+        #[cfg(windows)]
+        win::sweep_site_data(&self.toolbar, keep, origins);
+        #[cfg(not(windows))]
+        let _ = (keep, origins);
+    }
+
     fn close_tab(&mut self, id: u32) -> bool {
         let Some(i) = self.index_of(id) else { return false };
         if self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
             self.split = None;
         }
         let tab = self.tabs.remove(i);
+        if Self::main_profile(&tab) && tab.url.starts_with("http") {
+            self.schedule_sweep();
+        }
         if !tab.private && !tab.url.is_empty() && internal_page(&tab.url) != Some("newtab") {
             self.closed.push((tab.url.clone(), tab.title.clone(), i));
             if self.closed.len() > 25 {
@@ -1380,6 +1853,10 @@ impl App {
 
     fn state_json(&self) -> serde_json::Value {
         let st = self.store.lock().unwrap();
+        let ctr = |c: Option<u32>| {
+            c.and_then(|c| st.settings.containers.iter().find(|x| x.id == c))
+                .map(|x| json!({ "name": i18n::tr(&self.lang, &x.name, &[]), "color": x.color }))
+        };
         let tabs: Vec<_> = self
             .tabs
             .iter()
@@ -1397,7 +1874,8 @@ impl App {
                 json!({ "id": t.id, "title": title, "private": t.private && t.country.is_none(), "loading": t.loading, "icon": icon,
                         "pinned": t.pinned, "group": t.group, "muted": t.muted, "audible": t.audible,
                         "split": self.split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false),
-                        "country": t.country.as_deref().and_then(tor::country).map(|c| c.3) })
+                        "country": t.country.as_deref().and_then(tor::country).map(|c| c.3),
+                        "ctr": ctr(t.container) })
             })
             .collect();
         let cur = self.current();
@@ -1416,6 +1894,7 @@ impl App {
             "private": cur.map(|t| t.private && t.country.is_none()).unwrap_or(false),
             "country": cur.and_then(|t| t.country.as_deref()).and_then(tor::country).map(|c| json!({ "code": c.0, "name": i18n::tr(&self.lang, c.1, &[]), "flag": c.3 })),
             "loading": cur.map(|t| t.loading).unwrap_or(false),
+            "ctr": ctr(cur.and_then(|t| t.container)),
             "engine": st.settings.engine,
             "find": self.find_open,
             "dl": { "count": dl_count, "progress": dl_progress },
@@ -1500,6 +1979,7 @@ impl App {
 
     /// Affiche un message dans la barre d'information. `ttl` : fermeture automatique (secondes).
     fn show_info(&mut self, text: String, buttons: Vec<(String, String, bool)>, ttl: Option<u64>) {
+        let key = self.key;
         self.answer_perm(None);
         self.info_seq += 1;
         let id = self.info_seq;
@@ -1508,7 +1988,7 @@ impl App {
             let p = self.proxy.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(secs));
-                let _ = p.send_event(UserEvent::Toolbar(format!("infoexpire:{id}")));
+                let _ = p.send_event(UserEvent::WinCmd(key, format!("infoexpire:{id}")));
             });
         }
         self.layout();
@@ -1614,14 +2094,29 @@ impl App {
 
     /// Enregistre les onglets ouverts (hors onglets privés) pour la prochaine fois.
     fn save_session(&self) {
-        let mut session = Session::default();
-        for t in self.tabs.iter().filter(|t| !t.private) {
-            if t.id == self.active {
-                session.active = session.tabs.len();
+        // Une fenêtre : ses onglets (sauf privés), l'onglet affiché et ses groupes.
+        fn window(tabs: &[Tab], active: u32, groups: &[store::Group]) -> store::SessionWindow {
+            let mut w = store::SessionWindow { groups: groups.to_vec(), ..Default::default() };
+            for t in tabs.iter().filter(|t| !t.private) {
+                if t.id == active {
+                    w.active = w.tabs.len();
+                }
+                w.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group, container: t.container });
             }
-            session.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group });
+            w
         }
-        session.groups = self.groups.clone();
+        let main = window(&self.tabs, self.active, &self.groups);
+        let session = Session {
+            tabs: main.tabs,
+            active: main.active,
+            groups: main.groups,
+            windows: self
+                .others
+                .iter()
+                .map(|w| window(&w.tabs, w.active, &w.groups))
+                .filter(|w| !w.tabs.is_empty())
+                .collect(),
+        };
         self.store.lock().unwrap().save_session(&session);
     }
 
@@ -1691,6 +2186,7 @@ impl App {
     }
 
     fn show_suggest(&mut self) {
+        let key = self.key;
         let h = 10.0 + 36.0 * self.suggestions.len() as f64;
         let bounds = rect(self.bar.0, TABS_H + NAV_H - 5.0, self.bar.1, h);
         if self.suggest_view.is_none() {
@@ -1701,7 +2197,7 @@ impl App {
                 .with_html(html)
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
-                    let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+                    let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
                 });
             self.suggest_view = self.host.build(builder).ok();
         } else if let Some(v) = &self.suggest_view {
@@ -1757,6 +2253,7 @@ impl App {
 
     /// Ouvre une fenêtre surgissante. Un second clic sur le même bouton la referme.
     fn open_popup(&mut self, kind: &str, html: String, x: f64, y: f64, w: f64, h: f64) {
+        let key = self.key;
         if self.popup.as_ref().map(|p| p.kind == kind).unwrap_or(false) {
             self.close_popup();
             return;
@@ -1773,7 +2270,7 @@ impl App {
             .with_html(html)
             .with_focused(true)
             .with_ipc_handler(move |req| {
-                let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+                let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
             });
         if let Ok(view) = self.host.build(builder) {
             let _ = view.focus();
@@ -1852,6 +2349,13 @@ impl App {
             items.push(json!({ "label": tr("Fermer l'écran partagé"), "cmd": "unsplit" }));
         } else if id != self.active {
             items.push(json!({ "label": tr("Écran partagé avec l'onglet actif"), "cmd": format!("split:{id}") }));
+        }
+        if self.tabs.len() > 1 {
+            items.push(json!({ "label": tr("Déplacer vers une nouvelle fenêtre"), "cmd": format!("movewindow:{id}") }));
+        }
+        if !self.tab(id).map(|t| t.private).unwrap_or(true) {
+            let (x, y) = (args.get(1).copied().unwrap_or("0"), args.get(2).copied().unwrap_or("0"));
+            items.push(json!({ "label": tr("Rouvrir dans un conteneur"), "cmd": format!("reopenin:{id},{x},{y}") }));
         }
         items.push(json!({ "sep": true }));
         items.push(json!({ "label": tr("Fermer"), "cmd": format!("close:{id}"), "sc": "Ctrl+W" }));
@@ -1941,6 +2445,29 @@ impl App {
         self.open_ctx("country", json!(items), x, y);
     }
 
+    /// Liste des conteneurs (pour ouvrir un onglet, ou rouvrir l'onglet `tab` dans l'un d'eux).
+    fn container_menu(&mut self, cmd: &str, tab: Option<u32>, arg: &str) {
+        let args: Vec<&str> = std::iter::once("0").chain(arg.split(',')).collect();
+        let current = tab.and_then(|t| self.tab(t)).and_then(|t| t.container);
+        let prefix = match tab { Some(t) => format!("{cmd}:{t},"), None => format!("{cmd}:") };
+        let mut items: Vec<_> = self.store.lock().unwrap().settings.containers.iter().map(|c| {
+            let mark = if current == Some(c.id) { " ✓" } else { "" };
+            json!({ "label": format!("{}{mark}", i18n::tr(&self.lang, &c.name, &[])), "cmd": format!("{prefix}{}", c.id), "dot": c.color })
+        }).collect();
+        if tab.is_some() && current.is_some() {
+            items.push(json!({ "label": self.tr("Sans conteneur", &[]), "cmd": format!("{prefix}0") }));
+        }
+        items.push(json!({ "sep": true }));
+        items.push(json!({ "label": self.tr("Gérer les conteneurs", &[]), "cmd": "settings" }));
+        let (x, y) = if arg.is_empty() {
+            let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+            (self.menu_x(size.width), TABS_H + NAV_H - 4.0)
+        } else {
+            self.popup_pos(&args)
+        };
+        self.open_ctx("container", json!(items), x, y);
+    }
+
     /// Ouvre un onglet qui passe par Tor, avec une sortie dans le pays choisi.
     fn open_country_tab(&mut self, cc: &str) {
         if tor::country(cc).is_none() {
@@ -1991,6 +2518,7 @@ impl App {
 
     /// Crée la barre du panneau latéral si elle est activée.
     fn ensure_strip(&mut self) {
+        let key = self.key;
         let on = self.store.lock().unwrap().settings.panel_bar;
         if !on {
             self.strip = None;
@@ -2008,7 +2536,7 @@ impl App {
             .with_html(html)
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
-                let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+                let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
             });
         self.strip = self.host.build(builder).ok();
     }
@@ -2142,6 +2670,7 @@ impl App {
 
     /// Aperçu d'un onglet survolé : titre, adresse, miniature et mémoire.
     fn show_hover(&mut self, arg: &str) {
+        let key = self.key;
         let args: Vec<&str> = arg.split(',').collect();
         let Some(id) = args.first().and_then(|v| v.parse::<u32>().ok()) else { return };
         if self.popup.is_some() {
@@ -2171,7 +2700,7 @@ impl App {
                 .with_transparent(true)
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
-                    let _ = p.send_event(UserEvent::Toolbar(req.body().to_string()));
+                    let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
                 });
             self.hover = self.host.build(builder).ok();
             if let Some(h) = &self.hover { let _ = h.set_visible(false); }
@@ -2180,7 +2709,7 @@ impl App {
             let again = format!("hoverretry:{arg}");
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(250));
-                let _ = p.send_event(UserEvent::Toolbar(again));
+                let _ = p.send_event(UserEvent::WinCmd(key, again));
             });
             self.hover_tab = Some(id);
             return;
@@ -2317,6 +2846,7 @@ impl App {
 
     /// Crée ou supprime la colonne des onglets verticaux selon le réglage.
     fn ensure_sidebar(&mut self) {
+        let key = self.key;
         if !self.vertical() {
             self.sidebar = None;
             return;
@@ -2333,7 +2863,7 @@ impl App {
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
                 let msg = req.body();
-                let _ = p.send_event(UserEvent::Toolbar(msg.strip_prefix("key:").unwrap_or(msg).to_string()));
+                let _ = p.send_event(UserEvent::WinCmd(key, msg.strip_prefix("key:").unwrap_or(msg).to_string()));
             });
         self.sidebar = self.host.build(builder).ok();
     }
@@ -2526,6 +3056,345 @@ impl App {
         Some(false)
     }
 
+    // ----- Plusieurs fenêtres -----
+
+    /// Échange la fenêtre courante avec la fenêtre rangée `others[i]`.
+    fn swap_win(&mut self, i: usize) {
+        let w = &mut self.others[i];
+        swap_window_fields!(self, w);
+    }
+
+    /// Exécute `f` avec la fenêtre `i` comme fenêtre courante (None : la courante).
+    fn in_window<R>(&mut self, i: Option<usize>, f: impl FnOnce(&mut App) -> R) -> R {
+        match i {
+            None => f(self),
+            Some(i) => {
+                self.swap_win(i);
+                let r = f(self);
+                self.swap_win(i);
+                r
+            }
+        }
+    }
+
+    fn for_all_windows(&mut self, mut f: impl FnMut(&mut App)) {
+        f(self);
+        for i in 0..self.others.len() {
+            self.in_window(Some(i), &mut f);
+        }
+    }
+
+    fn any_tab(&self, f: impl Fn(&Tab) -> bool) -> bool {
+        self.tabs.iter().any(&f) || self.others.iter().any(|w| w.tabs.iter().any(&f))
+    }
+
+    /// Fenêtre (None : la courante) qui contient cet onglet.
+    fn window_of_tab(&self, id: u32) -> Option<usize> {
+        if self.tabs.iter().any(|t| t.id == id) {
+            return None;
+        }
+        self.others.iter().position(|w| w.tabs.iter().any(|t| t.id == id))
+    }
+
+    /// Fenêtre (None : la courante) d'après son numéro ; Err si elle n'existe plus.
+    fn window_of_key(&self, key: u32) -> Result<Option<usize>, ()> {
+        if self.key == key {
+            return Ok(None);
+        }
+        self.others.iter().position(|w| w.key == key).map(Some).ok_or(())
+    }
+
+    /// Événement de fenêtre (tao) : envoyé à la bonne fenêtre. Renvoie true pour quitter Lynxi.
+    fn window_event(&mut self, id: tao::window::WindowId, event: WindowEvent) -> bool {
+        let target = if self.host.window.id() == id {
+            None
+        } else {
+            match self.others.iter().position(|w| w.host.window.id() == id) {
+                Some(i) => Some(i),
+                None => return false,
+            }
+        };
+        match event {
+            // La fenêtre activée devient la fenêtre courante.
+            WindowEvent::Focused(true) => {
+                if let Some(i) = target {
+                    self.close_popup();
+                    self.close_suggest();
+                    self.swap_win(i);
+                }
+                false
+            }
+            WindowEvent::CloseRequested => self.close_window(target),
+            event => {
+                self.in_window(target, |a| match event {
+                    WindowEvent::Resized(_) => {
+                        a.close_popup();
+                        a.close_suggest();
+                        a.layout();
+                    }
+                    WindowEvent::Focused(false) => {
+                        a.close_popup();
+                        a.close_suggest();
+                    }
+                    // Bordures de la fenêtre : redimensionnement à la souris.
+                    WindowEvent::CursorMoved { position, .. } => a.update_resize_cursor(position.x, position.y),
+                    WindowEvent::MouseInput { state: tao::event::ElementState::Pressed, button: tao::event::MouseButton::Left, .. } => {
+                        if let Some(dir) = a.resize_dir {
+                            let _ = a.host.window.drag_resize_window(dir);
+                        }
+                    }
+                    _ => {}
+                });
+                false
+            }
+        }
+    }
+
+    /// Ferme une fenêtre (None : la courante). Renvoie true si c'était la dernière : Lynxi se ferme.
+    fn close_window(&mut self, target: Option<usize>) -> bool {
+        if self.quit_all || self.others.is_empty() {
+            return true;
+        }
+        let mut w = match target {
+            Some(i) => self.others.remove(i),
+            None => {
+                let mut w = self.others.pop().expect("au moins une autre fenêtre");
+                swap_window_fields!(self, w);
+                w
+            }
+        };
+        // Ses onglets peuvent être rouverts avec Ctrl+Maj+T.
+        for (i, t) in w.tabs.iter().enumerate() {
+            if !t.private && !t.url.is_empty() && internal_page(&t.url) != Some("newtab") {
+                self.closed.push((t.url.clone(), t.title.clone(), i));
+            }
+        }
+        let excess = self.closed.len().saturating_sub(25);
+        self.closed.drain(..excess);
+        // Les pages se ferment avant la fenêtre qui les contient.
+        w.tabs.clear();
+        drop(w);
+        self.save_session();
+        self.host.window.set_focus();
+        self.layout();
+        self.sync();
+        false
+    }
+
+    /// Exécute un événement dans une fenêtre ; si elle demande à se fermer, on la ferme.
+    fn run_in(&mut self, target: Option<usize>, ev: UserEvent) -> bool {
+        let close = self.in_window(target, |a| a.handle(ev));
+        if close { self.close_window(target) } else { false }
+    }
+
+    /// Envoie un événement à la fenêtre qu'il concerne. Renvoie true pour quitter Lynxi.
+    fn dispatch(&mut self, ev: UserEvent) -> bool {
+        use UserEvent as E;
+        let tab = match &ev {
+            E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
+            | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) => Some(*id),
+            _ => None,
+        };
+        if let Some(id) = tab {
+            let target = self.window_of_tab(id);
+            return self.run_in(target, ev);
+        }
+        match ev {
+            E::WinCmd(key, cmd) => match self.window_of_key(key) {
+                Ok(target) => self.run_in(target, E::Toolbar(cmd)),
+                Err(()) => false, // fenêtre déjà fermée
+            },
+            E::Open(urls, new_window) => {
+                let w = &self.host.window;
+                w.set_visible(true);
+                w.set_minimized(false);
+                w.set_focus();
+                if new_window || urls.is_empty() {
+                    self.win_reqs.push(WinReq::Urls(urls, false));
+                } else {
+                    for u in urls {
+                        self.open_tab(Some(u), false, None);
+                    }
+                }
+                false
+            }
+            // Ce qui change l'apparence ou les données communes : toutes les fenêtres.
+            E::Refresh | E::Downloads | E::Tor(..) | E::ExtList(_) | E::ExtChanged => {
+                self.for_all_windows(|a| {
+                    a.handle(ev.clone());
+                });
+                false
+            }
+            E::Action(ref a) if ["refresh", "language", "keys", "profilechanged"].contains(&a.split(':').next().unwrap_or("")) => {
+                self.for_all_windows(|w| {
+                    w.handle(ev.clone());
+                });
+                false
+            }
+            ev => self.run_in(None, ev),
+        }
+    }
+
+    /// Retire un onglet de la fenêtre courante sans le fermer (pour le mettre dans une autre fenêtre).
+    fn detach_tab(&mut self, id: u32) -> Option<Tab> {
+        if self.tabs.len() < 2 {
+            return None;
+        }
+        let i = self.index_of(id)?;
+        if self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
+            self.split = None;
+        }
+        let mut tab = self.tabs.remove(i);
+        tab.group = None;
+        if self.active == id {
+            let next = self.tabs[i.min(self.tabs.len() - 1)].id;
+            self.select(next);
+        } else {
+            self.layout();
+            self.sync();
+        }
+        Some(tab)
+    }
+
+    /// Crée une fenêtre (nouvelle, avec un onglet détaché, ou restaurée).
+    fn open_window(&mut self, target: &tao::event_loop::EventLoopWindowTarget<UserEvent>, req: WinReq) {
+        let moved = match &req {
+            WinReq::Move(id) => match self.detach_tab(*id) {
+                Some(t) => Some(t),
+                None => return,
+            },
+            _ => None,
+        };
+        let restore_tab = |app: &mut App, t: Tab| {
+            app.tabs.push(t);
+        };
+        let Some(host) = build_host(target, Some(&self.host.window)) else {
+            if let Some(t) = moved { restore_tab(self, t); self.sync(); }
+            return;
+        };
+        let bg = theme::background(&self.store.lock().unwrap().settings);
+        host.window.set_background_color(Some((bg.0, bg.1, bg.2, 255)));
+        let key = self.next_key;
+        let html = toolbar_html(&self.head(), &self.keys_js);
+        let Ok(toolbar) = build_toolbar(&host, &mut self.context, &self.engine_args, &html, bg, self.proxy.clone(), key) else {
+            if let Some(t) = moved { restore_tab(self, t); self.sync(); }
+            return;
+        };
+        self.next_key += 1;
+        {
+            // Filet de sécurité : la fenêtre s'affiche même si la barre d'outils tarde à répondre.
+            let p = self.proxy.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                let _ = p.send_event(UserEvent::WinCmd(key, "show".into()));
+            });
+        }
+        self.close_popup();
+        self.close_suggest();
+        let mut w = Win::new(key, host, toolbar);
+        swap_window_fields!(self, w);
+        self.others.push(w);
+        self.layout();
+        match req {
+            WinReq::Move(_) => {
+                if let Some(t) = moved {
+                    if let Some(v) = &t.view {
+                        self.host.adopt(v);
+                    }
+                    let id = t.id;
+                    self.tabs.push(t);
+                    self.select(id);
+                }
+            }
+            WinReq::Urls(urls, private) => {
+                if urls.is_empty() {
+                    self.open_tab(None, private, None);
+                }
+                for u in urls {
+                    self.open_tab(Some(u), private, None);
+                }
+            }
+            WinReq::Restore(sw) => {
+                self.groups = sw.groups.clone();
+                self.next_group = self.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
+                for t in &sw.tabs {
+                    let id = self.add_tab(migrate_url(&t.url), t.title.clone(), false, None);
+                    if let Some(tab) = self.tab_mut(id) {
+                        tab.pinned = t.pinned;
+                        tab.group = t.group;
+                        tab.container = t.container;
+                    }
+                }
+                self.groups.retain(|g| sw.tabs.iter().any(|t| t.group == Some(g.id)));
+                if self.tabs.is_empty() {
+                    self.open_tab(None, false, None);
+                } else {
+                    let id = self.tabs[sw.active.min(self.tabs.len() - 1)].id;
+                    self.select(id);
+                }
+            }
+        }
+        self.save_session();
+    }
+
+    /// Limiteur de mémoire : au-delà de la limite, les onglets inutilisés depuis le plus longtemps
+    /// sont déchargés (ils se rechargent au clic), dans toutes les fenêtres.
+    fn limit_memory(&mut self, procs: &[(u32, String, Vec<String>, u64)]) {
+        let limit = self.store.lock().unwrap().settings.ram_limit_mb as u64 * 1_048_576;
+        if limit == 0 {
+            return;
+        }
+        let mut total: u64 = procs.iter().map(|p| p.3).sum();
+        #[cfg(windows)]
+        {
+            total += win::process_memory(std::process::id());
+        }
+        if total <= limit {
+            return;
+        }
+        let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+        // Mémoire d'un onglet : celle de son processus, partagée entre les pages qu'il affiche.
+        let mem_of = |t: &Tab| -> u64 {
+            let page = t.view.as_ref().and_then(|v| v.url().ok()).unwrap_or_else(|| t.url.clone());
+            procs
+                .iter()
+                .find(|(_, k, urls, _)| k == "renderer" && urls.iter().any(|u| same(u, &page)))
+                .map(|(_, _, urls, m)| m / urls.len().max(1) as u64)
+                .unwrap_or(0)
+        };
+        // Candidats : (fenêtre, onglet, caché depuis, mémoire), des plus anciens aux plus récents.
+        let mut cands: Vec<(Option<usize>, u32, Instant, u64)> = Vec::new();
+        let windows = std::iter::once((None, &self.tabs, self.active, self.split))
+            .chain(self.others.iter().enumerate().map(|(i, w)| (Some(i), &w.tabs, w.active, w.split)));
+        for (w, tabs, active, split) in windows {
+            for t in tabs {
+                let busy = t.id == active || t.audible || t.view.is_none() || split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false);
+                if let (false, Some(since)) = (busy, t.hidden_since) {
+                    cands.push((w, t.id, since, mem_of(t)));
+                }
+            }
+        }
+        cands.sort_by_key(|c| c.2);
+        let target = limit * 9 / 10;
+        for (w, id, _, mem) in cands {
+            if total <= target {
+                break;
+            }
+            let tabs = match w {
+                None => &mut self.tabs,
+                Some(i) => &mut self.others[i].tabs,
+            };
+            if let Some(t) = tabs.iter_mut().find(|t| t.id == id) {
+                t.view = None;
+                t.suspended = false;
+                t.loading = false;
+            }
+            // Mémoire inconnue (processus partagé…) : on compte une estimation prudente.
+            total = total.saturating_sub(if mem > 0 { mem } else { 80 * 1_048_576 });
+        }
+    }
+
     /// Met en veille les onglets cachés depuis trop longtemps.
     fn sleep_tick(&mut self) {
         // Déchargement complet : la page est fermée et sera rechargée au prochain clic.
@@ -2625,6 +3494,9 @@ impl App {
     fn handle(&mut self, ev: UserEvent) -> bool {
         match ev {
             UserEvent::Toolbar(cmd) => return self.command(&cmd),
+            // Normalement aiguillés par `dispatch` avant d'arriver ici.
+            UserEvent::WinCmd(_, cmd) => return self.command(&cmd),
+            UserEvent::Open(..) => {}
             UserEvent::Key(id, cmd) => {
                 if cmd == "loc" {
                     if let Some(t) = self.tab_mut(id) {
@@ -2671,6 +3543,19 @@ impl App {
                     let host = adblock::host_of(&url);
                     self.store.lock().unwrap().settings.site_zoom.get(&host).copied().unwrap_or(1.0)
                 };
+                // Site visité (profil principal) : ses données pourront être effacées une fois fermé.
+                if url.starts_with("http") && self.tab(id).map(Self::main_profile).unwrap_or(false) {
+                    let host = adblock::host_of(&url);
+                    if started {
+                        // On quitte un site pour un autre : l'ancien sera peut-être à effacer.
+                        let prev = self.tab(id).map(|t| adblock::host_of(&t.url)).unwrap_or_default();
+                        if adblock::base_domain(&prev) != adblock::base_domain(&host) {
+                            self.schedule_sweep();
+                        }
+                    } else {
+                        self.sweep_origins.insert(format!("{}://{host}", url.split("://").next().unwrap_or("https")));
+                    }
+                }
                 let Some(t) = self.tab_mut(id) else { return false };
                 t.loading = started;
                 if adblock::host_of(&t.url) != adblock::host_of(&url) {
@@ -2928,6 +3813,9 @@ impl App {
                 self.sync();
             }
             UserEvent::Tasks(procs) => {
+                if std::mem::take(&mut self.ram_check) {
+                    self.limit_memory(&procs);
+                }
                 let v = self.tasks_json(procs);
                 // Carte de survol ouverte : on y ajoute la mémoire de l'onglet.
                 if let (Some(h), Some(tab)) = (&self.hover, self.hover_tab) {
@@ -2988,6 +3876,38 @@ impl App {
             return false;
         }
         match name {
+            "containertab" if arg.is_empty() || arg.contains(',') => self.container_menu("containeropen", None, arg),
+            "containeropen" => {
+                if let Ok(c) = arg.parse::<u32>() {
+                    let id = self.add_tab(internal_url("newtab"), String::new(), false, None);
+                    if let Some(t) = self.tab_mut(id) {
+                        t.container = Some(c).filter(|c| *c > 0);
+                    }
+                    self.select(id);
+                    self.save_session();
+                }
+            }
+            // « Rouvrir dans un conteneur » (menu de l'onglet) : liste, puis réouverture.
+            "reopenin" => {
+                let mut it = arg.split(',');
+                let tab: u32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                let rest: Vec<&str> = it.collect();
+                if rest.len() == 1 {
+                    let c: u32 = rest[0].parse().unwrap_or(0);
+                    if let Some(t) = self.tab(tab) {
+                        let url = t.url.clone();
+                        let id = self.add_tab(url, String::new(), false, Some(tab));
+                        if let Some(n) = self.tab_mut(id) {
+                            n.container = Some(c).filter(|c| *c > 0);
+                        }
+                        self.select(id);
+                        self.close_tab(tab);
+                        self.save_session();
+                    }
+                } else {
+                    self.container_menu("reopenin", Some(tab), &rest.join(","));
+                }
+            }
             "countrytab" if arg.is_empty() || arg.contains(',') => self.country_menu("countrytab", arg),
             "countrytab" => self.open_country_tab(arg),
             "countrypick" => self.country_menu("setcountry", arg),
@@ -3047,6 +3967,39 @@ impl App {
             }
             "new" => self.open_tab(None, false, None),
             "newprivate" => self.open_tab(None, true, None),
+            "newwindow" => self.win_reqs.push(WinReq::Urls(Vec::new(), false)),
+            // Proposition « navigateur par défaut » (barre d'information au démarrage).
+            "defaultask" => {
+                let ask = self.store.lock().unwrap().settings.default_prompt;
+                if ask && cfg!(windows) && !is_default_browser() {
+                    let text = self.tr("Lynxi n'est pas ton navigateur par défaut", &[]);
+                    let buttons = vec![
+                        (self.tr("Définir par défaut", &[]), "setdefault".to_string(), true),
+                        (self.tr("Ne plus demander", &[]), "nodefaultask".to_string(), false),
+                    ];
+                    self.show_info(text, buttons, Some(30));
+                }
+            }
+            "setdefault" => {
+                self.close_info();
+                #[cfg(windows)]
+                win::open_default_apps();
+            }
+            "nodefaultask" => {
+                self.close_info();
+                let mut st = self.store.lock().unwrap();
+                st.settings.default_prompt = false;
+                st.save_settings();
+            }
+            "newprivatewindow" => self.win_reqs.push(WinReq::Urls(Vec::new(), true)),
+            // Onglet glissé hors de la barre, ou « Déplacer vers une nouvelle fenêtre ».
+            "movewindow" => {
+                if let Ok(id) = arg.parse::<u32>() {
+                    if self.tabs.len() > 1 {
+                        self.win_reqs.push(WinReq::Move(id));
+                    }
+                }
+            }
             "close" => {
                 let id = arg.parse().unwrap_or(active);
                 return self.close_tab(id);
@@ -3308,7 +4261,10 @@ impl App {
             "settings" => self.open_internal("settings"),
             "print" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.print(); } } }
             "devtools" => { if let Some(t) = self.current() { if let Some(v) = &t.view { v.open_devtools(); } } }
-            "quit" => return true,
+            "quit" => {
+                self.quit_all = true;
+                return true;
+            }
             "find" => self.set_find(true),
             "findclose" => self.set_find(false),
             "findtext" => self.find(arg, false, true),
@@ -3343,6 +4299,12 @@ impl App {
                     if let Some(v) = &t.view {
                         win::apply_autofill(v, false, af);
                     }
+                }
+                return;
+            }
+            "cookiesweep" => {
+                if id == self.sweep_gen {
+                    self.sweep_cookies();
                 }
                 return;
             }

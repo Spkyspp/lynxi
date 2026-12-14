@@ -826,3 +826,82 @@ pub fn alert(text: &str) {
         MessageBoxW(None, &text, w!("Lynxi"), MB_OK | MB_ICONINFORMATION);
     }
 }
+
+/// Autorise la copie déjà ouverte de Lynxi à passer au premier plan (elle reçoit nos liens).
+pub fn allow_foreground() {
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+/// Lynxi est-il le navigateur par défaut (liens https) ?
+pub fn is_default_browser() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let mut buf = [0u16; 128];
+    let mut size = (buf.len() * 2) as u32;
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice"),
+            w!("ProgId"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+    };
+    if r.is_err() {
+        return false;
+    }
+    let len = (size as usize / 2).saturating_sub(1).min(buf.len());
+    String::from_utf16_lossy(&buf[..len]) == "LynxiURL"
+}
+
+/// Ouvre la page de Windows où l'on choisit Lynxi comme navigateur par défaut.
+pub fn open_default_apps() {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    unsafe {
+        ShellExecuteW(None, w!("open"), w!("ms-settings:defaultapps?registeredAppUser=Lynxi"), None, None, SW_SHOWNORMAL);
+    }
+}
+
+/// Efface les cookies des sites qui ne sont pas dans `keep` (domaines principaux), et les autres
+/// données (stockage local, IndexedDB, cache des scripts…) des `origins` indiquées.
+pub fn sweep_site_data(view: &wry::WebView, keep: std::collections::HashSet<String>, origins: Vec<String>) {
+    let wv = view.webview();
+    unsafe {
+        if let Ok(mgr) = wv.cast::<ICoreWebView2_2>().and_then(|w| w.CookieManager()) {
+            let mgr2 = mgr.clone();
+            let _ = mgr.GetCookies(
+                w!(""),
+                &GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+                    let Some(list) = list else { return Ok(()) };
+                    let mut n = 0u32;
+                    let _ = list.Count(&mut n);
+                    for i in 0..n {
+                        if let Ok(c) = list.GetValueAtIndex(i) {
+                            let domain = pwstr(|p| c.Domain(p)).trim_start_matches('.').to_ascii_lowercase();
+                            if !keep.contains(crate::adblock::base_domain(&domain)) {
+                                let _ = mgr2.DeleteCookie(&c);
+                            }
+                        }
+                    }
+                    Ok(())
+                })),
+            );
+        }
+        for origin in origins {
+            let params = serde_json::json!({
+                "origin": origin,
+                "storageTypes": "file_systems,indexeddb,local_storage,shader_cache,websql,service_workers,cache_storage"
+            });
+            let _ = wv.CallDevToolsProtocolMethod(
+                &windows_core::HSTRING::from("Storage.clearDataForOrigin"),
+                &windows_core::HSTRING::from(params.to_string()),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            );
+        }
+    }
+}

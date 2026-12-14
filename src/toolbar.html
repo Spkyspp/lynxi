@@ -73,6 +73,11 @@
   .tab:not(.active):not(:hover) .cls { visibility: hidden; }
   .tab.narrow .ttl, .tab.narrow:not(.active) .cls { display: none; }
   .tab.dragging { opacity: .5; }
+  /* Onglet de conteneur : trait de sa couleur en bas. */
+  .tab.ctr { box-shadow: inset 0 -3px 0 -1px var(--ctr); }
+  #bar #ctrpill { width: auto; padding: 0 9px; gap: 6px; display: flex; align-items: center; border-radius: 12px; background: var(--c3); font-size: 12px; font-weight: 600; color: var(--fg); }
+  #ctrpill i { width: 8px; height: 8px; border-radius: 50%; background: var(--ctr); }
+  .tab.detaching { opacity: .25; outline: 2px dashed var(--acc); outline-offset: -2px; }
   #newtab { width: 30px; height: 30px; margin-bottom: 1px; }
   #spacer { flex: 1; height: 100%; }
 
@@ -172,6 +177,7 @@
       <button id="reader" title="Mode lecture (F9)"><svg viewBox="0 0 16 16"><path d="M2 3.5h4.5A1.5 1.5 0 0 1 8 5v8a1.5 1.5 0 0 0-1.5-1.5H2zM14 3.5H9.5A1.5 1.5 0 0 0 8 5v8a1.5 1.5 0 0 1 1.5-1.5H14z"/></svg></button>
       <button id="shield" title="Bloqueur de pubs"><svg viewBox="0 0 16 16"><path d="M8 1.8l5 1.8v4c0 3.2-2.2 5.6-5 6.6-2.8-1-5-3.4-5-6.6v-4z"/></svg><span class="n"></span></button>
       <button id="country" title="Pays"><span id="cflag"></span><span id="ccode"></span></button>
+      <button id="ctrpill"><i></i><span id="ctrname"></span></button>
       <button id="readlater" title="Ajouter à la liste de lecture"><svg viewBox="0 0 16 16"><path d="M3.5 2.5h9v11L8 10.8l-4.5 2.7z"/><path d="M8 5v4M6 7h4"/></svg></button>
       <button id="star" title="Ajouter aux favoris (Ctrl+D)"><svg viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg></button>
       <select id="engine" title="Moteur de recherche">{{ENGINES}}</select>
@@ -238,6 +244,7 @@ document.querySelector("#info .x").onclick = () => send("infoclose");
 document.querySelector("#info .btns").onclick = (e) => { const b = e.target.closest("button"); if (b) send(b.dataset.cmd); };
 $("star").onclick = () => send("star");
 $("readlater").onclick = () => send("readlater");
+$("ctrpill").onclick = () => { const r = $("ctrpill").getBoundingClientRect(); send(`containertab:${Math.round(r.left)},${Math.round(r.bottom + 2)}`); };
 $("country").onclick = () => { const r = $("country").getBoundingClientRect(); send(`countrypick:${Math.round(r.left)},${Math.round(r.bottom + 2)}`); };
 $("zoom").onclick = () => send("zoomreset");
 $("shield").onclick = () => send("adblocksite");
@@ -347,16 +354,23 @@ tabsEl.addEventListener("contextmenu", (e) => {
 addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
 addEventListener("mousemove", (e) => {
   if (!drag) return;
-  if (!drag.moved && Math.abs(e.clientX - drag.x) < 6) return;
+  if (!drag.moved && Math.abs(e.clientX - drag.x) < 6 && e.clientY < innerHeight) return;
   drag.moved = true; drag.el.classList.add("dragging");
+  // Onglet tiré bien en dessous de la barre : il partira dans une nouvelle fenêtre au relâchement.
+  drag.out = (e.clientY > innerHeight + 40 || e.clientY < -40) && tabsEl.querySelectorAll(".tab").length > 1;
+  drag.el.classList.toggle("detaching", drag.out);
+  if (drag.out) return;
   const others = [...tabsEl.children].filter(c => c !== drag.el && !c.classList.contains("hidden"));
   const before = others.find(c => e.clientX < c.getBoundingClientRect().left + c.offsetWidth / 2);
   tabsEl.insertBefore(drag.el, before || null);
 });
 addEventListener("mouseup", () => {
-  if (drag && drag.moved) send("move:" + drag.id + "," + [...tabsEl.querySelectorAll(".tab")].indexOf(drag.el));
+  if (drag && drag.moved) {
+    if (drag.out) send("movewindow:" + drag.id);
+    else send("move:" + drag.id + "," + [...tabsEl.querySelectorAll(".tab")].indexOf(drag.el));
+  }
   const had = drag;
-  if (drag) drag.el.classList.remove("dragging");
+  if (drag) drag.el.classList.remove("dragging", "detaching");
   drag = null;
   if (had) render(S); // une mise à jour arrivée pendant le clic n'avait pas été affichée
 });
@@ -383,7 +397,8 @@ function tabHtml(t, s, g, hidden) {
   const ico = t.country ? `<span class="flag">${t.country}</span>` : t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>';
   const aud = t.muted ? `<button class="aud muted" title="${esc(T("Réactiver le son"))}">${ICON_MUTED}</button>`
             : t.audible ? `<button class="aud" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>` : "";
-  return `<div class="${cls}" data-id="${t.id}" ${g ? `style="--g:${esc(g.color)}"` : ""}>
+  const st = [g && `--g:${esc(g.color)}`, t.ctr && `--ctr:${esc(t.ctr.color)}`].filter(Boolean).join(";");
+  return `<div class="${cls}${t.ctr ? " ctr" : ""}" data-id="${t.id}" ${st ? `style="${st}"` : ""} ${t.ctr ? `title="${esc(t.ctr.name)}"` : ""}>
       <span class="ico">${ico}</span>
       <span class="ttl" dir="auto">${esc(t.title)}</span>${aud}
       <button class="cls" title="Fermer l'onglet (Ctrl+W)">${ICON_CLOSE}</button>
@@ -438,6 +453,8 @@ function render(s) {
   $("readlater").classList.toggle("on", s.reading);
   // Onglet « autre pays » : pays affiché dans la barre d'adresse.
   $("country").style.display = s.country ? "" : "none";
+  $("ctrpill").style.display = s.ctr ? "" : "none";
+  if (s.ctr) { $("ctrpill").style.setProperty("--ctr", s.ctr.color); $("ctrname").textContent = s.ctr.name; $("ctrpill").title = T("Conteneur : {0} (cookies séparés)", s.ctr.name); }
   if (s.country) { $("cflag").textContent = s.country.flag; $("ccode").textContent = s.country.code.toUpperCase(); $("country").title = T("Tu navigues depuis : {0}", s.country.name); }
   $("readlater").disabled = !s.web;
   $("readlater").title = s.reading ? T("Retirer de la liste de lecture") : T("Ajouter à la liste de lecture");
