@@ -559,6 +559,7 @@ pub fn handler(
                                 "suggest" => st.settings.suggest = v,
                                 "bookmarks_bar" => st.settings.bookmarks_bar = v,
                                 "newtab_tiles" => st.settings.newtab_tiles = v,
+                                "bar_icons_only" => st.settings.bar_icons_only = v,
                                 "fingerprint" => st.settings.fingerprint = v,
                                 "gestures" => st.settings.gestures = v,
                                 "auto_update" => st.settings.auto_update = v,

@@ -128,6 +128,9 @@
   .bm img, .bm .lt { width: 16px; height: 16px; flex: none; border-radius: 3px; }
   .bm .lt { display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--on-acc); background: var(--acc); }
   .bm span { overflow: hidden; text-overflow: ellipsis; }
+  /* Logos seulement : boutons carrés. */
+  body.bmicons .bm span:not(.lt) { display: none; }
+  body.bmicons .bm { padding: 0 6px; gap: 0; }
   #bmmore { width: 26px; height: 26px; }
   #bmempty { color: var(--muted); font-size: 12px; padding: 0 8px; }
 
@@ -385,9 +388,15 @@ let lastBar = null;
 function renderBar(items) {
   $("bmitems").innerHTML = items.length ? items.map(b => {
     const host = (() => { try { return new URL(b.url).hostname.replace(/^www\./, ""); } catch { return "?"; } })();
-    const ic = b.icon ? `<img src="${esc(b.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'lt',textContent:'${esc(host.charAt(0).toUpperCase())}'}))">`
-                      : `<span class="lt">${esc(host.charAt(0).toUpperCase())}</span>`;
-    return `<button class="bm" data-url="${esc(b.url)}" title="${esc(b.title + "\n" + b.url)}">${ic}<span dir="auto">${esc(b.title)}</span></button>`;
+    // Logo retenu, sinon l'icône standard du site (/favicon.ico), sinon sa première lettre.
+    const web = /^https?:/.test(b.url);
+    const origin = (() => { try { return new URL(b.url).origin; } catch { return ""; } })();
+    const src = b.icon || (web && origin ? `${origin}/favicon.ico` : "");
+    const ic = src ? `<img src="${esc(src)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'lt',textContent:'${esc(host.charAt(0).toUpperCase())}'}))">`
+                   : `<span class="lt">${esc(host.charAt(0).toUpperCase())}</span>`;
+    // Titre qui n'est qu'une adresse (favoris importés) : on montre juste le nom du site.
+    const name = !b.title.trim() || /^https?:\/\//i.test(b.title.trim()) ? host : b.title;
+    return `<button class="bm" data-url="${esc(b.url)}" title="${esc(name + "\n" + b.url)}">${ic}<span dir="auto">${esc(name)}</span></button>`;
   }).join("") : `<span id="bmempty">${esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici."))}</span>`;
 }
 const ICON_AUDIO = '<svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9"/></svg>';
@@ -411,6 +420,7 @@ function render(s) {
   tabCount = s.tabs.length;
   S = s;
   document.body.classList.toggle("bmbar", !!s.barOn);
+  document.body.classList.toggle("bmicons", !!s.barIcons);
   if (s.bar && JSON.stringify(s.bar) !== lastBar) { lastBar = JSON.stringify(s.bar); renderBar(s.bar); }
   document.body.classList.toggle("info", !!s.info);
   if (s.info) {

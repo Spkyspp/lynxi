@@ -1920,6 +1920,7 @@ impl App {
             "adblock": st.settings.adblock,
             "shield": web && st.adblock_on(&adblock::host_of(&url)),
             "barOn": st.settings.bookmarks_bar,
+            "barIcons": st.settings.bar_icons_only,
             "groups": self.groups.iter().map(|g| json!({
                 "id": g.id, "name": g.name, "collapsed": g.collapsed,
                 "color": GROUP_COLORS.iter().find(|c| c.0 == g.color).map(|c| c.1).unwrap_or("#8e8c86"),
@@ -3697,6 +3698,13 @@ impl App {
                         }
                     }
                     return false;
+                }
+                // Logo du site : retenu aussi pour ses favoris (barre de favoris, page d'accueil).
+                let page = self.tab(id).filter(|t| !t.private && t.url.starts_with("http")).map(|t| t.url.clone());
+                if let Some(url) = page {
+                    if icon.starts_with("http") && self.store.lock().unwrap().set_bookmark_icon(&url, &icon) {
+                        self.bar_sent.set(0);
+                    }
                 }
                 if let Some(t) = self.tab_mut(id) {
                     t.icon = icon;

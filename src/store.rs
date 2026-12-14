@@ -37,6 +37,8 @@ pub struct Settings {
     pub accent: String,
     /// Afficher la barre de favoris sous la barre d'adresse.
     pub bookmarks_bar: bool,
+    /// Barre de favoris : logos seulement, sans les noms.
+    pub bar_icons_only: bool,
     /// Afficher les favoris sous la recherche, sur la page Nouvel onglet.
     pub newtab_tiles: bool,
     /// Proposer de faire de Lynxi le navigateur par défaut (au démarrage).
@@ -180,6 +182,7 @@ impl Default for Settings {
             theme: "warm".into(),
             accent: "cyan".into(),
             bookmarks_bar: true,
+            bar_icons_only: false,
             newtab_tiles: true,
             default_prompt: true,
             fingerprint: true,
@@ -442,6 +445,25 @@ impl Store {
     pub fn save_settings(&self) {
         save(&self.dir.join("settings.json"), &self.settings);
     }
+    /// Retient le logo d'un site pour ses favoris (ceux de la même adresse ou, sans logo, du même site).
+    /// Renvoie true si un favori a changé.
+    pub fn set_bookmark_icon(&mut self, url: &str, icon: &str) -> bool {
+        let host = crate::adblock::host_of(url);
+        let mut changed = false;
+        for b in &mut self.bookmarks {
+            let same_url = b.url == url;
+            let same_host = b.icon.is_empty() && crate::adblock::host_of(&b.url) == host;
+            if (same_url || same_host) && b.icon != icon {
+                b.icon = icon.to_string();
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_bookmarks();
+        }
+        changed
+    }
+
     fn save_bookmarks(&mut self) {
         self.bookmarks_version += 1;
         save(&self.dir.join("bookmarks.json"), &self.bookmarks);

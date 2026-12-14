@@ -248,9 +248,9 @@ async function newtab() {
       <h1 class="logo">Lynx<span>i</span></h1>
       <form id="f"><input id="q" autofocus autocomplete="off" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}"></form>
       <div class="tiles">${d.bookmarks.map(b => `
-        <a class="tile" href="${esc(b.url)}" title="${esc(b.title)}">
+        <a class="tile" href="${esc(b.url)}" title="${esc(b.title + "\n" + b.url)}">
           ${b.icon ? `<div class="ic" style="background:var(--c4)"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
-          <div class="nm">${esc(b.title)}</div>
+          <div class="nm">${esc(!b.title.trim() || /^https?:\/\//i.test(b.title.trim()) ? host(b.url) : b.title)}</div>
         </a>`).join("")}</div>
       ${d.blocked ? `<a class="shieldline" href="${location.origin}/privacy">🛡 <span>${T("{0} pubs et traqueurs bloqués", `<b>${(d.blocked).toLocaleString(LANG)}</b>`)}</span></a>` : ""}
       <p class="hint">${d.bookmarks.length || !d.tiles ? "" : esc(T("Clique sur ☆ dans la barre d'adresse pour ajouter des favoris ici.")) + "<br>"}${esc(T("Ctrl+T nouvel onglet · Ctrl+Maj+N onglet privé"))}</p>
@@ -513,6 +513,8 @@ async function settings() {
             <label>${esc(T("Fond"))}<input type="color" id="themecustom" value="${esc(st.theme_custom || "#1b2a3a")}"></label></div></div>
         <div class="opt"><div><b>Barre de favoris</b><p>Affiche tes favoris sous la barre d'adresse (Ctrl+Maj+B).</p></div>
           ${sw("bookmarks_bar")}</div>
+        <div class="opt"><div><b>${esc(T("Logos seulement dans la barre de favoris"))}</b><p>${esc(T("Cache les noms des favoris pour en voir plus d'un coup d'œil. Le nom s'affiche quand tu passes la souris dessus."))}</p></div>
+          ${sw("bar_icons_only")}</div>
         <div class="opt"><div><b>Favoris sur la page d'accueil</b><p>Affiche tes favoris sous la recherche, sur la page Nouvel onglet.</p></div>
           ${sw("newtab_tiles")}</div>
         <div class="opt"><div><b>Thème des sites</b><p>Les sites qui ont un mode sombre l'utilisent selon ce choix.</p></div>

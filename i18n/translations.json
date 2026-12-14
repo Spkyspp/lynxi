@@ -7092,6 +7092,30 @@
       "ja": "Rust で書かれた、軽量でプライバシーを重視したブラウザー。レンダリング エンジンは Microsoft Edge WebView2。Apache-2.0 ライセンス。",
       "hi": "Rust में लिखा गया हल्का, निजता का सम्मान करने वाला ब्राउज़र, Microsoft Edge WebView2 रेंडरिंग इंजन के साथ। Apache-2.0 लाइसेंस।",
       "ar": "متصفح خفيف يحترم الخصوصية، مكتوب بلغة Rust، بمحرك العرض Microsoft Edge WebView2. ترخيص Apache-2.0."
+    },
+    "Logos seulement dans la barre de favoris": {
+      "en": "Logos only in the bookmarks bar",
+      "es": "Solo logotipos en la barra de favoritos",
+      "de": "Nur Logos in der Lesezeichenleiste",
+      "it": "Solo loghi nella barra dei preferiti",
+      "pt": "Só logotipos na barra de favoritos",
+      "ru": "Только значки на панели закладок",
+      "zh": "书签栏仅显示图标",
+      "ja": "ブックマーク バーはロゴのみ",
+      "hi": "बुकमार्क बार में केवल लोगो",
+      "ar": "الشعارات فقط في شريط المفضلة"
+    },
+    "Cache les noms des favoris pour en voir plus d'un coup d'œil. Le nom s'affiche quand tu passes la souris dessus.": {
+      "en": "Hides bookmark names so you can see more at a glance. The name shows when you hover over it.",
+      "es": "Oculta los nombres de los favoritos para ver más de un vistazo. El nombre aparece al pasar el ratón por encima.",
+      "de": "Blendet die Namen der Lesezeichen aus, damit du mehr auf einen Blick siehst. Der Name erscheint, wenn du mit der Maus darüberfährst.",
+      "it": "Nasconde i nomi dei preferiti per vederne di più a colpo d'occhio. Il nome appare quando ci passi sopra con il mouse.",
+      "pt": "Oculta os nomes dos favoritos para ver mais de relance. O nome aparece quando você passa o mouse por cima.",
+      "ru": "Скрывает названия закладок, чтобы видеть больше. Название появляется при наведении мыши.",
+      "zh": "隐藏书签名称，一眼看到更多书签。鼠标悬停时显示名称。",
+      "ja": "ブックマークの名前を隠して、一目でより多く見られるようにします。マウスを重ねると名前が表示されます。",
+      "hi": "बुकमार्क के नाम छिपाता है ताकि एक नज़र में ज़्यादा दिखें। माउस ले जाने पर नाम दिखता है।",
+      "ar": "يُخفي أسماء المفضلة لترى المزيد بنظرة واحدة. يظهر الاسم عند تمرير الفأرة فوقه."
     }
   }
 }
