@@ -133,7 +133,13 @@ The release profile uses `opt-level = 3`, fat LTO, `codegen-units = 1`, `panic =
 All UI text is written in French in the source and translated at runtime. To add or fix a
 translation, edit `i18n/translations.py` (or `i18n/extra.py`, `i18n/v07.py`) and run `python3 i18n/translations.py`.
 
-## Licenses
+## License
+
+Lynxi is licensed under the [Apache License 2.0](LICENSE): you can use, modify and redistribute it (including in your own forks and mods), as long as you keep the copyright and [NOTICE](NOTICE) and say which files you changed.
+
+**Name and logo**: the Apache License does not grant any right to the "Lynxi" name or the Lynxi logo (section 6). Forks and mods are welcome, but must use a different name and logo so that nobody confuses them with the official Lynxi, which is only published from this repository.
+
+### Third-party components
 
 - Reader view uses Mozilla Readability (Apache-2.0), see `src/vendor/Readability-LICENSE.md`.
 - An experimental Servo engine version is kept in the `servo-experimental` branch.
