@@ -189,6 +189,8 @@ pub fn handler(
                             ["Adresse IP protégée (WebRTC)", s.webrtc_protect],
                             ["Bandeaux de cookies refusés automatiquement", s.cookie_banners],
                             ["Global Privacy Control envoyé", s.gpc],
+                            ["Protection contre l'empreinte", s.fingerprint],
+                            ["Effacer les cookies des sites fermés", s.cookie_autodelete],
                             ["Données effacées à la fermeture", s.clear_on_exit],
                         ],
                     }))

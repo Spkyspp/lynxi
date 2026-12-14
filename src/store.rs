@@ -412,6 +412,11 @@ impl Store {
             }
         }
         let next_download = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        let mut settings: Settings = load(&dir.join("settings.json"));
+        // Moteur de recherche retiré (Wikipédia) ou inconnu : Google.
+        if !crate::ENGINES.iter().any(|e| e.id == settings.engine) {
+            settings.engine = "google".into();
+        }
         let mut privacy: Privacy = load(&dir.join("privacy.json"));
         if privacy.since == 0 {
             privacy.since = now();
@@ -432,7 +437,7 @@ impl Store {
                 let _ = getrandom::getrandom(&mut b);
                 b.iter().map(|x| format!("{x:02x}")).collect()
             },
-            settings: load(&dir.join("settings.json")),
+            settings,
             bookmarks: load(&dir.join("bookmarks.json")),
             history: load(&dir.join("history.json")),
             downloads,

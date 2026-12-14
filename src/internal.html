@@ -80,7 +80,8 @@
   .card h3 { font-size: 15px; margin-bottom: 6px; color: var(--fox); }
   .opt { display: flex; align-items: center; gap: 20px; padding: 12px 0; border-top: 1px solid var(--c4); }
   .card h3 + .opt, .card > .opt:first-child { border-top: 0; }
-  .opt > div { flex: 1; } .opt > button + button { margin-left: -12px; } .opt p { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.4; }
+  /* Le texte prend la place libre ; les boutons (vignettes, curseurs, interrupteurs) gardent leur taille, à droite. */
+  .opt > div:first-child { flex: 1; min-width: 0; } .opt > div:not(:first-child) { flex: 0 1 auto; } .opt > button + button { margin-left: -12px; } .opt p { color: var(--muted); font-size: 13px; margin-top: 3px; line-height: 1.4; }
   .about { color: var(--muted); line-height: 1.5; } .about b { color: var(--fg); }
   .card select { -webkit-appearance: none; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--fg) 50%), linear-gradient(135deg, var(--fg) 50%, transparent 50%); background-position: calc(100% - 12px) 50%, calc(100% - 8px) 50%; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; height: 32px; border: 0; border-radius: 6px; padding: 0 30px 0 10px; font: inherit; color: inherit;
     background-color: var(--card); cursor: pointer; }
@@ -99,7 +100,7 @@
   .cpk label.switch { display: inline-block; }
   input[type=color] { width: 44px; height: 30px; border: 1px solid var(--c5); border-radius: 6px; background: var(--c2); padding: 2px; cursor: pointer; }
   input[type=range] { accent-color: var(--acc); width: 160px; }
-  .wps { display: flex; flex-wrap: wrap; gap: 8px; max-width: 360px; justify-content: flex-end; }
+  .wps { display: flex; flex-wrap: wrap; gap: 8px; max-width: 460px; justify-content: flex-end; }
   .wp { width: 46px; height: 32px; padding: 2px; border-radius: 8px; border: 2px solid transparent; background: none; cursor: pointer; }
   .wp span { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 5px; border: 1px solid var(--c5); font-size: 14px; }
   .wp.on { border-color: var(--acc); }
@@ -509,7 +510,7 @@ async function settings() {
         <div class="opt"><div><b>Couleur d'accent</b></div>
           <div class="swatches">${d.accents.map(([id, name, col]) => `<button class="accent ${id === st.accent ? "on" : ""}" data-accent="${id}" title="${esc(name)}" style="background:${col}"></button>`).join("")}</div></div>
         <div class="opt"><div><b>Couleurs personnalisées</b><p>Choisis n'importe quelle couleur pour l'accent et pour le fond (thème « Personnalisé »).</p></div>
-          <div class="cpk"><label>${esc(T("Accent"))}<input type="color" id="acccustom" value="${esc(st.accent_custom || "#00ddff")}"></label>
+          <div class="cpk"><label>${esc(T("Accent"))}<input type="color" id="acccustom" value="${esc(st.accent_custom || ((d.accents.find(([id]) => id === st.accent) || [])[2]) || "#00ddff")}"></label>
             <label>${esc(T("Fond"))}<input type="color" id="themecustom" value="${esc(st.theme_custom || "#1b2a3a")}"></label></div></div>
         <div class="opt"><div><b>Barre de favoris</b><p>Affiche tes favoris sous la barre d'adresse (Ctrl+Maj+B).</p></div>
           ${sw("bookmarks_bar")}</div>

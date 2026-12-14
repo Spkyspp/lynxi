@@ -46,6 +46,10 @@ fn to_url(arg: &str) -> Option<String> {
     if lower.starts_with("file:///") {
         return Some(arg.to_string());
     }
+    // Tests (LYNXI_DEBUG) : ouvrir directement une page interne, comme « lynxi://localhost/settings ».
+    if std::env::var_os("LYNXI_DEBUG").is_some() && lower.starts_with("lynxi://localhost/") {
+        return Some(crate::pages::internal_url(&arg["lynxi://localhost/".len()..]));
+    }
     let path = Path::new(arg);
     if path.is_file() {
         let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

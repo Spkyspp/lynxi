@@ -80,7 +80,7 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 - **Memory limiter** (like Opera GX's RAM limiter): pick a maximum (1–8 GB) and the least recently used tabs are unloaded when Lynxi goes over it
 - **Task manager** (`Shift+Esc`): memory used by each tab, extension and process
 - The window only appears once the interface is ready (no white flash at startup)
-- Same search engines and search URLs as Firefox: Google, Bing, DuckDuckGo, Qwant, Wikipedia
+- Same search engines and search URLs as Firefox: Google, Bing, DuckDuckGo, Qwant
 
 ## Screenshots
 
@@ -96,7 +96,7 @@ Lynxi has **no telemetry, no analytics and no account**. Besides the sites you v
 
 | When | To | What is sent |
 |---|---|---|
-| You type in the address bar (*search suggestions*, can be turned off) | your search engine (Google by default, or Bing, DuckDuckGo, Qwant, Wikipedia) | what you type |
+| You type in the address bar (*search suggestions*, can be turned off) | your search engine (Google by default, or Bing, DuckDuckGo, Qwant) | what you type |
 | You visit a site | your secure DNS provider (Quad9 by default, or Cloudflare, Mullvad, AdGuard) | the site's domain name, encrypted |
 | Once a day (*automatic updates*, can be turned off) | `api.github.com` (this repository's releases) | nothing but the request |
 | You click *Check* in Passwords | `api.pwnedpasswords.com` (Have I Been Pwned) | the first 5 characters of each password's SHA-1 hash — never the password |

@@ -71,7 +71,6 @@ pub const ENGINES: &[Engine] = &[
     Engine { id: "bing", name: "Bing", search_url: "https://www.bing.com/search?form=MOZLBR&pc=MOZI&q=" },
     Engine { id: "ddg", name: "DuckDuckGo", search_url: "https://duckduckgo.com/?t=ffab&q=" },
     Engine { id: "qwant", name: "Qwant", search_url: "https://www.qwant.com/?client=brz-moz&t=web&q=" },
-    Engine { id: "wiki", name: "Wikipédia (fr)", search_url: "https://fr.wikipedia.org/wiki/Sp%C3%A9cial:Recherche?search=" },
 ];
 
 /// Raccourcis clavier, injectés dans chaque page et dans la barre d'outils.
@@ -106,7 +105,7 @@ const KEYS_JS: &str = r#"(() => {
     else if (e.shiftKey && !ctrl && k === "escape") c = "tasks";
     else if (ctrl && k === "tab") c = e.shiftKey ? "prevtab" : "nexttab";
     else if (ctrl && !e.shiftKey && !e.altKey && /^[1-9]$/.test(k)) c = "tab" + k;
-    else if (ctrl && !e.shiftKey && !e.altKey) c = ({ t: "new", w: "close", l: "focusurl", f: "find", d: "star",
+    else if (ctrl && !e.shiftKey && !e.altKey) c = ({ t: "new", n: "newwindow", w: "close", l: "focusurl", f: "find", d: "star",
       h: "history", j: "downloads", b: "bookmarks", r: "reload", p: "print", pageup: "prevtab", pagedown: "nexttab" })[k] || null;
     else if (k === "f11") c = "fullscreen";
     else if (k === "f9") c = "reader";
@@ -266,7 +265,7 @@ const PW_JS: &str = r##"(() => {
 
 /// Commandes qu'une page web a le droit d'envoyer (uniquement des raccourcis clavier).
 const PAGE_KEYS: &[&str] = &[
-    "new", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
+    "new", "newwindow", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
     "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tasks", "translate", "readlater", "readinglist", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
@@ -1225,10 +1224,10 @@ fn main() -> wry::Result<()> {
                 app.tor = None; // arrête Tor
             }
             // Mises à jour : une vérification par jour (le minuteur passe toutes les 30 s).
-            if cfg!(windows) && app.ticks % 2880 == 0 && app.store.lock().unwrap().settings.auto_update {
+            if cfg!(windows) && app.ticks.is_multiple_of(2880) && app.store.lock().unwrap().settings.auto_update {
                 update::check(app.proxy.clone(), false);
             }
-            if app.ticks % 20 == 0 && !app.store.lock().unwrap().settings.sync_dir.is_empty() {
+            if app.ticks.is_multiple_of(20) && !app.store.lock().unwrap().settings.sync_dir.is_empty() {
                 app.start_sync(false);
             }
         }
@@ -1534,6 +1533,7 @@ impl App {
         };
         // Fond de la couleur du thème : pas de flash blanc pendant le chargement d'une page.
         let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
+        let pw_enabled = self.store.lock().unwrap().settings.passwords;
         let mut builder = with_engine_options(base, &args)
             .with_bounds(bounds)
             .with_url(&target)
@@ -1542,7 +1542,7 @@ impl App {
             .with_incognito(private)
             .with_devtools(true)
             .with_initialization_script(self.keys_js.clone())
-            .with_initialization_script(pw_js(&self.lang, self.store.lock().unwrap().settings.passwords))
+            .with_initialization_script(pw_js(&self.lang, pw_enabled))
             .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
             .with_navigation_handler({
                 let (st, px) = (self.store.clone(), self.proxy.clone());
@@ -1766,7 +1766,13 @@ impl App {
             if !st.settings.cookie_autodelete {
                 return;
             }
-            st.settings.cookie_keep.iter().map(|k| adblock::base_domain(k).to_string()).collect()
+            // Sites gardés, et sites du panneau latéral (ils restent ouverts à côté : WhatsApp, Discord…).
+            st.settings
+                .cookie_keep
+                .iter()
+                .map(|k| adblock::base_domain(k).to_string())
+                .chain(st.settings.panels.iter().map(|p| adblock::base_domain(&adblock::host_of(&p.url)).to_string()))
+                .collect()
         };
         let open = self.tabs.iter().chain(self.others.iter().flat_map(|w| w.tabs.iter()));
         for t in open.filter(|t| Self::main_profile(t) && t.url.starts_with("http")) {
@@ -1891,6 +1897,7 @@ impl App {
                 let icon = if t.private { String::new() } else { t.icon.clone() };
                 json!({ "id": t.id, "title": title, "private": t.private && t.country.is_none(), "loading": t.loading, "icon": icon,
                         "pinned": t.pinned, "group": t.group, "muted": t.muted, "audible": t.audible,
+                        "web": t.url.starts_with("http"),
                         "split": self.split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false),
                         "country": t.country.as_deref().and_then(tor::country).map(|c| tor::flag(c.0)),
                         "ctr": ctr(t.container) })
@@ -2168,10 +2175,10 @@ impl App {
         let engine = self.engine();
         let allow_remote = self.store.lock().unwrap().settings.suggest;
         let private = self.current().map(|t| t.private).unwrap_or(false);
-        if allow_remote && !private && suggest::endpoint(engine.id).is_some() {
-            let (gen, p, id, enc) = (self.suggest_gen, self.proxy.clone(), engine.id, url_encode(&q));
+        if allow_remote && !private && suggest::endpoint(engine.id, &self.lang).is_some() {
+            let (gen, p, id, enc, lang) = (self.suggest_gen, self.proxy.clone(), engine.id, url_encode(&q), self.lang.clone());
             std::thread::spawn(move || {
-                let list = suggest::fetch(id, &enc, 6);
+                let list = suggest::fetch(id, &lang, &enc, 6);
                 let _ = p.send_event(UserEvent::Remote(gen, list));
             });
         }
@@ -3013,7 +3020,7 @@ impl App {
                 self.sync();
             }
             "groupnewtab" => {
-                let last = self.tabs.iter().filter(|t| t.group == Some(id)).last().map(|t| t.id);
+                let last = self.tabs.iter().filter(|t| t.group == Some(id)).next_back().map(|t| t.id);
                 self.open_tab(None, false, last);
                 let new = self.active;
                 if let Some(t) = self.tab_mut(new) { t.group = Some(id); }

@@ -45,6 +45,9 @@
   .aud { width: 20px; height: 20px; color: var(--muted); }
   .aud svg { width: 13px; height: 13px; }
   .aud.muted { color: var(--miss, #e66); }
+  .aud.idle { display: none; opacity: .55; }
+  .tab:hover .aud.idle { display: grid; }
+  .tab:hover .aud.idle:hover { opacity: 1; }
   .tab.pinned .aud { position: absolute; right: 0; top: 1px; width: 14px; height: 14px; }
   .tab.pinned .aud svg { width: 10px; height: 10px; }
   #tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 32px; }
@@ -405,7 +408,9 @@ function tabHtml(t, s, g, hidden) {
   const cls = ["tab", t.id === s.active && "active", t.private && "private", t.pinned && "pinned", g && "grouped", t.split && "split", hidden && "hidden"].filter(Boolean).join(" ");
   const ico = t.country ? `<img class="flag" src="${esc(t.country)}" alt="">` : t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>';
   const aud = t.muted ? `<button class="aud muted" title="${esc(T("Réactiver le son"))}">${ICON_MUTED}</button>`
-            : t.audible ? `<button class="aud" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>` : "";
+            : t.audible ? `<button class="aud" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>`
+            // Pas de son pour l'instant : bouton discret au survol, pour couper le son à l'avance.
+            : t.web && !t.pinned ? `<button class="aud idle" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>` : "";
   const st = [g && `--g:${esc(g.color)}`, t.ctr && `--ctr:${esc(t.ctr.color)}`].filter(Boolean).join(";");
   return `<div class="${cls}${t.ctr ? " ctr" : ""}" data-id="${t.id}" ${st ? `style="${st}"` : ""} ${t.ctr ? `title="${esc(t.ctr.name)}"` : ""}>
       <span class="ico">${ico}</span>

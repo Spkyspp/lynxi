@@ -5,13 +5,19 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// Adresse de l'API de suggestions de chaque moteur.
-pub fn endpoint(engine: &str) -> Option<&'static str> {
+/// Adresse des suggestions du moteur, dans la langue de l'interface (`lang` : « fr », « en »…).
+pub fn endpoint(engine: &str, lang: &str) -> Option<String> {
+    let lang = if lang.chars().all(|c| c.is_ascii_alphabetic()) && !lang.is_empty() { lang } else { "en" };
     Some(match engine {
-        "google" => "https://suggestqueries.google.com/complete/search?client=firefox&hl=fr&ie=utf-8&oe=utf-8&q=",
-        "bing" => "https://api.bing.com/osjson.aspx?query=",
-        "ddg" => "https://duckduckgo.com/ac/?type=list&q=",
-        "qwant" => "https://api.qwant.com/v3/suggest?locale=fr_FR&q=",
-        "wiki" => "https://fr.wikipedia.org/w/api.php?action=opensearch&format=json&limit=6&search=",
+        "google" => format!("https://suggestqueries.google.com/complete/search?client=firefox&hl={lang}&ie=utf-8&oe=utf-8&q="),
+        "bing" => format!("https://api.bing.com/osjson.aspx?mkt={}&query=", match lang {
+            "fr" => "fr-FR", "de" => "de-DE", "es" => "es-ES", "it" => "it-IT", "pt" => "pt-BR", "ru" => "ru-RU",
+            "zh" => "zh-CN", "ja" => "ja-JP", "hi" => "hi-IN", "ar" => "ar-SA", _ => "en-US",
+        }),
+        "ddg" => "https://duckduckgo.com/ac/?type=list&q=".to_string(),
+        "qwant" => format!("https://api.qwant.com/v3/suggest?locale={}&q=", match lang {
+            "fr" => "fr_FR", "de" => "de_DE", "es" => "es_ES", "it" => "it_IT", "pt" => "pt_PT", _ => "en_US",
+        }),
         _ => return None,
     })
 }
@@ -30,8 +36,8 @@ fn agent() -> ureq::Agent {
 }
 
 /// Récupère jusqu'à `max` suggestions (format OpenSearch ou format Qwant).
-pub fn fetch(engine: &str, encoded_query: &str, max: usize) -> Vec<String> {
-    let Some(base) = endpoint(engine) else { return Vec::new() };
+pub fn fetch(engine: &str, lang: &str, encoded_query: &str, max: usize) -> Vec<String> {
+    let Some(base) = endpoint(engine, lang) else { return Vec::new() };
     let url = format!("{base}{encoded_query}");
     let Ok(mut resp) = agent().get(&url).call() else { return Vec::new() };
     let Ok(body) = resp.body_mut().with_config().limit(200_000).read_to_string() else { return Vec::new() };
