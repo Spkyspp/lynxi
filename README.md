@@ -142,7 +142,6 @@ Lynxi is licensed under the [Apache License 2.0](LICENSE): you can use, modify a
 ### Third-party components
 
 - Reader view uses Mozilla Readability (Apache-2.0), see `src/vendor/Readability-LICENSE.md`.
-- An experimental Servo engine version is kept in the `servo-experimental` branch.
 - Block list: StevenBlack/hosts (MIT).
 - PDF viewer: Mozilla PDF.js (Apache-2.0), packaged in `assets/pdfjs.zip`.
 - Tor (BSD-3-Clause, The Tor Project) is downloaded from torproject.org during the build and shipped with the installer.
