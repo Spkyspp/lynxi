@@ -135,7 +135,7 @@
   .task .mem { width: 90px; text-align: end; font-variant-numeric: tabular-nums; color: var(--muted); }
   .task { gap: 14px; }
   /* Autre pays */
-  .country .bigflag { font-size: 64px; line-height: 1; margin-bottom: 10px; }
+  .country .bigflag { width: 96px; height: 72px; border-radius: 8px; object-fit: cover; margin-bottom: 14px; box-shadow: 0 4px 18px rgba(0,0,0,.3); }
   .country h1 { font-size: 26px; margin-bottom: 18px; }
   .tbar { width: 360px; max-width: 80vw; height: 8px; border-radius: 4px; background: var(--c4); overflow: hidden; margin: 6px auto 8px; }
   .tbar div { height: 100%; background: var(--acc); transition: width .3s; }
@@ -973,19 +973,19 @@ async function welcome() {
 async function country() {
   document.title = "Autre pays";
   const d = await api("tor");
-  const c = (d.countries || []).find(x => x[0] === d.country) || ["", "", "🌍"];
+  const c = (d.countries || []).find(x => x[0] === d.country) || ["", "", ""];
   const ready = d.running && d.progress >= 100;
   const err = d.error && d.error !== "stopped" ? d.error : (d.error === "stopped" ? T("Tor s'est arrêté.") : "");
   $("#app").innerHTML = `
     <div id="newtab" class="country">
-      <div class="bigflag">${c[2]}</div>
+      ${c[2] ? `<img class="bigflag" src="${esc(c[2])}" alt="">` : ""}
       <h1>${esc(ready ? T("Tu navigues depuis : {0}", c[1]) : d.available ? T("Connexion via {0}…", c[1]) : T("Tor est introuvable"))}</h1>
       ${!d.available ? `<p class="hint">${esc(T("Réinstalle Lynxi pour utiliser les onglets dans un autre pays."))}</p>`
         : ready ? `<form id="f"><input id="q" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}" autocomplete="off" autofocus></form>`
         : `<div class="tbar"><div style="width:${d.progress}%"></div></div><p class="hint">${esc(T("Connexion au réseau Tor… {0} %", d.progress))}</p>`}
       ${err ? `<p class="hint" style="color:var(--miss,#e66)">${esc(err)}</p>` : ""}
       <div class="cpick"><label>${esc(T("Pays"))}</label>
-        <select id="cc">${(d.countries || []).map(([k, n, f]) => `<option value="${k}" ${k === d.country ? "selected" : ""}>${f} ${esc(n)}</option>`).join("")}</select></div>
+        <select id="cc">${(d.countries || []).map(([k, n, f]) => `<option value="${k}" ${k === d.country ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
       <p class="help">${esc(T("Les sites voient une adresse IP de ce pays : tu peux voir les vidéos et sites bloqués chez toi. Ces onglets passent par le réseau Tor : ils sont plus lents, et rien n'est gardé (historique, cookies) quand tu les fermes."))}</p>
     </div>`;
   if ($("#f")) $("#f").onsubmit = (e) => {

@@ -1892,7 +1892,7 @@ impl App {
                 json!({ "id": t.id, "title": title, "private": t.private && t.country.is_none(), "loading": t.loading, "icon": icon,
                         "pinned": t.pinned, "group": t.group, "muted": t.muted, "audible": t.audible,
                         "split": self.split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false),
-                        "country": t.country.as_deref().and_then(tor::country).map(|c| c.3),
+                        "country": t.country.as_deref().and_then(tor::country).map(|c| tor::flag(c.0)),
                         "ctr": ctr(t.container) })
             })
             .collect();
@@ -1910,7 +1910,7 @@ impl App {
             "reading": web && st.in_reading(&url),
             "zoom": cur.map(|t| t.zoom).unwrap_or(1.0),
             "private": cur.map(|t| t.private && t.country.is_none()).unwrap_or(false),
-            "country": cur.and_then(|t| t.country.as_deref()).and_then(tor::country).map(|c| json!({ "code": c.0, "name": i18n::tr(&self.lang, c.1, &[]), "flag": c.3 })),
+            "country": cur.and_then(|t| t.country.as_deref()).and_then(tor::country).map(|c| json!({ "code": c.0, "name": i18n::tr(&self.lang, c.1, &[]), "flag": tor::flag(c.0) })),
             "loading": cur.map(|t| t.loading).unwrap_or(false),
             "ctr": ctr(cur.and_then(|t| t.container)),
             "engine": st.settings.engine,
@@ -2433,7 +2433,7 @@ impl App {
             "progress": self.tor.as_ref().map(|t| t.progress).unwrap_or(0),
             "country": country,
             "error": err,
-            "countries": tor::COUNTRIES.iter().map(|c| json!([c.0, i18n::tr(&self.lang, c.1, &[]), c.3])).collect::<Vec<_>>(),
+            "countries": tor::COUNTRIES.iter().map(|c| json!([c.0, i18n::tr(&self.lang, c.1, &[]), tor::flag(c.0)])).collect::<Vec<_>>(),
         })
     }
 
@@ -2452,7 +2452,7 @@ impl App {
         let items: Vec<_> = tor::COUNTRIES.iter().map(|c| {
             let name = i18n::tr(&self.lang, c.1, &[]);
             let mark = if current.as_deref() == Some(c.0) { " ✓" } else { "" };
-            json!({ "label": format!("{} {name}{mark}", c.3), "cmd": format!("{cmd}:{}", c.0) })
+            json!({ "label": format!("{name}{mark}"), "cmd": format!("{cmd}:{}", c.0), "img": tor::flag(c.0) })
         }).collect();
         let (x, y) = if arg.is_empty() {
             let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());

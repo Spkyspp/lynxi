@@ -33,6 +33,33 @@ pub const COUNTRIES: &[(&str, &str, &str, &str)] = &[
     ("au", "Australie", "Australia/Sydney", "🇦🇺"),
 ];
 
+/// Drapeau du pays en image (data: URL) : Windows n'affiche pas les drapeaux en emoji.
+/// Dessins : flag-icons (MIT), dans assets/flags.
+pub fn flag(code: &str) -> String {
+    use base64::Engine;
+    let svg = match code {
+        "us" => include_str!("../assets/flags/us.svg"),
+        "ca" => include_str!("../assets/flags/ca.svg"),
+        "gb" => include_str!("../assets/flags/gb.svg"),
+        "de" => include_str!("../assets/flags/de.svg"),
+        "nl" => include_str!("../assets/flags/nl.svg"),
+        "fr" => include_str!("../assets/flags/fr.svg"),
+        "ch" => include_str!("../assets/flags/ch.svg"),
+        "se" => include_str!("../assets/flags/se.svg"),
+        "fi" => include_str!("../assets/flags/fi.svg"),
+        "at" => include_str!("../assets/flags/at.svg"),
+        "pl" => include_str!("../assets/flags/pl.svg"),
+        "ro" => include_str!("../assets/flags/ro.svg"),
+        "es" => include_str!("../assets/flags/es.svg"),
+        "it" => include_str!("../assets/flags/it.svg"),
+        "jp" => include_str!("../assets/flags/jp.svg"),
+        "sg" => include_str!("../assets/flags/sg.svg"),
+        "au" => include_str!("../assets/flags/au.svg"),
+        _ => return String::new(),
+    };
+    format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))
+}
+
 pub fn country(code: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
     COUNTRIES.iter().find(|c| c.0 == code)
 }

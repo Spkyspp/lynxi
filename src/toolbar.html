@@ -96,7 +96,7 @@
   #readlater.on { color: var(--acc); }
   #bar #country { width: auto; padding: 0 8px; gap: 5px; display: flex; align-items: center; border-radius: 12px; background: var(--c3); font-size: 12px; font-weight: 600; color: var(--fg); }
   #bar #country:hover { background: var(--c4); }
-  .flag { font-size: 13px; line-height: 16px; }
+  .flag { width: 16px; height: 12px; border-radius: 2px; object-fit: cover; display: block; }
   #profdot { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: #111; font-weight: 700; font-size: 11px; }
   #zoom { width: auto !important; height: 24px; padding: 0 8px; white-space: nowrap; border-radius: 12px; background: var(--hover); font-size: 12px; display: none; }
   #zoom.show { display: grid; }
@@ -394,7 +394,7 @@ const ICON_AUDIO = '<svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2
 const ICON_MUTED = '<svg viewBox="0 0 16 16"><path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z"/><path d="M11 6l4 4M15 6l-4 4"/></svg>';
 function tabHtml(t, s, g, hidden) {
   const cls = ["tab", t.id === s.active && "active", t.private && "private", t.pinned && "pinned", g && "grouped", t.split && "split", hidden && "hidden"].filter(Boolean).join(" ");
-  const ico = t.country ? `<span class="flag">${t.country}</span>` : t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>';
+  const ico = t.country ? `<img class="flag" src="${esc(t.country)}" alt="">` : t.loading && !t.icon ? '<span class="spin"></span>' : t.private ? ICON_MASK : t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'dot'}))">` : '<span class="dot"></span>';
   const aud = t.muted ? `<button class="aud muted" title="${esc(T("Réactiver le son"))}">${ICON_MUTED}</button>`
             : t.audible ? `<button class="aud" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>` : "";
   const st = [g && `--g:${esc(g.color)}`, t.ctr && `--ctr:${esc(t.ctr.color)}`].filter(Boolean).join(";");
@@ -455,7 +455,7 @@ function render(s) {
   $("country").style.display = s.country ? "" : "none";
   $("ctrpill").style.display = s.ctr ? "" : "none";
   if (s.ctr) { $("ctrpill").style.setProperty("--ctr", s.ctr.color); $("ctrname").textContent = s.ctr.name; $("ctrpill").title = T("Conteneur : {0} (cookies séparés)", s.ctr.name); }
-  if (s.country) { $("cflag").textContent = s.country.flag; $("ccode").textContent = s.country.code.toUpperCase(); $("country").title = T("Tu navigues depuis : {0}", s.country.name); }
+  if (s.country) { $("cflag").innerHTML = `<img class="flag" src="${esc(s.country.flag)}" alt="">`; $("ccode").textContent = s.country.code.toUpperCase(); $("country").title = T("Tu navigues depuis : {0}", s.country.name); }
   $("readlater").disabled = !s.web;
   $("readlater").title = s.reading ? T("Retirer de la liste de lecture") : T("Ajouter à la liste de lecture");
   $("star").disabled = !s.web;

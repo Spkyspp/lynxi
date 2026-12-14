@@ -12,6 +12,10 @@ BEGIN
       VALUE "FileVersion", "0.10.0"
       VALUE "ProductVersion", "0.10.0"
       VALUE "OriginalFilename", "lynxi.exe"
+      VALUE "InternalName", "lynxi"
+      VALUE "CompanyName", "Spkyspp"
+      VALUE "LegalCopyright", "Copyright 2026 Spkyspp - Apache-2.0"
+      VALUE "Comments", "https://github.com/Spkyspp/lynxi"
     END
   END
   BLOCK "VarFileInfo"

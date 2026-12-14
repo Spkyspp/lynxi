@@ -6,6 +6,8 @@
 
 <p align="center"><b>⚠️ Beta</b> — Lynxi is young: expect a few bugs, and please <a href="../../issues">report them</a>.</p>
 
+<p align="center"><img src="docs/screenshots/new-tab.png" width="820" alt="Lynxi's new tab page"></p>
+
 ---
 
 ## Installation
@@ -77,6 +79,14 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 - **Task manager** (`Shift+Esc`): memory used by each tab, extension and process
 - The window only appears once the interface is ready (no white flash at startup)
 - Same search engines and search URLs as Firefox: Google, Bing, DuckDuckGo, Qwant, Wikipedia
+
+## Screenshots
+
+| Menu | Privacy settings |
+|---|---|
+| <img src="docs/screenshots/menu.png" width="230" alt="Lynxi's menu"> | <img src="docs/screenshots/privacy-settings.png" width="560" alt="Privacy settings"> |
+
+<p align="center"><img src="docs/screenshots/task-manager.png" width="720" alt="Task manager"><br><i>The built-in task manager: memory used by each tab and process.</i></p>
 
 ## What Lynxi connects to
 
@@ -173,6 +183,7 @@ Lynxi is licensed under the [Apache License 2.0](LICENSE): you can use, modify a
 
 - Reader view uses Mozilla Readability (Apache-2.0), see `src/vendor/Readability-LICENSE.md`.
 - Block list: StevenBlack/hosts (MIT).
+- Country flags: [flag-icons](https://github.com/lipis/flag-icons) (MIT), see `assets/flags/LICENSE`.
 - PDF viewer: Mozilla PDF.js (Apache-2.0), packaged in `assets/pdfjs.zip`.
 - Tor (BSD-3-Clause, The Tor Project) is downloaded from torproject.org during the build and shipped with the installer.
 - `installer/WebView2Loader.dll` is redistributed from the Microsoft WebView2 SDK.

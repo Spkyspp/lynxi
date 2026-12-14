@@ -25,6 +25,11 @@ VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1036 "CompanyName" "Spkyspp"
+VIAddVersionKey /LANG=1036 "LegalCopyright" "Copyright 2026 Spkyspp — Apache-2.0"
+VIAddVersionKey /LANG=1036 "InternalName" "Lynxi-Setup"
+VIAddVersionKey /LANG=1036 "OriginalFilename" "Lynxi-Setup.exe"
+VIAddVersionKey /LANG=1036 "Comments" "https://github.com/Spkyspp/lynxi"
 
 !define MUI_ICON   "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
@@ -112,6 +117,48 @@ VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
   "ब्राउज़िंग डेटा (इतिहास, कुकी, कैश) भी हटाएँ?" \
   "هل تريد حذف بيانات التصفح أيضًا (السجل، ملفات تعريف الارتباط، ذاكرة التخزين المؤقت)؟"
 
+!insertmacro TXT TxtRunning \
+  "${APP} est ouvert. Ferme-le, puis clique sur Réessayer." \
+  "${APP} is open. Close it, then click Retry." \
+  "${APP} está abierto. Ciérralo y haz clic en Reintentar." \
+  "${APP} ist geöffnet. Schließe es und klicke dann auf Wiederholen." \
+  "${APP} è aperto. Chiudilo, poi fai clic su Riprova." \
+  "O ${APP} está aberto. Feche-o e clique em Tentar novamente." \
+  "${APP} открыт. Закройте его и нажмите «Повторить»." \
+  "${APP} 正在运行。请关闭它，然后点击“重试”。" \
+  "${APP} が開いています。閉じてから［再試行］をクリックしてください。" \
+  "${APP} खुला है। इसे बंद करें, फिर पुनः प्रयास करें पर क्लिक करें।" \
+  "${APP} مفتوح. أغلقه ثم انقر على إعادة المحاولة."
+
+; Attend que Lynxi (et son Tor) soit fermé, sans jamais forcer sa fermeture :
+; un programme en cours d'exécution ne peut pas être ouvert en écriture.
+!macro WAIT_CLOSED UN
+Function ${UN}WaitClosed
+  StrCpy $1 0
+  loop:
+    ClearErrors
+    IfFileExists "$INSTDIR\${EXE}" 0 +3
+      FileOpen $0 "$INSTDIR\${EXE}" a
+      FileClose $0
+    IfFileExists "$INSTDIR\tor\tor.exe" 0 +3
+      FileOpen $0 "$INSTDIR\tor\tor.exe" a
+      FileClose $0
+    IfErrors 0 done
+    ; Mise à jour lancée par Lynxi : il est en train de se fermer, on patiente (20 s au plus).
+    IfSilent 0 ask
+      IntOp $1 $1 + 1
+      IntCmp $1 40 done 0 done
+      Sleep 500
+      Goto loop
+  ask:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(TxtRunning)" IDRETRY loop
+    Abort
+  done:
+FunctionEnd
+!macroend
+!insertmacro WAIT_CLOSED ""
+!insertmacro WAIT_CLOSED "un."
+
 Function .onInit
   !insertmacro MUI_LANGDLL_DISPLAY
 FunctionEnd
@@ -122,10 +169,7 @@ FunctionEnd
 
 Section "$(SecMainName)" SecMain
   SectionIn RO
-  ; Mise à jour lancée par Lynxi : on lui laisse le temps de se fermer proprement.
-  IfSilent 0 +2
-    Sleep 3000
-  nsExec::Exec 'taskkill /F /IM ${EXE}'   ; ferme Lynxi s'il est ouvert (mise à jour)
+  Call WaitClosed   ; Lynxi doit être fermé (jamais fermé de force)
 
 
   SetOutPath "$INSTDIR"
@@ -183,7 +227,6 @@ Section "$(SecMainName)" SecMain
   !insertmacro LYNXI_FILE ".svg"
   !insertmacro LYNXI_FILE ".pdf"
   WriteRegStr HKCU "Software\RegisteredApplications" "${APP}" "${CAPS}\Capabilities"
-  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ; Mise à jour lancée par Lynxi (installation silencieuse) : on le relance une fois installé.
   IfSilent 0 +2
     Exec '"$INSTDIR\${EXE}"'
@@ -215,7 +258,7 @@ Section "-WebView2"
 SectionEnd
 
 Section "Uninstall"
-  nsExec::Exec 'taskkill /F /IM ${EXE}'
+  Call un.WaitClosed
   RMDir /r "$INSTDIR"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
@@ -234,7 +277,6 @@ Section "Uninstall"
   !insertmacro LYNXI_UNFILE ".xhtml"
   !insertmacro LYNXI_UNFILE ".svg"
   !insertmacro LYNXI_UNFILE ".pdf"
-  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   MessageBox MB_YESNO "$(TxtDeleteData)" IDNO +2
     RMDir /r "$LOCALAPPDATA\${APP}"
 SectionEnd
