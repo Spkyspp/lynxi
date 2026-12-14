@@ -38,7 +38,8 @@ jobs:
             if [ "$(gh release view "v$v" --json isDraft -q .isDraft)" = "true" ]; then
               # Brouillon pas encore publié : on le remplace par cette nouvelle construction.
               echo "Remplacement du brouillon v$v"
-              gh release delete "v$v" --yes --cleanup-tag
+              gh release delete "v$v" --yes
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/v$v" >/dev/null 2>&1 || true
             else
               echo "::error::La version v$v est déjà publiée. Change la version dans Cargo.toml avant de refaire une release."
               exit 1
