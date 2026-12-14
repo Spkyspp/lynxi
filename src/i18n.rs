@@ -1,13 +1,36 @@
 // Langues de l'interface. Les textes sont écrits en français dans le code et les pages ;
-// src/i18n.json (généré par i18n/translations.py) donne leur traduction dans chaque langue.
+// i18n/translations.json donne, pour chaque texte, sa traduction dans chaque langue.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::sync::OnceLock;
+
+const SOURCE: &str = include_str!("../i18n/translations.json");
 
 static DATA: OnceLock<Value> = OnceLock::new();
 
+/// Traductions rangées par langue : { "languages": [...], "strings": { "en": { texte français: traduction } } }.
 fn data() -> &'static Value {
-    DATA.get_or_init(|| serde_json::from_str(include_str!("i18n.json")).unwrap_or(Value::Null))
+    DATA.get_or_init(|| {
+        let src: Value = serde_json::from_str(SOURCE).unwrap_or(Value::Null);
+        let mut by_lang: Map<String, Value> = Map::new();
+        if let Some(langs) = src["languages"].as_array() {
+            for l in langs {
+                if let Some(code) = l[0].as_str() {
+                    by_lang.insert(code.to_string(), Value::Object(Map::new()));
+                }
+            }
+        }
+        if let Some(strings) = src["strings"].as_object() {
+            for (fr, tr) in strings {
+                for (code, text) in tr.as_object().into_iter().flatten() {
+                    if let Some(Value::Object(m)) = by_lang.get_mut(code) {
+                        m.insert(fr.clone(), text.clone());
+                    }
+                }
+            }
+        }
+        serde_json::json!({ "languages": src["languages"], "strings": by_lang })
+    })
 }
 
 /// Langues disponibles : (code, nom dans la langue elle-même).
@@ -89,5 +112,17 @@ mod tests {
         assert_eq!(super::tr("fr", "Nouvel onglet", &[]), "Nouvel onglet");
         assert_eq!(super::resolve("ja"), "ja");
         assert!(super::languages().len() >= 10);
+    }
+
+    /// Chaque texte est traduit dans toutes les langues (sauf le français, langue d'origine).
+    #[test]
+    fn toutes_les_langues() {
+        let src: serde_json::Value = serde_json::from_str(super::SOURCE).expect("i18n/translations.json invalide");
+        let langs: Vec<&str> = src["languages"].as_array().unwrap().iter().filter_map(|l| l[0].as_str()).filter(|c| *c != "fr").collect();
+        for (fr, tr) in src["strings"].as_object().unwrap() {
+            for l in &langs {
+                assert!(tr[*l].as_str().map(|t| !t.is_empty()).unwrap_or(false), "« {fr} » : traduction {l} manquante");
+            }
+        }
     }
 }

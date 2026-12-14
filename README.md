@@ -143,14 +143,14 @@ src/                 the browser (wry + tao)
   pdfviewer.rs       PDF viewer (PDF.js served from the executable)
   tor.rs             "tab in another country" (Tor with a chosen exit country)
   theme.rs           color themes
-  i18n.rs, i18n.json translations
+  i18n.rs            translations (read from i18n/translations.json)
   reader.js          reader view (with vendor/Readability.js)
   win.rs             Windows-only WebView2 features (downloads, blocking, permissions, extensions,
                      task manager, screenshots, tab sleeping)
   toolbar.html       title bar, tabs and navigation bar
   sidebar.html       vertical tabs
   menu.html, ctxmenu.html, tabsearch.html, suggest.html   popups
-i18n/translations.py source of all translations → generates src/i18n.json
+i18n/translations.json  every UI text with its translation in each language
 installer/           NSIS installer script
 .github/workflows/   automatic Windows builds
 ```
@@ -171,7 +171,9 @@ The release profile uses `opt-level = 3`, fat LTO, `codegen-units = 1`, `panic =
 ## Translations
 
 All UI text is written in French in the source and translated at runtime. To add or fix a
-translation, edit `i18n/translations.py` (or `i18n/extra.py`, `i18n/v07.py`) and run `python3 i18n/translations.py`.
+translation, edit `i18n/translations.json`: each French text is followed by its translation in
+every language (`en`, `es`, `de`, `it`, `pt`, `ru`, `zh`, `ja`, `hi`, `ar`). `cargo test` checks
+that no translation is missing.
 
 ## License
 
