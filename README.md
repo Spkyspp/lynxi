@@ -2,6 +2,8 @@
 
 <h1 align="center">Lynxi</h1>
 
+<h3 align="center"><i>Browse in peace. Lynxi's got your back.</i></h3>
+
 <p align="center">A lightweight, privacy-focused web browser for Windows, written in Rust.<br>Ad &amp; tracker blocking, fingerprinting protection, containers, a built-in password manager and Opera GX-style customization — without being heavy.</p>
 
 <p align="center"><b>⚠️ Beta</b> — Lynxi is young: expect a few bugs, and please <a href="../../issues">report them</a>.</p>
