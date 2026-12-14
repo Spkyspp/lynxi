@@ -1,6 +1,6 @@
 # Publier une nouvelle version (mémo pour le mainteneur)
 
-1. **Changer le numéro de version** dans `Cargo.toml` (`version = "0.11.0"`), `installer/lynxi.nsi`
+1. **Changer le numéro de version** (un brouillon pas encore publié est simplement remplacé) dans `Cargo.toml` (`version = "0.11.0"`), `installer/lynxi.nsi`
    (`VERSION` et `VIProductVersion`) et `assets/lynxi.rc`.
 2. **Écrire les nouveautés** dans `CHANGELOG.md`, dans une section `## [0.11.0]` en haut du fichier :
    elle devient automatiquement le texte de la version sur GitHub.

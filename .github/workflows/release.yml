@@ -35,8 +35,14 @@ jobs:
           set -e
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if gh release view "v$v" >/dev/null 2>&1; then
-            echo "::error::La version v$v existe déjà. Change la version dans Cargo.toml avant de refaire une release."
-            exit 1
+            if [ "$(gh release view "v$v" --json isDraft -q .isDraft)" = "true" ]; then
+              # Brouillon pas encore publié : on le remplace par cette nouvelle construction.
+              echo "Remplacement du brouillon v$v"
+              gh release delete "v$v" --yes --cleanup-tag
+            else
+              echo "::error::La version v$v est déjà publiée. Change la version dans Cargo.toml avant de refaire une release."
+              exit 1
+            fi
           fi
           (cd dist && sha256sum Lynxi-Setup.exe | cut -d' ' -f1 > Lynxi-Setup.exe.sha256)
           # Notes de version : la section de cette version dans CHANGELOG.md.
