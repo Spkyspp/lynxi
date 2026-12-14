@@ -31,9 +31,6 @@
   .cls svg { width: 12px; height: 12px; } .aud svg { width: 13px; height: 13px; }
   .tab:not(:hover):not(.active) .cls { visibility: hidden; }
   .aud.muted { color: var(--miss, #e66); }
-  .aud.idle { display: none; opacity: .55; }
-  .tab:hover .aud.idle { display: grid; }
-  .tab:hover .aud.idle:hover { opacity: 1; }
   .pin { width: 40px; height: 34px; border-radius: 6px; display: grid; place-items: center; position: relative; color: var(--muted); }
   .pin:hover { background: var(--c0h); } .pin.active { background: var(--c1); color: var(--fg); }
   .pin img { width: 16px; height: 16px; border-radius: 3px; }
@@ -79,8 +76,7 @@ function render(s) {
       html += `<div class="ghead ${g.collapsed ? "collapsed" : ""}" data-g="${g.id}" style="--g:${esc(g.color)}"><span class="gd"></span><span class="gn" dir="auto">${esc(g.name || T("Groupe sans nom"))}</span>${ARROW}</div>`;
     prev = t.group;
     const hidden = g && g.collapsed && t.id !== s.active;
-    const aud = t.muted ? `<button class="aud muted">${ICON_MUTED}</button>` : t.audible ? `<button class="aud">${ICON_AUDIO}</button>`
-      : t.web && !t.pinned ? `<button class="aud idle">${ICON_AUDIO}</button>` : "";
+    const aud = t.muted ? `<button class="aud muted">${ICON_MUTED}</button>` : t.audible ? `<button class="aud">${ICON_AUDIO}</button>` : "";
     html += `<div class="tab ${t.id === s.active ? "active" : ""} ${t.private ? "private" : ""} ${g ? "grouped" : ""} ${hidden ? "hidden" : ""}" data-id="${t.id}" ${g ? `style="--g:${esc(g.color)}"` : ""}>
       <span class="ico">${icon(t)}</span><span class="ttl" dir="auto">${t.split ? "◫ " : ""}${esc(t.title)}</span>${aud}<button class="cls">${ICON_CLOSE}</button></div>`;
   }

@@ -322,6 +322,15 @@ pub fn handler(
                                 Err(e) => json!({ "ok": false, "error": e }),
                             });
                         }
+                        // Fichier de favoris HTML (exporté depuis n'importe quel navigateur).
+                        "import-html" => {
+                            let list = crate::importer::html_bookmarks(&s("html"));
+                            let found = list.len();
+                            let added = st.import_bookmarks(list);
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("refresh:0".into()));
+                            return json_resp(json!({ "ok": found > 0, "bookmarks": added, "found": found }));
+                        }
                         "pw-delete" => vault.lock().unwrap().remove(n("id")),
                         "pw-import" => {
                             let count = vault.lock().unwrap().import_csv(&s("csv"));

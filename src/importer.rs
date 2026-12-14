@@ -1,6 +1,7 @@
 // Import des favoris et de l'historique depuis les autres navigateurs installés.
-// Chrome, Edge, Brave et Opera : favoris en JSON, historique en SQLite.
-// Firefox : favoris et historique dans places.sqlite.
+// Famille Chromium (Chrome, Edge, Brave, Opera, Opera GX, Vivaldi…) : favoris en JSON, historique en SQLite.
+// Famille Firefox (Firefox, Waterfox, LibreWolf, Floorp, Zen) : favoris et historique dans places.sqlite.
+// N'importe quel navigateur : fichier de favoris HTML exporté (format « Netscape »).
 // Les bases sont d'abord copiées dans un dossier temporaire (le navigateur peut être ouvert).
 // Les mots de passe s'importent via un fichier CSV exporté par le navigateur (page Mots de passe).
 
@@ -8,33 +9,67 @@ use crate::store::Store;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// (identifiant, nom affiché)
-pub const SOURCES: &[(&str, &str)] = &[
-    ("chrome", "Google Chrome"),
-    ("edge", "Microsoft Edge"),
-    ("firefox", "Mozilla Firefox"),
-    ("brave", "Brave"),
-    ("opera", "Opera"),
-    ("operagx", "Opera GX"),
+/// Famille de navigateur : où sont ses données et sous quelle forme.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Dossier « User Data » (dans %LOCALAPPDATA%) avec les profils « Default », « Profile 1 »…
+    Chromium,
+    /// Dossier du profil Opera (dans %APPDATA%), parfois avec un sous-dossier « Default ».
+    Opera,
+    /// Dossier « Profiles » de la famille Firefox (dans %APPDATA%).
+    Firefox,
+}
+
+/// (identifiant, nom affiché, famille, dossier relatif)
+const SOURCES: &[(&str, &str, Kind, &str)] = &[
+    ("chrome", "Google Chrome", Kind::Chromium, "Google/Chrome/User Data"),
+    ("edge", "Microsoft Edge", Kind::Chromium, "Microsoft/Edge/User Data"),
+    ("firefox", "Mozilla Firefox", Kind::Firefox, "Mozilla/Firefox/Profiles"),
+    ("operagx", "Opera GX", Kind::Opera, "Opera Software/Opera GX Stable"),
+    ("opera", "Opera", Kind::Opera, "Opera Software/Opera Stable"),
+    ("operaair", "Opera Air", Kind::Opera, "Opera Software/Opera Air Stable"),
+    ("brave", "Brave", Kind::Chromium, "BraveSoftware/Brave-Browser/User Data"),
+    ("vivaldi", "Vivaldi", Kind::Chromium, "Vivaldi/User Data"),
+    ("chromium", "Chromium", Kind::Chromium, "Chromium/User Data"),
+    ("yandex", "Yandex Browser", Kind::Chromium, "Yandex/YandexBrowser/User Data"),
+    ("thorium", "Thorium", Kind::Chromium, "Thorium/User Data"),
+    ("cent", "Cent Browser", Kind::Chromium, "CentBrowser/User Data"),
+    ("chromebeta", "Google Chrome Beta", Kind::Chromium, "Google/Chrome Beta/User Data"),
+    ("chromecanary", "Google Chrome Canary", Kind::Chromium, "Google/Chrome SxS/User Data"),
+    ("edgebeta", "Microsoft Edge Beta", Kind::Chromium, "Microsoft/Edge Beta/User Data"),
+    ("edgedev", "Microsoft Edge Dev", Kind::Chromium, "Microsoft/Edge Dev/User Data"),
+    ("waterfox", "Waterfox", Kind::Firefox, "Waterfox/Profiles"),
+    ("librewolf", "LibreWolf", Kind::Firefox, "librewolf/Profiles"),
+    ("floorp", "Floorp", Kind::Firefox, "Floorp/Profiles"),
+    ("zen", "Zen Browser", Kind::Firefox, "zen/Profiles"),
 ];
 
 fn env_dir(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from)
 }
 
+fn source(id: &str) -> Option<&'static (&'static str, &'static str, Kind, &'static str)> {
+    SOURCES.iter().find(|s| s.0 == id)
+}
+
 /// Dossier du profil du navigateur, s'il est installé.
 fn profile_dir(id: &str) -> Option<PathBuf> {
-    let local = env_dir("LOCALAPPDATA");
-    let roaming = env_dir("APPDATA");
-    match id {
-        "chrome" => chromium_profile(local?.join("Google/Chrome/User Data")),
-        "edge" => chromium_profile(local?.join("Microsoft/Edge/User Data")),
-        "brave" => chromium_profile(local?.join("BraveSoftware/Brave-Browser/User Data")),
-        "opera" => Some(roaming?.join("Opera Software/Opera Stable")).filter(|p| p.join("History").exists()),
-        "operagx" => Some(roaming?.join("Opera Software/Opera GX Stable")).filter(|p| p.join("History").exists()),
-        "firefox" => firefox_profile(roaming?.join("Mozilla/Firefox/Profiles")),
-        _ => None,
+    let (_, _, kind, rel) = source(id)?;
+    match kind {
+        Kind::Chromium => chromium_profile(env_dir("LOCALAPPDATA")?.join(rel)),
+        // Opera garde ses données à la racine, ou (versions récentes) dans « Default ».
+        Kind::Opera => {
+            let root = env_dir("APPDATA")?.join(rel);
+            [root.clone(), root.join("Default")]
+                .into_iter()
+                .find(|p| p.join("Bookmarks").exists() || p.join("History").exists())
+        }
+        Kind::Firefox => firefox_profile(env_dir("APPDATA")?.join(rel)),
     }
+}
+
+fn is_firefox(id: &str) -> bool {
+    matches!(source(id), Some((_, _, Kind::Firefox, _)))
 }
 
 /// Profil « Default », sinon le premier « Profile N » utilisé.
@@ -47,7 +82,10 @@ fn chromium_profile(user_data: PathBuf) -> Option<PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .find(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("Profile ")).unwrap_or(false) && p.join("History").exists())
+        .find(|p| {
+            p.file_name().map(|n| n.to_string_lossy().starts_with("Profile ")).unwrap_or(false)
+                && (p.join("History").exists() || p.join("Bookmarks").exists())
+        })
 }
 
 /// Le profil Firefox le plus utilisé (celui dont places.sqlite est le plus gros).
@@ -63,7 +101,37 @@ fn firefox_profile(profiles: PathBuf) -> Option<PathBuf> {
 
 /// Navigateurs trouvés sur ce PC.
 pub fn detect() -> Vec<(&'static str, &'static str)> {
-    SOURCES.iter().copied().filter(|(id, _)| profile_dir(id).is_some()).collect()
+    SOURCES.iter().filter(|s| profile_dir(s.0).is_some()).map(|s| (s.0, s.1)).collect()
+}
+
+/// Favoris d'un fichier HTML exporté par n'importe quel navigateur (format « Netscape Bookmark File »).
+pub fn html_bookmarks(html: &str) -> Vec<(String, String)> {
+    fn decode(s: &str) -> String {
+        s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&#x27;", "'").replace("&amp;", "&")
+    }
+    let mut out = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(i) = lower[pos..].find("<a ") {
+        let start = pos + i;
+        let Some(gt) = lower[start..].find('>') else { break };
+        let tag = &html[start..start + gt];
+        let tag_l = &lower[start..start + gt];
+        let Some(end) = lower[start + gt..].find("</a>") else { break };
+        let title = decode(html[start + gt + 1..start + gt + end].trim());
+        pos = start + gt + end + 4;
+        let Some(h) = tag_l.find("href=") else { continue };
+        let rest = &tag[h + 5..];
+        let url = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => rest[1..].split(q).next().unwrap_or(""),
+            _ => rest.split(|c: char| c.is_whitespace()).next().unwrap_or(""),
+        };
+        let url = decode(url);
+        if url.starts_with("http://") || url.starts_with("https://") {
+            out.push((url, title));
+        }
+    }
+    out
 }
 
 /// Copie une base SQLite (et son journal -wal) dans un dossier temporaire, puis l'ouvre.
@@ -164,7 +232,7 @@ pub fn import(id: &str, bookmarks: bool, history: bool, store: &mut Store) -> Re
     let dir = profile_dir(id).ok_or("navigateur introuvable")?;
     let (mut bm, mut hist) = (Vec::new(), Vec::new());
     let mut cleanup = Vec::new();
-    if id == "firefox" {
+    if is_firefox(id) {
         let (conn, tmp) = open_copy(&dir.join("places.sqlite"))?;
         if bookmarks {
             bm = firefox_bookmarks(&conn);
@@ -215,5 +283,21 @@ mod tests {
         assert_eq!(h[0].2, 1_705_526_400);
         assert_eq!(firefox_history(&conn)[0].2, 1_700_000_000);
         assert_eq!(firefox_bookmarks(&conn), vec![("https://b.fr".to_string(), "Bé".to_string())]);
+    }
+
+    #[test]
+    fn fichier_html() {
+        let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p><DT><H3>Barre</H3><DL><p>
+<DT><A HREF="https://www.youtube.com/" ADD_DATE="1">YouTube</A>
+<DT><a href='https://a.fr/?x=1&amp;y=2'>A &amp; B</a>
+<DT><A HREF="javascript:alert(1)">Pas un site</A>
+<DT><A HREF="place:sort=8">Dossier Firefox</A>
+</DL></DL>"#;
+        let b = html_bookmarks(html);
+        assert_eq!(b, vec![
+            ("https://www.youtube.com/".to_string(), "YouTube".to_string()),
+            ("https://a.fr/?x=1&y=2".to_string(), "A & B".to_string()),
+        ]);
     }
 }

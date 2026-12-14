@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.1]
+
+### Fixed
+- Tab hover previews: thumbnails are now taken while the page is visible (they could be empty)
+- The speaker icon on a tab only shows when the page plays sound (mute any tab from its right-click menu)
+- Settings: theme and wallpaper swatches, and the interface sounds switch, are aligned again
+- Ctrl+N works from web pages; side-panel sites keep their cookies with "delete cookies of closed sites"
+
+### Added
+- Import bookmarks and history from many more browsers: Opera GX (better detection), Opera Air, Vivaldi, Chromium, Yandex, Thorium, Cent Browser, Chrome/Edge Beta, Waterfox, LibreWolf, Floorp, Zen
+- Import bookmarks from an HTML file exported by any browser
+- Crash report: if Lynxi closes because of an error, it offers to report it on the next launch
+- Search suggestions follow the interface language
+
+### Removed
+- Wikipedia as a search engine
+
 ## [0.10.0] - first public beta
 
 Lynxi is a lightweight, privacy-focused web browser for Windows, written in Rust.

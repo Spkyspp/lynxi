@@ -620,6 +620,8 @@ async function settings() {
             <label class="chk"><input type="checkbox" id="impbm" checked> <span>Favoris</span></label>
             <label class="chk"><input type="checkbox" id="imphist" checked> <span>Historique</span></label>
             <button class="primary" id="impgo">Importer</button></div>` : ""}</div>
+        <div class="opt"><div><b>${esc(T("Depuis un fichier de favoris"))}</b><p>${esc(T("Pour tous les autres navigateurs (Safari, Arc, ou un navigateur sur un autre PC) : exporte tes favoris en fichier HTML depuis ce navigateur, puis choisis ce fichier ici."))}</p><p id="htmlres"></p></div>
+          <button id="htmlgo">${esc(T("Choisir un fichier…"))}</button><input type="file" id="htmlfile" accept=".html,.htm,text/html" class="hidden"></div>
         <div class="opt"><div><b>Mots de passe</b><p>Exporte-les depuis l'autre navigateur en fichier CSV, puis importe ce fichier dans Lynxi.</p></div>
           <a href="${location.origin}/passwords"><button>Importer des mots de passe</button></a></div>
       </section>
@@ -740,6 +742,14 @@ async function settings() {
   $("#ctrs").addEventListener("change", () => ctrSave(false));
   $("#ctrs").onclick = (e) => { const d = e.target.closest(".del"); if (d && confirm(T("Supprimer ce conteneur et ses données ?"))) { d.closest(".ctrrow").remove(); ctrSave(true); } };
   $("#ctradd").onclick = () => act({ cmd: "set-containers", list: [...ctrList(), { id: 0, color: "#14b8a6", name: T("Nouveau conteneur") }] }).then(() => settings());
+  $("#htmlgo").onclick = () => $("#htmlfile").click();
+  $("#htmlfile").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    $("#htmlres").textContent = T("Import en cours…");
+    const r = await act({ cmd: "import-html", html: await f.text() }).then(r => r.json());
+    $("#htmlres").textContent = r.ok ? T("Importé : {0} favoris.", r.bookmarks) : T("Aucun favori trouvé dans ce fichier.");
+    e.target.value = "";
+  };
   if ($("#impgo")) $("#impgo").onclick = async () => {
     $("#impgo").disabled = true; $("#impres").textContent = T("Import en cours…");
     const r = await act({ cmd: "import", source: $("#impsrc").value, bookmarks: $("#impbm").checked, history: $("#imphist").checked }).then(r => r.json());

@@ -48,7 +48,7 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 - **Password checkup**: leaked passwords (via [Have I Been Pwned](https://haveibeenpwned.com/Passwords) with k-anonymity — only the first 5 characters of the SHA-1 hash leave your PC), reused and weak passwords
 - **Sync** of bookmarks and passwords between your PCs **without any server or account**: an AES-256-GCM encrypted file (key derived from your passphrase with PBKDF2) is placed in a folder you sync yourself (OneDrive, Google Drive, Dropbox, Syncthing, USB drive…)
 - **Chrome extensions** (Manifest V3) from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader, SponsorBlock…
-- **Import** bookmarks and history from Chrome, Edge, Firefox, Brave, Opera and Opera GX
+- **Import** bookmarks and history from Chrome, Edge, Firefox, Opera GX, Opera, Brave, Vivaldi, Chromium, Yandex, Thorium, Waterfox, LibreWolf, Floorp, Zen… or from an exported HTML bookmarks file (any browser)
 - **Bookmarks bar** (`Ctrl+Shift+B`), **reader view** (`F9`, Mozilla [Readability](https://github.com/mozilla/readability), Apache-2.0)
 - **Screenshots** of the visible area (`Ctrl+Shift+S`) or the full page, saved to Pictures\Lynxi
 - **Themes**: warm gray, black, night blue, light — with 5 accent colors; site theme (light / dark / like Windows) and optional **forced dark mode**

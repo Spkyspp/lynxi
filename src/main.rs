@@ -5,6 +5,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod adblock;
+mod crash;
 mod extensions;
 mod i18n;
 mod importer;
@@ -636,6 +637,8 @@ struct App {
     ram_check: bool,
     /// Mise à jour proposée (en attente d'un clic sur « Mettre à jour »).
     pending_update: Option<update::Update>,
+    /// Rapport du plantage de la dernière fois, à proposer de signaler.
+    crash_report: Option<String>,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
     strip: Option<WebView>,
     panel_views: std::collections::HashMap<u32, WebView>,
@@ -997,6 +1000,8 @@ fn main() -> wry::Result<()> {
         ));
         return Ok(());
     }
+    crash::install(&data_dir());
+    let crash_report = crash::take_report(&data_dir());
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     instance::listen(data_dir(), proxy.clone());
@@ -1090,6 +1095,7 @@ fn main() -> wry::Result<()> {
         sweep_origins: std::collections::HashSet::new(),
         ram_check: false,
         pending_update: None,
+        crash_report,
         strip: None,
         panel_views: std::collections::HashMap::new(),
         panel_open: None,
@@ -1195,6 +1201,14 @@ fn main() -> wry::Result<()> {
             update::check(p, false);
         });
     }
+    // Lynxi s'est fermé à cause d'une erreur la dernière fois : proposer de la signaler.
+    if app.crash_report.is_some() {
+        let p = app.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            let _ = p.send_event(UserEvent::WinCmd(1, "crashask".into()));
+        });
+    }
     // Quelques secondes après le démarrage : proposer Lynxi comme navigateur par défaut.
     if !welcome {
         let p = app.proxy.clone();
@@ -1212,6 +1226,8 @@ fn main() -> wry::Result<()> {
         if Instant::now() >= app.next_tick {
             app.next_tick = Instant::now() + Duration::from_secs(30);
             app.for_all_windows(|a| a.sleep_tick());
+            // Miniature de l'onglet affiché dans chaque fenêtre (pour l'aperçu au survol).
+            app.for_all_windows(|a| a.capture_thumb(a.active));
             // Limiteur de mémoire : on mesure, puis `limit_memory` décharge des onglets si besoin.
             #[cfg(windows)]
             if app.store.lock().unwrap().settings.ram_limit_mb > 0 {
@@ -1690,9 +1706,6 @@ impl App {
     fn select(&mut self, id: u32) {
         if self.tab(id).is_none() {
             return;
-        }
-        if id != self.active {
-            self.capture_thumb(self.active);
         }
         self.hide_hover();
         self.close_popup();
@@ -2697,6 +2710,11 @@ impl App {
     /// Aperçu d'un onglet survolé : titre, adresse, miniature et mémoire.
     fn show_hover(&mut self, arg: &str) {
         let key = self.key;
+        // La souris est sur les onglets : on prend une miniature fraîche de l'onglet affiché
+        // (une page cachée ne se dessine plus, sa capture au moment où on la quitte peut être vide).
+        if self.hover_tab.is_none() {
+            self.capture_thumb(self.active);
+        }
         let args: Vec<&str> = arg.split(',').collect();
         let Some(id) = args.first().and_then(|v| v.parse::<u32>().ok()) else { return };
         if self.popup.is_some() {
@@ -4038,6 +4056,22 @@ impl App {
             "new" => self.open_tab(None, false, None),
             "newprivate" => self.open_tab(None, true, None),
             "newwindow" => self.win_reqs.push(WinReq::Urls(Vec::new(), false)),
+            "crashask" => {
+                if self.crash_report.is_some() {
+                    let text = self.tr("Lynxi s'est fermé à cause d'une erreur la dernière fois. Tu peux signaler le problème pour qu'il soit corrigé.", &[]);
+                    let buttons = vec![
+                        (self.tr("Signaler le problème", &[]), "crashsend".to_string(), true),
+                        (self.tr("Ignorer", &[]), "infoclose".to_string(), false),
+                    ];
+                    self.show_info(text, buttons, None);
+                }
+            }
+            "crashsend" => {
+                self.close_info();
+                if let Some(r) = self.crash_report.take() {
+                    self.open_tab(Some(crash::issue_url(&r)), false, None);
+                }
+            }
             "updatenow" => {
                 if let Some(u) = self.pending_update.clone() {
                     let text = self.tr("Téléchargement de la mise à jour…", &[]);
