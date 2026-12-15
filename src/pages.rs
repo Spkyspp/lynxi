@@ -571,6 +571,7 @@ pub fn handler(
                                 "bookmarks_bar" => st.settings.bookmarks_bar = v,
                                 "newtab_tiles" => st.settings.newtab_tiles = v,
                                 "bar_icons_only" => st.settings.bar_icons_only = v,
+                                "video_popout" => st.settings.video_popout = v,
                                 "fingerprint" => st.settings.fingerprint = v,
                                 "gestures" => st.settings.gestures = v,
                                 "auto_update" => st.settings.auto_update = v,
@@ -592,7 +593,7 @@ pub fn handler(
                             }
                             st.save_settings();
                             drop(st);
-                            let action = if key == "passwords" || key == "autofill" { "autofill:0" } else if key == "gestures" { "keys:0" } else { "refresh:0" };
+                            let action = if key == "passwords" || key == "autofill" { "autofill:0" } else if key == "gestures" || key == "video_popout" { "keys:0" } else { "refresh:0" };
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action.into()));
                         }
                         "allow-remove" => {

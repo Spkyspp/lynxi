@@ -39,6 +39,9 @@ pub struct Settings {
     pub bookmarks_bar: bool,
     /// Barre de favoris : logos seulement, sans les noms.
     pub bar_icons_only: bool,
+    /// Vidéo flottante (comme Opera GX) : bouton sur les vidéos, et la vidéo qui joue passe
+    /// dans une petite fenêtre quand on change d'onglet.
+    pub video_popout: bool,
     /// Afficher les favoris sous la recherche, sur la page Nouvel onglet.
     pub newtab_tiles: bool,
     /// Proposer de faire de Lynxi le navigateur par défaut (au démarrage).
@@ -183,6 +186,7 @@ impl Default for Settings {
             accent: "cyan".into(),
             bookmarks_bar: true,
             bar_icons_only: false,
+            video_popout: true,
             newtab_tiles: true,
             default_prompt: true,
             fingerprint: true,

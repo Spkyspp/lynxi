@@ -268,7 +268,7 @@ const PW_JS: &str = r##"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newwindow", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "banner", "tasks", "translate", "readlater", "readinglist", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner", "tasks", "translate", "readlater", "readinglist", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -435,8 +435,90 @@ fn keys_js(st: &store::Settings) -> String {
         });
         js.push_str(&GESTURES_JS.replace("__LABELS__", &labels.to_string()));
     }
+    if st.video_popout {
+        let lang = i18n::resolve(&st.language);
+        let label = i18n::tr(&lang, "Vidéo flottante", &[]);
+        js.push_str(&POPOUT_JS.replace("__LABEL__", &js_str(&label)));
+    }
     js
 }
+
+/// Vidéo flottante (comme Opera GX) : un bouton au survol des vidéos les met dans une petite fenêtre
+/// (image dans l'image : toujours au premier plan, déplaçable et redimensionnable).
+/// `__rfAutoPip` est appelé par Lynxi quand on quitte l'onglet (avec un geste simulé, voir win::auto_pip),
+/// `__rfAutoBack` quand on y revient : la vidéo reprend sa place dans la page.
+const POPOUT_JS: &str = r##"(() => {
+  if (window.top !== window || window.__lxPop || !window.ipc) return; window.__lxPop = 1;
+  const send = (c) => window.ipc.postMessage("key:" + c);
+  let auto = false;
+  document.addEventListener("enterpictureinpicture", () => send("pipon"), true);
+  document.addEventListener("leavepictureinpicture", () => { auto = false; send("pipoff"); }, true);
+  const big = (v) => { const r = v.getBoundingClientRect(); return r.width >= 200 && r.height >= 112; };
+  const pop = (v) => { v.disablePictureInPicture = false; return v.requestPictureInPicture(); };
+  window.__rfAutoPip = () => {
+    if (document.pictureInPictureElement || !document.pictureInPictureEnabled) return;
+    const v = [...document.querySelectorAll("video")]
+      .filter((v) => !v.paused && !v.ended && v.readyState > 2 && big(v))
+      .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+    if (v) pop(v).then(() => { auto = true; }).catch(() => {});
+  };
+  window.__rfAutoBack = () => {
+    if (auto && document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    auto = false;
+  };
+  // Bouton au survol, en haut au centre de la vidéo.
+  let host = null, btn = null, target = null, timer = 0, raf = 0;
+  const make = () => {
+    host = document.createElement("lynxi-popout");
+    host.style.cssText = "all:initial;position:fixed;z-index:2147483647;left:0;top:0;display:none";
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = `<style>button{all:initial;box-sizing:border-box;display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;
+      border-radius:15px;background:rgba(18,18,18,.82);color:#fff;font:600 12.5px system-ui,"Segoe UI",sans-serif;cursor:pointer;
+      box-shadow:0 2px 10px rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(6px);white-space:nowrap}
+      button:hover{background:rgba(38,38,38,.92);border-color:rgba(255,255,255,.3)}svg{width:16px;height:16px}</style>
+      <button title=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="7" rx="1" fill="currentColor"/></svg><span></span></button>`;
+    btn = root.querySelector("button");
+    btn.querySelector("span").textContent = __LABEL__;
+    btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    btn.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const v = target; hide();
+      if (!v) return;
+      if (document.pictureInPictureElement === v) document.exitPictureInPicture().catch(() => {});
+      else pop(v).catch(() => send("pipfail"));
+    });
+    host.addEventListener("mouseenter", () => clearTimeout(timer));
+    document.documentElement.appendChild(host);
+  };
+  const hide = () => { if (host) host.style.display = "none"; target = null; };
+  const place = (x, y) => {
+    raf = 0;
+    if (document.fullscreenElement || !document.pictureInPictureEnabled) { hide(); return; }
+    if (host && host.matches(":hover")) return;
+    const v = [...document.querySelectorAll("video")].find((v) => {
+      if (v.readyState === 0 || !big(v)) return false;
+      const r = v.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    });
+    if (!v) { hide(); return; }
+    if (!host) make();
+    if (!host.isConnected) document.documentElement.appendChild(host);
+    const r = v.getBoundingClientRect();
+    target = v;
+    host.style.display = "block";
+    host.style.left = Math.round(r.left + r.width / 2 - btn.offsetWidth / 2) + "px";
+    host.style.top = Math.round(Math.max(r.top, 0) + 12) + "px";
+    clearTimeout(timer);
+    timer = setTimeout(hide, 2500);
+  };
+  addEventListener("mousemove", (e) => {
+    if (!raf) { const x = e.clientX, y = e.clientY; raf = requestAnimationFrame(() => place(x, y)); }
+  }, { capture: true, passive: true });
+  addEventListener("scroll", hide, { capture: true, passive: true });
+  document.addEventListener("mouseleave", hide);
+})();
+"##;
 
 /// Gestes de la souris : clic droit maintenu puis glisser (← précédent, → suivant, ↑ nouvel onglet,
 /// ↓ fermer l'onglet, ↑↓ actualiser). Sans mouvement, le menu du clic droit s'ouvre normalement.
@@ -542,6 +624,8 @@ struct Tab {
     group: Option<u32>,
     muted: bool,
     audible: bool,
+    /// La vidéo de l'onglet est dans une petite fenêtre (image dans l'image) : on ne le met pas en veille.
+    pip: bool,
     /// Adresse http d'origine si la page a été passée en HTTPS (pour proposer de revenir en HTTP).
     upgraded: Option<String>,
     /// Miniature pour l'aperçu au survol (data: URL).
@@ -1495,7 +1579,7 @@ impl App {
         self.next_id += 1;
         let tab = Tab {
             id, view: None, icon: String::new(), blocked: 0, title, url, private, zoom: 1.0, loading: false,
-            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, upgraded: None, thumb: String::new(), country: None,
+            hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, pip: false, upgraded: None, thumb: String::new(), country: None,
             // Un onglet ouvert depuis un onglet de conteneur reste dans ce conteneur.
             container: if private { None } else { after.and_then(|a| self.tab(a)).and_then(|t| t.container) },
         };
@@ -1729,8 +1813,23 @@ impl App {
         }
         let pair = self.split.filter(|(a, b)| *a == id || *b == id);
         self.layout();
+        let popout = self.store.lock().unwrap().settings.video_popout;
         for t in &mut self.tabs {
             let visible = t.id == id || pair.map(|(a, b)| t.id == a || t.id == b).unwrap_or(false);
+            // Vidéo flottante : la vidéo de l'onglet qu'on quitte passe dans une petite fenêtre,
+            // et revient dans la page quand on retourne sur l'onglet.
+            if popout {
+                if let Some(v) = &t.view {
+                    if !visible && t.hidden_since.is_none() {
+                        #[cfg(windows)]
+                        win::auto_pip(v);
+                        #[cfg(not(windows))]
+                        let _ = v.evaluate_script("window.__rfAutoPip && window.__rfAutoPip()");
+                    } else if visible && t.pip {
+                        let _ = v.evaluate_script("window.__rfAutoBack && window.__rfAutoBack()");
+                    }
+                }
+            }
             if let Some(v) = &t.view { let _ = v.set_visible(visible); }
             if visible {
                 t.hidden_since = None;
@@ -3413,7 +3512,7 @@ impl App {
             .chain(self.others.iter().enumerate().map(|(i, w)| (Some(i), &w.tabs, w.active, w.split)));
         for (w, tabs, active, split) in windows {
             for t in tabs {
-                let busy = t.id == active || t.audible || t.view.is_none() || split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false);
+                let busy = t.id == active || t.audible || t.pip || t.view.is_none() || split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false);
                 if let (false, Some(since)) = (busy, t.hidden_since) {
                     cands.push((w, t.id, since, mem_of(t)));
                 }
@@ -3447,7 +3546,7 @@ impl App {
             let limit = Duration::from_secs(discard as u64 * 60);
             let split = self.split;
             for t in &mut self.tabs {
-                let keep = t.id == self.active || t.audible || t.view.is_none()
+                let keep = t.id == self.active || t.audible || t.pip || t.view.is_none()
                     || split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false);
                 if !keep && t.hidden_since.map(|h| h.elapsed() >= limit).unwrap_or(false) {
                     t.view = None;
@@ -3462,7 +3561,7 @@ impl App {
         }
         let limit = Duration::from_secs(minutes as u64 * 60);
         for t in &mut self.tabs {
-            if t.suspended || t.id == self.active {
+            if t.suspended || t.pip || t.id == self.active {
                 continue;
             }
             if t.hidden_since.map(|h| h.elapsed() >= limit).unwrap_or(false) {
@@ -3592,6 +3691,10 @@ impl App {
                 }
                 if cmd == "banner" {
                     self.store.lock().unwrap().record_banner();
+                    return false;
+                }
+                if cmd == "pipon" || cmd == "pipoff" {
+                    if let Some(t) = self.tab_mut(id) { t.pip = cmd == "pipon"; }
                     return false;
                 }
                 if cmd == "focused" && self.popup.as_ref().map(|p| p.kind == "extpopup").unwrap_or(false) {

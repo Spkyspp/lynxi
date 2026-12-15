@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.0]
+
+### Added
+- Video pop-out (like Opera GX): when you switch tabs, the playing video keeps going in a small always-on-top window that you can move anywhere on the screen and resize. Come back to the tab and the video returns to the page.
+- A "Video pop-out" button appears at the top of videos when you hover over them, to send any video to the small window yourself.
+- Settings → Appearance → Video pop-out turns both off.
+- Tabs with a video in the small window are never put to sleep or unloaded.
+
 ## [0.10.1]
 
 ### Fixed

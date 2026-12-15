@@ -7212,6 +7212,30 @@
       "ja": "前回、Lynxi はエラーで終了しました。問題を報告すると修正に役立ちます。",
       "hi": "पिछली बार Lynxi एक त्रुटि के कारण बंद हो गया था। आप समस्या की रिपोर्ट कर सकते हैं ताकि उसे ठीक किया जा सके।",
       "ar": "أُغلق Lynxi بسبب خطأ في المرة الماضية. يمكنك الإبلاغ عن المشكلة ليتم إصلاحها."
+    },
+    "Vidéo flottante": {
+      "en": "Video pop-out",
+      "es": "Vídeo flotante",
+      "de": "Video-Pop-out",
+      "it": "Video fluttuante",
+      "pt": "Vídeo flutuante",
+      "ru": "Плавающее видео",
+      "zh": "浮动视频",
+      "ja": "ビデオのポップアウト",
+      "hi": "फ़्लोटिंग वीडियो",
+      "ar": "فيديو عائم"
+    },
+    "Quand tu changes d'onglet, la vidéo qui joue continue dans une petite fenêtre toujours visible, que tu peux déplacer et agrandir. Un bouton apparaît aussi sur les vidéos au survol.": {
+      "en": "When you switch tabs, the playing video continues in a small always-on-top window that you can move and resize. A button also appears on videos when you hover over them.",
+      "es": "Al cambiar de pestaña, el vídeo que se está reproduciendo continúa en una pequeña ventana siempre visible que puedes mover y redimensionar. También aparece un botón sobre los vídeos al pasar el ratón.",
+      "de": "Wenn du den Tab wechselst, läuft das Video in einem kleinen, immer sichtbaren Fenster weiter, das du verschieben und vergrößern kannst. Beim Darüberfahren erscheint außerdem eine Schaltfläche auf Videos.",
+      "it": "Quando cambi scheda, il video in riproduzione continua in una piccola finestra sempre visibile, che puoi spostare e ridimensionare. Passando il mouse sui video appare anche un pulsante.",
+      "pt": "Quando mudas de aba, o vídeo em reprodução continua numa pequena janela sempre visível, que podes mover e redimensionar. Também aparece um botão nos vídeos ao passar o rato.",
+      "ru": "При переключении вкладки воспроизводимое видео продолжается в маленьком окне поверх всех окон, которое можно перемещать и менять в размере. При наведении на видео также появляется кнопка.",
+      "zh": "切换标签页时，正在播放的视频会在一个始终置顶的小窗口中继续播放，你可以移动它并调整大小。鼠标悬停在视频上时也会出现一个按钮。",
+      "ja": "タブを切り替えると、再生中のビデオが常に手前に表示される小さなウィンドウで再生され続けます。ウィンドウは移動やサイズ変更ができます。ビデオにマウスを合わせるとボタンも表示されます。",
+      "hi": "टैब बदलने पर, चल रहा वीडियो हमेशा ऊपर दिखने वाली एक छोटी विंडो में चलता रहता है, जिसे आप खिसका और बड़ा-छोटा कर सकते हैं। वीडियो पर माउस ले जाने पर एक बटन भी दिखता है।",
+      "ar": "عند تغيير اللسان، يستمر الفيديو قيد التشغيل في نافذة صغيرة تظهر دائمًا في المقدمة، يمكنك تحريكها وتغيير حجمها. يظهر أيضًا زر على مقاطع الفيديو عند تمرير الماوس فوقها."
     }
   }
 }

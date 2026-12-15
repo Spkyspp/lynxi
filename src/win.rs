@@ -725,6 +725,21 @@ pub fn process_memory(pid: u32) -> u64 {
     }
 }
 
+/// Vidéo flottante : demande à la page de mettre sa vidéo en lecture dans une petite fenêtre.
+/// Passe par le protocole DevTools avec `userGesture` : Chromium n'accepte l'image dans l'image
+/// qu'après un geste de l'utilisateur, et ici c'est le clic sur un autre onglet (hors de la page).
+pub fn auto_pip(view: &wry::WebView) {
+    let wv = view.webview();
+    let params = serde_json::json!({ "expression": "window.__rfAutoPip && window.__rfAutoPip()", "userGesture": true });
+    unsafe {
+        let _ = wv.CallDevToolsProtocolMethod(
+            &windows_core::HSTRING::from("Runtime.evaluate"),
+            &windows_core::HSTRING::from(params.to_string()),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+        );
+    }
+}
+
 /// Miniature de l'onglet (JPEG d'environ 280 px de large), pour l'aperçu au survol.
 pub fn thumbnail(view: &wry::WebView, tab: u32, width: f64, height: f64, proxy: EventLoopProxy<UserEvent>) {
     let wv = view.webview();
