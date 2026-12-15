@@ -109,6 +109,8 @@ pub fn answer_permission(id: u64, allow: bool) {
 fn setup_permissions(
     view: &wry::WebView,
     tab: u32,
+    private: bool,
+    tor: bool,
     proxy: EventLoopProxy<UserEvent>,
     store: Arc<Mutex<Store>>,
 ) -> windows_core::Result<()> {
@@ -138,7 +140,14 @@ fn setup_permissions(
                 if let Ok(a3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
                     let _ = a3.SetSavesInProfile(false);
                 }
-                let saved = store.lock().unwrap().perm(&origin, kind);
+                // Onglet « autre pays » (Tor) : la position réelle ne doit jamais sortir.
+                if tor && kind == "geolocation" {
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                    return Ok(());
+                }
+                // Onglet privé : un « Autoriser » retenu en navigation normale ne s'applique pas
+                // (il faut redemander), un « Bloquer » si.
+                let saved = store.lock().unwrap().perm(&origin, kind).filter(|allow| !private || !allow);
                 if let Some(allow) = saved {
                     args.SetState(if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })?;
                     return Ok(());
@@ -173,6 +182,8 @@ fn pwstr(f: impl FnOnce(*mut PWSTR) -> windows_core::Result<()>) -> String {
 pub fn setup(
     view: &wry::WebView,
     tab: u32,
+    private: bool,
+    tor: bool,
     proxy: EventLoopProxy<UserEvent>,
     store: Arc<Mutex<Store>>,
 ) -> windows_core::Result<()> {
@@ -252,8 +263,11 @@ pub fn setup(
             &mut tn,
         )?;
 
-        setup_pdf(view, tab, proxy.clone(), store.clone())?;
-        setup_permissions(view, tab, proxy.clone(), store.clone())?;
+        // Onglet « autre pays » : pas de lecteur PDF de Lynxi (il télécharge sans passer par Tor).
+        if !tor {
+            setup_pdf(view, tab, proxy.clone(), store.clone())?;
+        }
+        setup_permissions(view, tab, private, tor, proxy.clone(), store.clone())?;
         setup_adblock(view, tab, proxy.clone(), store.clone())?;
 
         // Téléchargements.
@@ -270,7 +284,7 @@ pub fn setup(
                 // Cache la fenêtre de téléchargement d'Edge : Lynxi affiche la sienne.
                 args.SetHandled(true)?;
 
-                let id = store.lock().unwrap().start_download(url, path, total);
+                let id = store.lock().unwrap().start_download(url, path, total, private);
                 OPERATIONS.with(|ops| ops.borrow_mut().insert(id, op.clone()));
                 let _ = proxy.send_event(UserEvent::Downloads);
 

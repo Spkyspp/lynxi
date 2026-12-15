@@ -193,7 +193,8 @@ pub fn run(store: &Arc<Mutex<Store>>, vault: &Arc<Mutex<Vault>>, dir: &str, pass
     let counts = (merged.bookmarks.len(), merged.logins.len());
 
     // Écriture atomique dans le dossier synchronisé.
-    let data = encrypt(&merged, pass, salt, rounds);
+    // Un fichier créé avec moins de tours (ancienne version) est réécrit avec le nombre actuel.
+    let data = encrypt(&merged, pass, salt, rounds.max(ROUNDS));
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data).map_err(|e| format!("écriture impossible : {e}"))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("écriture impossible : {e}"))?;

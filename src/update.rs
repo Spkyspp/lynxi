@@ -60,9 +60,12 @@ pub fn newest(releases: &serde_json::Value, current: &str) -> Option<Update> {
         if v <= cur || best.as_ref().map(|(b, _)| v <= *b).unwrap_or(false) {
             continue;
         }
+        // Seulement des fichiers publiés sur la page des versions de Lynxi.
+        let prefix = format!("https://github.com/{REPO}/releases/download/");
         let asset = |name: &str| {
             r["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?["browser_download_url"]
                 .as_str()
+                .filter(|u| u.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase()))
                 .map(str::to_string)
         };
         // Sans installateur ou sans empreinte, cette version n'est pas proposée.
@@ -141,7 +144,7 @@ mod tests {
 
     #[test]
     fn plus_recente() {
-        let asset = |n: &str| serde_json::json!({ "name": n, "browser_download_url": format!("https://x/{n}") });
+        let asset = |n: &str| serde_json::json!({ "name": n, "browser_download_url": format!("https://github.com/{REPO}/releases/download/v1/{n}") });
         let rel = |tag: &str, draft: bool, assets: Vec<serde_json::Value>| {
             serde_json::json!({ "tag_name": tag, "draft": draft, "html_url": format!("https://x/{tag}"), "assets": assets })
         };
@@ -154,7 +157,7 @@ mod tests {
         ]);
         let u = newest(&list, "0.10.0").unwrap();
         assert_eq!(u.version, "0.11.0");
-        assert_eq!(u.setup_url, "https://x/Lynxi-Setup.exe");
+        assert_eq!(u.setup_url, format!("https://github.com/{REPO}/releases/download/v1/Lynxi-Setup.exe"));
         assert!(newest(&list, "0.11.0").is_none());
     }
 }

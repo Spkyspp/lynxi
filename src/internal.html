@@ -525,7 +525,7 @@ async function settings() {
         <div class="opt"><div><b>Forcer le mode sombre sur tous les sites</b><p>Assombrit aussi les sites qui n'ont pas de mode sombre. Prend effet au prochain démarrage.</p></div>
           ${sw("force_dark")}</div>
         <div class="opt"><div><b>Panneau latéral</b><p>Une barre à droite pour garder des sites ouverts à côté (Discord, Spotify, ChatGPT…) et ta liste de lecture.</p></div>
-          ${sw("panel_bar")}</div>
+          ${sw("side_panel")}</div>
         <div class="opt"><div><b>Lecteur PDF de Lynxi</b><p>Ouvre les PDF avec un lecteur qui permet de surligner, écrire, dessiner, signer et enregistrer le document annoté.</p></div>
           ${sw("pdf_viewer")}</div>
         <div class="opt"><div><b>Onglets verticaux</b><p>Affiche les onglets dans une colonne à gauche, pratique avec beaucoup d'onglets.</p></div>
@@ -686,7 +686,7 @@ async function settings() {
       <section class="card">
         <h3>Raccourcis clavier</h3>
         <div class="opt"><div><b>${esc(T("Gestes de la souris"))}</b><p>${esc(T("Maintiens le clic droit et glisse : ← précédent, → suivant, ↑ nouvel onglet, ↓ fermer l'onglet, ↑ puis ↓ actualiser."))}</p></div>
-          ${sw("gestures")}</div>
+          ${sw("mouse_gestures")}</div>
         <div class="opt"><div><b>Personnaliser les raccourcis</b><p>Clique sur « Modifier » puis appuie sur la combinaison de touches voulue. Le raccourci d'origine continue de fonctionner.</p>
           <div id="keys" style="margin-top:8px"></div></div></div>
       </section>
@@ -881,7 +881,7 @@ async function extensions() {
         <h3>Extensions installées</h3>
         ${d.installed.length ? d.installed.map(({ ext: e, enabled, loaded }) => `
           <div class="opt ext">
-            ${e.icon ? `<img src="${e.icon}" alt="">` : `<span class="eic">${esc(e.name.charAt(0))}</span>`}
+            ${e.icon ? `<img src="${esc(e.icon)}" alt="">` : `<span class="eic">${esc(e.name.charAt(0))}</span>`}
             <div><b>${esc(e.name)}</b> <span class="hint">${esc(e.version)}</span><p>${esc(e.description)}</p>
               <p class="acts">${e.popup ? `<button data-open="${e.id}">${esc(T("Ouvrir"))}</button>` : ""}${e.options ? `<button data-options="${e.id}">${esc(T("Options"))}</button>` : ""}<button class="danger" data-remove="${e.id}">${esc(T("Supprimer"))}</button></p></div>
             <label class="switch"><input type="checkbox" data-ext="${e.id}" ${enabled || !loaded ? "checked" : ""}><span></span></label>

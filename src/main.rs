@@ -178,17 +178,20 @@ const PW_JS: &str = r##"(() => {
     const before = inputs.filter(i => pw.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_PRECEDING);
     return before.pop() || inputs[0] || null;
   };
+  // Lu avant les scripts de la page (qui pourraient le remplacer pour espionner ce qui est rempli).
+  const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   const setValue = (el, v) => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
+    valueSetter.call(el, v);
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
-  window.__rfFill = (u, p) => {
+  // Non modifiable : un script de la page ne peut pas le remplacer pour recevoir le mot de passe directement.
+  Object.defineProperty(window, "__rfFill", { value: (u, p) => {
     const pw = pwFields()[0]; if (!pw || pw.value) return;
     const uf = userFor(pw);
     if (uf && u && !uf.value) setValue(uf, u);
     setValue(pw, p);
-  };
+  }, writable: false, configurable: false });
   let asked = false, timer = null, lastSent = "";
   const check = () => { if (!asked && pwFields().length) { asked = true; send("pw:ask"); } };
   const capture = (pw) => {
@@ -341,7 +344,7 @@ struct Win {
     hover: Option<WebView>,
     hover_tab: Option<u32>,
     hover_pos: (f64, f64),
-    pending_perm: Option<(u64, String, String)>,
+    pending_perm: Option<(u64, String, String, bool)>,
     popup: Option<Popup>,
     popup_closed: (String, Instant),
     groups: Vec<store::Group>,
@@ -454,11 +457,36 @@ const POPOUT_JS: &str = r##"(() => {
   document.addEventListener("enterpictureinpicture", () => send("pipon"), true);
   document.addEventListener("leavepictureinpicture", () => { auto = false; send("pipoff"); }, true);
   const big = (v) => { const r = v.getBoundingClientRect(); return r.width >= 200 && r.height >= 112; };
+  // Seulement les vraies vidéos (films, séries, animés, vidéos YouTube…) : jamais les flux de vidéos
+  // courtes qu'on fait défiler (TikTok, Shorts, Reels…), les vidéos verticales, les boucles et les extraits.
+  const shortSite = () => {
+    const h = location.hostname.replace(/^(www|m|mobile)\./, ""), p = location.pathname.toLowerCase();
+    const on = (d) => h === d || h.endsWith("." + d);
+    return ["tiktok.com", "douyin.com", "instagram.com", "snapchat.com", "likee.video", "triller.co", "kuaishou.com"].some(on)
+      || (on("youtube.com") && p.startsWith("/shorts"))
+      || (on("facebook.com") && /^\/(reel|reels|stories)\b|^\/watch\/reels/.test(p))
+      || (on("pinterest.com") || /^pinterest\./.test(h))
+      || (on("twitch.tv") && p.includes("/clip"))
+      || (on("vk.com") && p.startsWith("/clip"));
+  };
+  const snapFeed = (v) => {
+    for (let e = v.parentElement, i = 0; e && i < 25; e = e.parentElement, i++) {
+      const t = getComputedStyle(e).scrollSnapType;
+      if (t && t !== "none" && !t.startsWith("x")) return true;
+    }
+    return false;
+  };
+  const real = (v) => {
+    if (shortSite() || v.loop) return false;
+    if (v.videoWidth && v.videoHeight && v.videoWidth < v.videoHeight * 1.15) return false;
+    if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 60) return false;
+    return !snapFeed(v);
+  };
   const pop = (v) => { v.disablePictureInPicture = false; return v.requestPictureInPicture(); };
   window.__rfAutoPip = () => {
     if (document.pictureInPictureElement || !document.pictureInPictureEnabled) return;
     const v = [...document.querySelectorAll("video")]
-      .filter((v) => !v.paused && !v.ended && v.readyState > 2 && big(v))
+      .filter((v) => !v.paused && !v.ended && v.readyState > 2 && big(v) && real(v))
       .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
     if (v) pop(v).then(() => { auto = true; }).catch(() => {});
   };
@@ -501,7 +529,7 @@ const POPOUT_JS: &str = r##"(() => {
       const r = v.getBoundingClientRect();
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     });
-    if (!v) { hide(); return; }
+    if (!v || !real(v)) { hide(); return; }
     if (!host) make();
     if (!host.isConnected) document.documentElement.appendChild(host);
     const r = v.getBoundingClientRect();
@@ -732,7 +760,7 @@ struct App {
     hover_tab: Option<u32>,
     hover_pos: (f64, f64),
     /// Autorisation en attente de réponse (identifiant, site, type).
-    pending_perm: Option<(u64, String, String)>,
+    pending_perm: Option<(u64, String, String, bool)>,
     popup: Option<Popup>,
     /// Dernière fenêtre surgissante fermée (pour qu'un clic sur son bouton ne la rouvre pas aussitôt).
     popup_closed: (String, Instant),
@@ -1045,6 +1073,13 @@ fn build_host(target: &tao::event_loop::EventLoopWindowTarget<UserEvent>, near: 
     })
 }
 
+/// Message venant bien de l'interface de Lynxi (barre d'onglets, menus…), chargée depuis du HTML intégré.
+/// Si une de ces vues se retrouvait sur un vrai site (lien glissé dessus, par exemple), ce site ne doit
+/// pas pouvoir piloter le navigateur.
+fn from_chrome(req: &wry::http::Request<String>) -> bool {
+    !matches!(req.uri().scheme_str(), Some("http" | "https" | "file" | "ftp" | "ws" | "wss"))
+}
+
 /// Barre d'onglets et d'adresse d'une fenêtre (ses messages portent le numéro de la fenêtre).
 fn build_toolbar(
     host: &Host,
@@ -1061,6 +1096,7 @@ fn build_toolbar(
             .with_html(html)
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
+                if !from_chrome(&req) { return; }
                 let msg = req.body();
                 let msg = msg.strip_prefix("key:").unwrap_or(msg);
                 let _ = proxy.send_event(UserEvent::WinCmd(key, msg.to_string()));
@@ -1646,9 +1682,11 @@ impl App {
             .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
             .with_navigation_handler({
                 let (st, px) = (self.store.clone(), self.proxy.clone());
+                let tor = tor_port.is_some();
                 move |url| {
-                    // PDF : lecteur de Lynxi (avec annotations).
-                    if pdfviewer::looks_like_pdf(&url) && st.lock().unwrap().settings.pdf_viewer {
+                    // PDF : lecteur de Lynxi (avec annotations). Jamais dans un onglet « autre pays » :
+                    // Lynxi télécharge le PDF lui-même, donc sans passer par Tor (l'adresse IP serait visible).
+                    if !tor && pdfviewer::looks_like_pdf(&url) && st.lock().unwrap().settings.pdf_viewer {
                         let _ = px.send_event(UserEvent::Pdf(id, url.clone()));
                         return false;
                     }
@@ -1746,7 +1784,7 @@ impl App {
                         let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "fichier".into());
                         *path = dl.join(name);
                     }
-                    let id = s1.lock().unwrap().start_download(url.clone(), path.display().to_string(), 0);
+                    let id = s1.lock().unwrap().start_download(url.clone(), path.display().to_string(), 0, private);
                     ids.lock().unwrap().insert(url, id);
                     let _ = px.send_event(UserEvent::Downloads);
                     true
@@ -1774,7 +1812,7 @@ impl App {
 
         #[cfg(windows)]
         {
-            let _ = win::setup(&view, id, self.proxy.clone(), self.store.clone());
+            let _ = win::setup(&view, id, private, tor_port.is_some(), self.proxy.clone(), self.store.clone());
             win::hide_webview_brand(&view);
             if self.tab(id).map(|t| t.muted).unwrap_or(false) {
                 win::set_muted(&view, true);
@@ -2135,12 +2173,14 @@ impl App {
 
     /// Répond à l'autorisation en attente (None : refus sans mémoriser).
     fn answer_perm(&mut self, allow: Option<bool>) {
-        let Some((req, origin, kind)) = self.pending_perm.take() else { return };
+        let Some((req, origin, kind, private)) = self.pending_perm.take() else { return };
         #[cfg(windows)]
         win::answer_permission(req, allow.unwrap_or(false));
         #[cfg(not(windows))]
         let _ = req;
-        if allow.is_some() {
+        // Onglet privé ou « autre pays » : le choix vaut pour cette fois, rien n'est enregistré
+        // (sinon la liste des sites autorisés garderait une trace de la navigation privée).
+        if allow.is_some() && !private {
             self.store.lock().unwrap().set_perm(&origin, &kind, allow);
         }
     }
@@ -2167,6 +2207,13 @@ impl App {
             return;
         }
         if msg == "ask" {
+            // Jamais de remplissage automatique sur une page non chiffrée (http://) : n'importe qui sur
+            // le réseau (Wi-Fi public…) pourrait modifier la page et récupérer le mot de passe.
+            let host = adblock::host_of(&origin);
+            let loopback = host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host.trim_start_matches('[') == "::1";
+            if origin.starts_with("http://") && !loopback {
+                return;
+            }
             let login = self.vault.lock().unwrap().for_origin(&origin).first().map(|l| (l.id, l.username.clone(), l.password.clone()));
             if let (Some((lid, u, p)), Some(Some(v))) = (login, self.tab(id).map(|t| t.view.as_ref())) {
                 let _ = v.evaluate_script(&format!("window.__rfFill && __rfFill({}, {})", js_str(&u), js_str(&p)));
@@ -2335,6 +2382,7 @@ impl App {
                 .with_html(html)
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
+                    if !from_chrome(&req) { return; }
                     let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
                 });
             self.suggest_view = self.host.build(builder).ok();
@@ -2408,6 +2456,7 @@ impl App {
             .with_html(html)
             .with_focused(true)
             .with_ipc_handler(move |req| {
+                if !from_chrome(&req) { return; }
                 let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
             });
         if let Ok(view) = self.host.build(builder) {
@@ -2674,6 +2723,7 @@ impl App {
             .with_html(html)
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
+                if !from_chrome(&req) { return; }
                 let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
             });
         self.strip = self.host.build(builder).ok();
@@ -2843,6 +2893,7 @@ impl App {
                 .with_transparent(true)
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
+                    if !from_chrome(&req) { return; }
                     let _ = p.send_event(UserEvent::WinCmd(key, req.body().to_string()));
                 });
             self.hover = self.host.build(builder).ok();
@@ -3005,6 +3056,7 @@ impl App {
             .with_html(html)
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
+                if !from_chrome(&req) { return; }
                 let msg = req.body();
                 let _ = p.send_event(UserEvent::WinCmd(key, msg.strip_prefix("key:").unwrap_or(msg).to_string()));
             });
@@ -3941,8 +3993,11 @@ impl App {
                     (self.tr("Autoriser", &[]), format!("permallow:{req}"), true),
                     (self.tr("Bloquer", &[]), format!("permdeny:{req}"), false),
                 ];
+                // Une demande précédente sans réponse est refusée (sinon le site attendrait pour toujours).
+                self.answer_perm(None);
+                let private = self.tab(id).map(|t| t.private).unwrap_or(true);
                 self.show_info(text, buttons, None);
-                self.pending_perm = Some((req, origin, kind));
+                self.pending_perm = Some((req, origin, kind, private));
                 if id != self.active {
                     self.select(id);
                 }
@@ -4865,7 +4920,7 @@ mod tests {
         s.add_visit("https://a.fr", "A");
         s.add_visit("https://b.fr", "");
         s.set_visit_title("https://b.fr", "B");
-        let id = s.start_download("https://a.fr/f.zip".into(), "/tmp/f.zip".into(), 100);
+        let id = s.start_download("https://a.fr/f.zip".into(), "/tmp/f.zip".into(), 100, false);
         s.download_progress(id, 50, 100);
         assert_eq!(s.download_summary(), (1, 0.5));
         s.finish_download(id, "done", None);

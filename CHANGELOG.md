@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.12.0]
+
+### Changed
+- Mouse gestures are now off by default (turn them back on in Settings → Keyboard shortcuts → Mouse gestures).
+- Video pop-out only works with real videos (films, series, anime, regular YouTube videos…). It no longer kicks in on TikTok, YouTube Shorts, Instagram/Facebook Reels and other feeds you scroll through, nor on vertical videos, looping clips and clips shorter than one minute.
+
+### Security and privacy
+- "Other country" tabs (Tor): PDFs are no longer downloaded by Lynxi outside of Tor (that could reveal your real IP address), your location can never be shared, and site permissions given in normal tabs no longer apply there.
+- Private tabs: camera, microphone or location permissions given in a private tab are no longer remembered, and an "Allow" given in a normal tab must be confirmed again.
+- Downloads made in a private tab are no longer kept in the downloads list after Lynxi closes.
+- Lynxi's own pages (settings, passwords…) can no longer be shown inside another website, which could have tricked you into clicking a hidden button.
+- Lynxi's tab bar and menus ignore commands coming from a website.
+- Saved passwords are no longer filled in automatically on unencrypted (http://) pages, and a page can no longer intercept the autofill.
+- Updates are only downloaded from Lynxi's official GitHub releases page.
+- Sync files made with older settings are re-encrypted with the current strength.
+
+### Fixed
+- Settings: the side panel switch now shows its real state.
+- A site asking for a permission while another request was waiting no longer leaves the first one stuck.
+
 ## [0.11.0]
 
 ### Added

@@ -103,6 +103,12 @@ pub fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
         .status(status)
         .header(CONTENT_TYPE, mime)
         .header("Cache-Control", "no-store")
+        // Un site ne peut ni afficher une page de Lynxi dans un cadre invisible (pour faire cliquer
+        // sur « Désactiver le bloqueur » ou « Exporter les mots de passe » sans le savoir), ni charger ses fichiers.
+        .header("X-Frame-Options", "DENY")
+        .header("Content-Security-Policy", "frame-ancestors 'none'")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cross-Origin-Resource-Policy", "same-origin")
         .body(Cow::Owned(body))
         .unwrap()
 }
@@ -573,7 +579,7 @@ pub fn handler(
                                 "bar_icons_only" => st.settings.bar_icons_only = v,
                                 "video_popout" => st.settings.video_popout = v,
                                 "fingerprint" => st.settings.fingerprint = v,
-                                "gestures" => st.settings.gestures = v,
+                                "mouse_gestures" => st.settings.gestures = v,
                                 "auto_update" => st.settings.auto_update = v,
                                 "cookie_autodelete" => st.settings.cookie_autodelete = v,
                                 "vertical_tabs" => st.settings.vertical_tabs = v,
@@ -585,7 +591,7 @@ pub fn handler(
                                 "clear_on_exit" => st.settings.clear_on_exit = v,
                                 "force_dark" => st.settings.force_dark = v,
                                 "pdf_viewer" => st.settings.pdf_viewer = v,
-                                "panel_bar" => st.settings.panel_bar = v,
+                                "side_panel" | "panel_bar" => st.settings.panel_bar = v,
                                 "adblock" => st.settings.adblock = v,
                                 "passwords" => st.settings.passwords = v,
                                 "autofill" => st.settings.autofill = v,
@@ -593,7 +599,7 @@ pub fn handler(
                             }
                             st.save_settings();
                             drop(st);
-                            let action = if key == "passwords" || key == "autofill" { "autofill:0" } else if key == "gestures" || key == "video_popout" { "keys:0" } else { "refresh:0" };
+                            let action = if key == "passwords" || key == "autofill" { "autofill:0" } else if key == "mouse_gestures" || key == "video_popout" { "keys:0" } else { "refresh:0" };
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action.into()));
                         }
                         "allow-remove" => {
