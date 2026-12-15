@@ -21,6 +21,37 @@ thread_local! {
     static OPERATIONS: RefCell<HashMap<u32, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
     /// Autorisations en attente de la réponse de l'utilisateur.
     static PERMS: RefCell<HashMap<u64, (ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
+    /// Programmes téléchargés en attente de confirmation (id → (arguments, report, montré à l'utilisateur ?)).
+    static RISKY: RefCell<HashMap<u64, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral, bool)>> = RefCell::new(HashMap::new());
+}
+
+/// Réponse de l'utilisateur pour un programme téléchargé : le garder ou l'annuler.
+pub fn answer_risky(id: u64, keep: bool) {
+    if let Some((args, deferral, _)) = RISKY.with(|r| r.borrow_mut().remove(&id)) {
+        unsafe {
+            if !keep {
+                let _ = args.SetCancel(true);
+            }
+            let _ = deferral.Complete();
+        }
+    }
+}
+
+/// La question vient d'être affichée pour ce téléchargement.
+pub fn risky_shown(id: u64) {
+    RISKY.with(|r| {
+        if let Some(e) = r.borrow_mut().get_mut(&id) {
+            e.2 = true;
+        }
+    });
+}
+
+/// Le bandeau a été fermé ou remplacé sans réponse : les programmes en attente sont annulés.
+pub fn cancel_shown_risky() {
+    let ids: Vec<u64> = RISKY.with(|r| r.borrow().iter().filter(|(_, e)| e.2).map(|(id, _)| *id).collect());
+    for id in ids {
+        answer_risky(id, false);
+    }
 }
 static NEXT_PERM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -283,6 +314,15 @@ pub fn setup(
 
                 // Cache la fenêtre de téléchargement d'Edge : Lynxi affiche la sienne.
                 args.SetHandled(true)?;
+
+                // Programme (.exe, .msi, script…) : on demande avant de le garder.
+                if crate::risky_file(&path) {
+                    let deferral = args.GetDeferral()?;
+                    let rid = NEXT_PERM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    RISKY.with(|r| r.borrow_mut().insert(rid, (args.clone(), deferral, false)));
+                    let file = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let _ = proxy.send_event(UserEvent::RiskyDownload(tab, rid, file, crate::adblock::host_of(&url)));
+                }
 
                 let id = store.lock().unwrap().start_download(url, path, total, private);
                 OPERATIONS.with(|ops| ops.borrow_mut().insert(id, op.clone()));

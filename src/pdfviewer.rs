@@ -138,6 +138,10 @@ pub fn file_name(url: &str) -> String {
 pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     if let Some(rest) = url.strip_prefix("file://") {
         let mut path = decode(rest.trim_start_matches("localhost"));
+        // Seulement des PDF : le lecteur ne doit jamais servir à lire d'autres fichiers du PC.
+        if !path.to_ascii_lowercase().ends_with(".pdf") {
+            return Err("ce fichier n'est pas un PDF".into());
+        }
         if cfg!(windows) {
             path = path.trim_start_matches('/').replace('/', "\\");
         }

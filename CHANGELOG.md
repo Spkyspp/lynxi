@@ -15,6 +15,13 @@
 - Saved passwords are no longer filled in automatically on unencrypted (http://) pages, and a page can no longer intercept the autofill.
 - Updates are only downloaded from Lynxi's official GitHub releases page.
 - Sync files made with older settings are re-encrypted with the current strength.
+- Links opened from an "other country" tab (new tab, "open in new tab") now stay on Tor; before, they opened with your real IP address.
+- Downloaded programs (.exe, .msi, scripts, shortcuts…) are held until you choose "Keep" or "Delete".
+- A website can no longer open files from your PC, or data:/javascript: pages, in a new tab.
+- A website can no longer flood you with new tabs, windows or print dialogs.
+- Browser extensions and other websites can no longer read Lynxi's own pages or their data (passwords, history…).
+- Lynxi's PDF viewer only opens PDF files from your PC, and PDFs from http:// sites are switched to https:// first when "HTTPS only" is on.
+- Nothing from "other country" tabs is kept on disk between two launches.
 
 ### Fixed
 - Settings: the side panel switch now shows its real state.

@@ -7236,6 +7236,30 @@
       "ja": "タブを切り替えると、再生中のビデオが常に手前に表示される小さなウィンドウで再生され続けます。ウィンドウは移動やサイズ変更ができます。ビデオにマウスを合わせるとボタンも表示されます。",
       "hi": "टैब बदलने पर, चल रहा वीडियो हमेशा ऊपर दिखने वाली एक छोटी विंडो में चलता रहता है, जिसे आप खिसका और बड़ा-छोटा कर सकते हैं। वीडियो पर माउस ले जाने पर एक बटन भी दिखता है।",
       "ar": "عند تغيير اللسان، يستمر الفيديو قيد التشغيل في نافذة صغيرة تظهر دائمًا في المقدمة، يمكنك تحريكها وتغيير حجمها. يظهر أيضًا زر على مقاطع الفيديو عند تمرير الماوس فوقها."
+    },
+    "Garder": {
+      "en": "Keep",
+      "es": "Conservar",
+      "de": "Behalten",
+      "it": "Mantieni",
+      "pt": "Manter",
+      "ru": "Сохранить",
+      "zh": "保留",
+      "ja": "保持",
+      "hi": "रखें",
+      "ar": "الاحتفاظ"
+    },
+    "{0} est un programme qui peut modifier ton PC (envoyé par {1}). Le garder seulement si tu fais confiance à ce site.": {
+      "en": "{0} is a program that can change your PC (sent by {1}). Keep it only if you trust this site.",
+      "es": "{0} es un programa que puede modificar tu PC (enviado por {1}). Consérvalo solo si confías en este sitio.",
+      "de": "{0} ist ein Programm, das deinen PC verändern kann (gesendet von {1}). Behalte es nur, wenn du dieser Website vertraust.",
+      "it": "{0} è un programma che può modificare il tuo PC (inviato da {1}). Tienilo solo se ti fidi di questo sito.",
+      "pt": "{0} é um programa que pode alterar seu PC (enviado por {1}). Mantenha-o apenas se confiar neste site.",
+      "ru": "{0} — это программа, которая может изменить ваш компьютер (отправлено {1}). Сохраняйте, только если доверяете этому сайту.",
+      "zh": "{0} 是一个可以更改你电脑的程序（来自 {1}）。仅在你信任此网站时保留。",
+      "ja": "{0} は PC を変更できるプログラムです（{1} から送信）。このサイトを信頼する場合のみ保持してください。",
+      "hi": "{0} एक प्रोग्राम है जो आपके पीसी को बदल सकता है ({1} द्वारा भेजा गया)। इसे तभी रखें जब आपको इस साइट पर भरोसा हो।",
+      "ar": "{0} برنامج يمكنه تعديل جهازك (أرسله {1}). احتفظ به فقط إذا كنت تثق بهذا الموقع."
     }
   }
 }

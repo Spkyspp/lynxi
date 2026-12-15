@@ -274,6 +274,12 @@ const PAGE_KEYS: &[&str] = &[
     "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner", "tasks", "translate", "readlater", "readinglist", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
+/// Commandes de PAGE_KEYS qui ouvrent quelque chose (onglet, fenêtre, boîte de dialogue) : limitées en nombre.
+const HEAVY_KEYS: &[&str] = &[
+    "new", "newwindow", "newprivate", "reopen", "print", "devtools", "screenshot", "history", "downloads", "bookmarks",
+    "tasks", "translate", "readlater", "readinglist", "fullscreen", "tabsearch", "star", "reader",
+];
+
 /// Messages envoyés à la boucle d'événements principale.
 #[derive(Clone)]
 pub enum UserEvent {
@@ -297,6 +303,8 @@ pub enum UserEvent {
     Upgrade(u32, String, String), // passage en HTTPS : (onglet, adresse http, adresse https)
     NavDone(u32, bool, bool),    // fin de navigation : (onglet, réussie, annulée)
     Permission(u32, u64, String, String), // un site demande une autorisation : (onglet, id, origine, type)
+    #[allow(dead_code)]
+    RiskyDownload(u32, u64, String, String), // programme téléchargé à confirmer : (onglet, id, fichier, site)
     ExtInstalled(String, Result<std::path::PathBuf, String>), // extension téléchargée et décompressée
     #[allow(dead_code)]
     ExtAdded(Result<String, String>), // extension chargée par WebView2 (nom ou erreur)
@@ -1136,6 +1144,8 @@ fn main() -> wry::Result<()> {
     if store.lock().unwrap().settings.clear_on_exit {
         wipe_web_data(&dir);
     }
+    // Onglets « autre pays » : leur dossier ne doit rien garder d'une fois sur l'autre.
+    let _ = std::fs::remove_dir_all(dir.join("tor-web"));
     // Conteneurs supprimés : leurs données (cookies, cache…) sont effacées.
     {
         let ids: Vec<String> = store.lock().unwrap().settings.containers.iter().map(|c| c.id.to_string()).collect();
@@ -1684,12 +1694,6 @@ impl App {
                 let (st, px) = (self.store.clone(), self.proxy.clone());
                 let tor = tor_port.is_some();
                 move |url| {
-                    // PDF : lecteur de Lynxi (avec annotations). Jamais dans un onglet « autre pays » :
-                    // Lynxi télécharge le PDF lui-même, donc sans passer par Tor (l'adresse IP serait visible).
-                    if !tor && pdfviewer::looks_like_pdf(&url) && st.lock().unwrap().settings.pdf_viewer {
-                        let _ = px.send_event(UserEvent::Pdf(id, url.clone()));
-                        return false;
-                    }
                     // Mode HTTPS uniquement : http:// devient https:// (sauf adresses locales et exceptions).
                     if let Some(rest) = url.strip_prefix("http://") {
                         if !is_local_host(&url) {
@@ -1702,11 +1706,29 @@ impl App {
                             }
                         }
                     }
+                    // PDF : lecteur de Lynxi (avec annotations). Jamais dans un onglet « autre pays » :
+                    // Lynxi télécharge le PDF lui-même, donc sans passer par Tor (l'adresse IP serait visible).
+                    if !tor && pdfviewer::looks_like_pdf(&url) && st.lock().unwrap().settings.pdf_viewer {
+                        let _ = px.send_event(UserEvent::Pdf(id, url.clone()));
+                        return false;
+                    }
                     true
                 }
             })
-            .with_ipc_handler(move |req| {
+            .with_ipc_handler({
+                // Une page ne peut pas déclencher en boucle ce qui ouvre des onglets, des fenêtres ou des boîtes
+                // (au plus 8 toutes les 4 secondes) : un vrai clavier ne va pas plus vite.
+                let budget = std::cell::Cell::new((Instant::now(), 0u32));
+                move |req: wry::http::Request<String>| {
                 let body = req.body();
+                if body.strip_prefix("key:").is_some_and(|k| HEAVY_KEYS.contains(&k)) {
+                    let (since, n) = budget.get();
+                    let (since, n) = if since.elapsed() > Duration::from_secs(4) { (Instant::now(), 0) } else { (since, n) };
+                    if n >= 8 {
+                        return;
+                    }
+                    budget.set((since, n + 1));
+                }
                 if let Some(prefs) = body.strip_prefix("key:readerprefs:") {
                     let ok = prefs.split_once(':').map(|(t, s)| ["light", "sepia", "dark"].contains(&t) && s.parse::<u32>().is_ok());
                     if ok == Some(true) {
@@ -1725,7 +1747,7 @@ impl App {
                         let _ = p1.send_event(UserEvent::Icon(id, icon.to_string()));
                     }
                 }
-            })
+            }})
             .with_on_page_load_handler(move |ev, url| {
                 let _ = p2.send_event(UserEvent::Load(id, matches!(ev, PageLoadEvent::Started), url));
             })
@@ -2157,6 +2179,8 @@ impl App {
     fn show_info(&mut self, text: String, buttons: Vec<(String, String, bool)>, ttl: Option<u64>) {
         let key = self.key;
         self.answer_perm(None);
+        #[cfg(windows)]
+        win::cancel_shown_risky();
         self.info_seq += 1;
         let id = self.info_seq;
         self.info = Some(Info { id, text, buttons });
@@ -2187,6 +2211,8 @@ impl App {
 
     fn close_info(&mut self) {
         self.answer_perm(None);
+        #[cfg(windows)]
+        win::cancel_shown_risky();
         if self.info.take().is_some() {
             self.layout();
             self.sync();
@@ -3847,9 +3873,25 @@ impl App {
                 self.sync();
             }
             UserEvent::NewTab(opener, url) => {
+                // Une page ne peut ouvrir que des pages web (pas de fichiers du PC, ni de data:/javascript:).
+                let lower = url.to_ascii_lowercase();
+                let allowed = ["http://", "https://", "blob:http://", "blob:https://"].iter().any(|p| lower.starts_with(p))
+                    || url.is_empty() || lower == "about:blank";
+                if !allowed {
+                    return false;
+                }
                 let private = self.tab(opener).map(|t| t.private).unwrap_or(false);
+                // Lien ouvert depuis un onglet « autre pays » : le nouvel onglet passe aussi par Tor
+                // (sinon il s'ouvrirait avec la vraie adresse IP).
+                let country = self.tab(opener).and_then(|t| t.country.clone());
                 let opener = if opener >= PANEL_BASE { self.active } else { opener };
-                self.open_tab(Some(url), private, Some(opener));
+                let target = if url.is_empty() || lower == "about:blank" { internal_url("newtab") } else { url };
+                let id = self.add_tab(target, String::new(), private, Some(opener));
+                if let Some(t) = self.tab_mut(id) {
+                    t.country = country;
+                }
+                self.select(id);
+                self.save_session();
             }
             UserEvent::PageFullscreen(id, on) => {
                 if id == self.active {
@@ -3971,6 +4013,18 @@ impl App {
                         self.show_info(text, buttons, None);
                     }
                 }
+            }
+            UserEvent::RiskyDownload(_tab, rid, file, host) => {
+                let text = self.tr("{0} est un programme qui peut modifier ton PC (envoyé par {1}). Le garder seulement si tu fais confiance à ce site.", &[&file, &host]);
+                let buttons = vec![
+                    (self.tr("Supprimer", &[]), format!("dldrop:{rid}"), true),
+                    (self.tr("Garder", &[]), format!("dlkeep:{rid}"), false),
+                ];
+                self.show_info(text, buttons, None);
+                #[cfg(windows)]
+                win::risky_shown(rid);
+                #[cfg(not(windows))]
+                let _ = rid;
             }
             UserEvent::Permission(id, req, origin, kind) => {
                 let what = match kind.as_str() {
@@ -4449,6 +4503,13 @@ impl App {
                 self.pending_pw = None;
                 self.close_info();
             }
+            "dlkeep" | "dldrop" => {
+                #[cfg(windows)]
+                if let Ok(rid) = arg.parse::<u64>() {
+                    win::answer_risky(rid, name == "dlkeep");
+                }
+                self.close_info();
+            }
             "permallow" | "permdeny" => {
                 if self.pending_perm.as_ref().map(|p| p.0.to_string()) == Some(arg.to_string()) {
                     self.answer_perm(Some(name == "permallow"));
@@ -4739,6 +4800,19 @@ impl App {
 }
 
 /// Ouvre un fichier avec le programme par défaut, ou l'affiche dans son dossier.
+/// Types de fichiers qui peuvent lancer du code sur le PC : Lynxi demande avant de les garder
+/// (SmartScreen d'Edge est coupé pour ne pas envoyer chaque téléchargement à Microsoft).
+pub fn risky_file(path: &str) -> bool {
+    const EXT: &[&str] = &[
+        "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "msp", "bat", "cmd", "com", "scr", "pif", "cpl", "ps1", "psm1",
+        "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk", "url", "scf", "reg", "jar", "application", "appref-ms", "iso", "img",
+        "vhd", "vhdx", "dll", "sys", "inf", "chm", "msc", "gadget", "xll", "library-ms", "settingcontent-ms", "search-ms",
+    ];
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
+    let name = name.trim_end_matches(['.', ' ']);
+    name.rsplit_once('.').map(|(_, e)| EXT.contains(&e)).unwrap_or(false)
+}
+
 fn open_path(path: &str, reveal: bool) {
     #[cfg(windows)]
     {
@@ -4868,6 +4942,16 @@ fn toolbar_html(head: &str, keys: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programmes_a_confirmer() {
+        assert!(risky_file(r"C:\Users\a\Downloads\setup.exe"));
+        assert!(risky_file("facture.pdf.EXE"));
+        assert!(risky_file("script.ps1 . "));
+        assert!(!risky_file(r"C:\Users\a\Downloads\photo.jpg"));
+        assert!(!risky_file("document.pdf"));
+        assert!(!risky_file("sans_extension"));
+    }
 
     #[test]
     fn adresses_locales() {

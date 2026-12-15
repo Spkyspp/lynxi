@@ -109,6 +109,7 @@ pub fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
         .header("Content-Security-Policy", "frame-ancestors 'none'")
         .header("X-Content-Type-Options", "nosniff")
         .header("Cross-Origin-Resource-Policy", "same-origin")
+        .header("Referrer-Policy", "no-referrer")
         .body(Cow::Owned(body))
         .unwrap()
 }
@@ -133,8 +134,14 @@ pub fn handler(
                 None => respond(404, "text/plain", b"introuvable".to_vec()),
             };
         }
+        // Le navigateur indique d'où vient la demande : une demande venant d'ailleurs (site, extension)
+        // est refusée, même si elle connaissait le jeton.
+        let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok()).map(|v| v.to_ascii_lowercase());
         if let Some(api) = path.strip_prefix("api/") {
-            let ok = req.headers().get("x-token").and_then(|v| v.to_str().ok()) == Some(token.as_str());
+            let foreign_site = header("sec-fetch-site").is_some_and(|s| s != "same-origin");
+            let foreign_origin = header("origin").is_some_and(|o| o != "http://lynxi.localhost" && o != "https://lynxi.localhost" && o != "lynxi://localhost");
+            let ok = !foreign_site && !foreign_origin
+                && req.headers().get("x-token").and_then(|v| v.to_str().ok()) == Some(token.as_str());
             if !ok {
                 return respond(403, "text/plain", b"interdit".to_vec());
             }
@@ -639,6 +646,10 @@ pub fn handler(
         }
         if path == "logo.png" {
             return respond(200, "image/png", include_bytes!("../assets/logo.png").to_vec());
+        }
+        // Les pages (qui contiennent le jeton) ne s'ouvrent que dans un onglet, jamais lues par un script.
+        if header("sec-fetch-mode").is_some_and(|m| m != "navigate") {
+            return respond(403, "text/plain", b"interdit".to_vec());
         }
         match PAGES.iter().find(|p| **p == path) {
             Some(page) => {
