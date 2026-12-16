@@ -22,19 +22,143 @@ thread_local! {
     /// Autorisations en attente de la réponse de l'utilisateur.
     static PERMS: RefCell<HashMap<u64, (ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     /// Programmes téléchargés en attente de confirmation (id → (arguments, report, montré à l'utilisateur ?)).
-    static RISKY: RefCell<HashMap<u64, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral, bool)>> = RefCell::new(HashMap::new());
+    static RISKY: RefCell<HashMap<u64, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral, bool, Option<AccelCtx>)>> = RefCell::new(HashMap::new());
+    /// Téléchargements retenus le temps de vérifier s'ils peuvent être accélérés
+    /// (id → (arguments, report, « repris par Lynxi »)).
+    static PENDING: RefCell<HashMap<u32, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral, Rc<Cell<bool>>)>> = RefCell::new(HashMap::new());
+}
+
+/// Ce qu'il faut pour reprendre un téléchargement de WebView2 avec le moteur accéléré.
+#[derive(Clone)]
+struct AccelCtx {
+    id: u32,
+    url: String,
+    path: String,
+    total: u64,
+    connections: usize,
+    sender: ICoreWebView2,
+    taken: Rc<Cell<bool>>,
+    proxy: EventLoopProxy<UserEvent>,
 }
 
 /// Réponse de l'utilisateur pour un programme téléchargé : le garder ou l'annuler.
 pub fn answer_risky(id: u64, keep: bool) {
-    if let Some((args, deferral, _)) = RISKY.with(|r| r.borrow_mut().remove(&id)) {
+    if let Some((args, deferral, _, accel)) = RISKY.with(|r| r.borrow_mut().remove(&id)) {
         unsafe {
             if !keep {
                 let _ = args.SetCancel(true);
+                let _ = deferral.Complete();
+                return;
             }
+            match accel {
+                Some(ctx) => begin_accel(args, deferral, ctx),
+                None => {
+                    let _ = deferral.Complete();
+                }
+            }
+        }
+    }
+}
+
+/// Le téléchargement est retenu : on lit les cookies du site (ceux de cet onglet, donc de son
+/// conteneur) et on vérifie en arrière-plan que le serveur accepte plusieurs connexions.
+/// La réponse revient par `UserEvent::AccelProbe`, puis `accel_decide`.
+unsafe fn begin_accel(args: ICoreWebView2DownloadStartingEventArgs, deferral: ICoreWebView2Deferral, ctx: AccelCtx) {
+    PENDING.with(|p| p.borrow_mut().insert(ctx.id, (args, deferral, ctx.taken.clone())));
+    let referrer = pwstr(|p| ctx.sender.Source(p));
+    let ua = ctx
+        .sender
+        .Settings()
+        .ok()
+        .and_then(|s| s.cast::<ICoreWebView2Settings2>().ok())
+        .map(|s| pwstr(|p| s.UserAgent(p)))
+        .unwrap_or_default();
+    let manager = ctx.sender.cast::<ICoreWebView2_2>().and_then(|w| w.CookieManager());
+    let uri = windows_core::HSTRING::from(ctx.url.as_str());
+    let probe = move |cookies: String| {
+        let AccelCtx { id, url, path, total, connections, proxy, .. } = ctx.clone();
+        let (referrer, ua) = (referrer.clone(), ua.clone());
+        std::thread::spawn(move || {
+            let req = crate::accel::probe(&url, &cookies, &referrer, &ua, total).ok().map(|p| crate::accel::Request {
+                id,
+                path,
+                referrer,
+                user_agent: ua,
+                cookies: if p.same_host { cookies } else { String::new() },
+                connections,
+                probe: p,
+            });
+            let _ = proxy.send_event(UserEvent::AccelProbe(id, req));
+        });
+    };
+    let Ok(manager) = manager else {
+        probe(String::new());
+        return;
+    };
+    let probe2 = probe.clone();
+    let res = manager.GetCookies(
+        &uri,
+        &GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+            let mut parts = Vec::new();
+            if let Some(list) = list {
+                let mut n = 0u32;
+                list.Count(&mut n)?;
+                for i in 0..n {
+                    let c = list.GetValueAtIndex(i)?;
+                    let (name, value) = (pwstr(|p| c.Name(p)), pwstr(|p| c.Value(p)));
+                    if !name.is_empty() {
+                        parts.push(format!("{name}={value}"));
+                    }
+                }
+            }
+            probe2(parts.join("; "));
+            Ok(())
+        })),
+    );
+    if res.is_err() {
+        probe(String::new());
+    }
+}
+
+/// Réponse de la vérification : Lynxi reprend le téléchargement avec plusieurs connexions
+/// (`Some`), ou le laisse à WebView2 (`None`).
+pub fn accel_decide(id: u32, req: Option<crate::accel::Request>, store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent>) {
+    let Some((args, deferral, taken)) = PENDING.with(|p| p.borrow_mut().remove(&id)) else { return };
+    unsafe {
+        if let Some(req) = req {
+            taken.set(true);
+            let _ = args.SetCancel(true);
+            let _ = deferral.Complete();
+            OPERATIONS.with(|ops| ops.borrow_mut().remove(&id));
+            store.lock().unwrap().set_download_accel(id);
+            crate::accel::start(req, None, crate::accel_notify(store, proxy));
+        } else {
             let _ = deferral.Complete();
         }
     }
+}
+
+/// Annule un téléchargement encore en cours de vérification.
+pub fn cancel_pending(id: u32) -> bool {
+    match PENDING.with(|p| p.borrow_mut().remove(&id)) {
+        Some((args, deferral, taken)) => {
+            taken.set(true);
+            unsafe {
+                let _ = args.SetCancel(true);
+                let _ = deferral.Complete();
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+/// Pause / reprise d'un téléchargement fait par WebView2.
+pub fn pause_download(id: u32, pause: bool) -> bool {
+    OPERATIONS.with(|ops| match ops.borrow().get(&id) {
+        Some(op) => unsafe { if pause { op.Pause().is_ok() } else { op.Resume().is_ok() } },
+        None => false,
+    })
 }
 
 /// La question vient d'être affichée pour ce téléchargement.
@@ -304,7 +428,7 @@ pub fn setup(
         // Téléchargements.
         let wv4: ICoreWebView2_4 = wv.cast()?;
         wv4.add_DownloadStarting(
-            &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+            &DownloadStartingEventHandler::create(Box::new(move |sender, args| {
                 let Some(args) = args else { return Ok(()) };
                 let op = args.DownloadOperation()?;
                 let url = pwstr(|p| op.Uri(p));
@@ -315,25 +439,58 @@ pub fn setup(
                 // Cache la fenêtre de téléchargement d'Edge : Lynxi affiche la sienne.
                 args.SetHandled(true)?;
 
-                // Programme (.exe, .msi, script…) : on demande avant de le garder.
+                let id = store.lock().unwrap().start_download(url.clone(), path.clone(), total, private);
+                OPERATIONS.with(|ops| ops.borrow_mut().insert(id, op.clone()));
+                let _ = proxy.send_event(UserEvent::Downloads);
+                // Vrai quand Lynxi a repris le téléchargement avec son moteur accéléré : WebView2
+                // l'annule alors de son côté, ce qui ne doit pas apparaître comme une annulation.
+                let taken = Rc::new(Cell::new(false));
+
+                // Gros fichier depuis un onglet normal : téléchargement accéléré (plusieurs connexions).
+                // Jamais pour les onglets privés (rien ne doit rester sur le disque pour reprendre)
+                // ni « autre pays » (tout doit passer par Tor, ce que seul WebView2 fait ici).
+                let (on, connections) = {
+                    let st = store.lock().unwrap();
+                    (st.settings.dl_accel, st.settings.dl_connections.clamp(2, 16) as usize)
+                };
+                let web = url.starts_with("https://") || url.starts_with("http://");
+                let accel = match sender {
+                    Some(sender) if on && !private && !tor && web && total >= crate::accel::MIN_SIZE as i64 => Some(AccelCtx {
+                        id,
+                        url: url.clone(),
+                        path: path.clone(),
+                        total: total as u64,
+                        connections,
+                        sender,
+                        taken: taken.clone(),
+                        proxy: proxy.clone(),
+                    }),
+                    _ => None,
+                };
+
+                // Programme (.exe, .msi, script…) : on demande avant de le garder (et avant de
+                // l'accélérer).
                 if crate::risky_file(&path) {
                     let deferral = args.GetDeferral()?;
                     let rid = NEXT_PERM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    RISKY.with(|r| r.borrow_mut().insert(rid, (args.clone(), deferral, false)));
+                    RISKY.with(|r| r.borrow_mut().insert(rid, (args.clone(), deferral, false, accel)));
                     let file = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let _ = proxy.send_event(UserEvent::RiskyDownload(tab, rid, file, crate::adblock::host_of(&url)));
+                } else if let Some(ctx) = accel {
+                    let deferral = args.GetDeferral()?;
+                    begin_accel(args.clone(), deferral, ctx);
                 }
-
-                let id = store.lock().unwrap().start_download(url, path, total, private);
-                OPERATIONS.with(|ops| ops.borrow_mut().insert(id, op.clone()));
-                let _ = proxy.send_event(UserEvent::Downloads);
 
                 // Progression (limitée à ~5 mises à jour par seconde).
                 let last = Rc::new(Cell::new(Instant::now()));
                 let (st, px) = (store.clone(), proxy.clone());
+                let tk = taken.clone();
                 let mut t1 = 0i64;
                 op.add_BytesReceivedChanged(
                     &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                        if tk.get() {
+                            return Ok(());
+                        }
                         if let Some(op) = op {
                             let (mut rec, mut tot) = (0i64, 0i64);
                             op.BytesReceived(&mut rec)?;
@@ -355,9 +512,18 @@ pub fn setup(
                 op.add_StateChanged(
                     &StateChangedEventHandler::create(Box::new(move |op, _| {
                         let Some(op) = op else { return Ok(()) };
+                        if taken.get() {
+                            return Ok(());
+                        }
                         let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
                         op.State(&mut state)?;
                         if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                            // Reprise après une pause.
+                            let paused = st.lock().unwrap().download(id).map(|d| d.state == "paused").unwrap_or(false);
+                            if paused {
+                                st.lock().unwrap().set_download_paused(id, false);
+                                let _ = px.send_event(UserEvent::Downloads);
+                            }
                             return Ok(());
                         }
                         let result = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
@@ -365,8 +531,20 @@ pub fn setup(
                         } else {
                             let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
                             let _ = op.InterruptReason(&mut reason);
+                            let mut can = BOOL::default();
+                            let _ = op.CanResume(&mut can);
                             if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
                                 "canceled"
+                            } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED || can.as_bool() {
+                                // Pause demandée, ou connexion perdue : on pourra reprendre.
+                                let mut s = st.lock().unwrap();
+                                s.set_download_paused(id, true);
+                                if reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED {
+                                    s.set_download_error(id, "connexion perdue".into());
+                                }
+                                drop(s);
+                                let _ = px.send_event(UserEvent::Downloads);
+                                return Ok(());
                             } else {
                                 "failed"
                             }

@@ -43,6 +43,7 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 - **Private tabs** (`Ctrl+Shift+N`): no history, no cookies kept
 - **Address bar suggestions**: history, bookmarks and search-engine suggestions
 - **Bookmarks, history, downloads** with progress, cancel, open and show in folder
+- **Accelerated downloads** (ideas from [Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager)): large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit
 - **Password manager**: saves logins when you sign in, fills them automatically, encrypted with Windows DPAPI; view, edit, import/export CSV
 - **Strong password generator** offered right in sign-up forms (fills the password and its confirmation)
 - **Password checkup**: leaked passwords (via [Have I Been Pwned](https://haveibeenpwned.com/Passwords) with k-anonymity — only the first 5 characters of the SHA-1 hash leave your PC), reused and weak passwords
@@ -139,6 +140,7 @@ src/                 the browser (wry + tao)
   adblock.rs         ad blocker
   passwords.rs       password manager (DPAPI-encrypted vault, CSV import/export)
   importer.rs        import from other browsers
+  accel.rs           accelerated downloads (multi-connection, pause/resume, speed limit)
   extensions.rs      Chrome extensions (CRX download and unpacking)
   sync.rs            encrypted folder sync (AES-256-GCM + PBKDF2)
   profiles.rs        profiles (one data folder and one window per profile)

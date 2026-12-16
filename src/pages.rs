@@ -301,6 +301,17 @@ pub fn handler(
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Refresh);
                             return json_resp(json!({ "ok": true }));
                         }
+                        "set-dl" => {
+                            let c = n("connections") as u32;
+                            if [2, 4, 8, 16].contains(&c) {
+                                st.settings.dl_connections = c;
+                            }
+                            let limit = (n("limit") as u32).min(1_048_576);
+                            st.settings.dl_limit_kb = limit;
+                            crate::accel::set_limit(limit as u64 * 1024);
+                            st.save_settings();
+                            return json_resp(json!({ "ok": true }));
+                        }
                         "set-ram" => {
                             let v = n("value") as u32;
                             st.settings.ram_limit_mb = if v == 0 { 0 } else { v.clamp(512, 65_536) };
@@ -579,6 +590,7 @@ pub fn handler(
                             let key = s("key");
                             match key.as_str() {
                                 "eco" => st.settings.eco = v,
+                                "dl_accel" => st.settings.dl_accel = v,
                                 "restore_session" => st.settings.restore_session = v,
                                 "suggest" => st.settings.suggest = v,
                                 "bookmarks_bar" => st.settings.bookmarks_bar = v,
@@ -625,7 +637,7 @@ pub fn handler(
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action("cleardata:0".into()));
                         }
-                        cmd @ ("open" | "show" | "cancel" | "retry") => {
+                        cmd @ ("open" | "show" | "cancel" | "retry" | "pause" | "resume" | "restart") => {
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action(format!("{cmd}:{}", n("id"))));
                         }

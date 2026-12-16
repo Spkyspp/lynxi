@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP      "Lynxi"
-!define VERSION  "0.12.1"
+!define VERSION  "0.13.0"
 !define EXE      "lynxi.exe"
 !ifndef EXE_DIR
   !define EXE_DIR "..\target\release"   ; dossier de lynxi.exe (passé par la compilation)
@@ -20,7 +20,7 @@ RequestExecutionLevel user          ; pas besoin des droits administrateur
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "0.12.1.0"
+VIProductVersion "0.13.0.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"

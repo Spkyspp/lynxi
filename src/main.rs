@@ -4,6 +4,7 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod accel;
 mod adblock;
 mod crash;
 mod extensions;
@@ -323,6 +324,8 @@ pub enum UserEvent {
     Open(Vec<String>, bool),     // une autre copie de Lynxi transmet des adresses (et « nouvelle fenêtre ? »)
     Update(Result<Option<update::Update>, String>, bool), // résultat de la recherche de mise à jour (demandée à la main ?)
     UpdateReady(Result<std::path::PathBuf, String>),      // installateur de la mise à jour téléchargé et vérifié
+    #[allow(dead_code)]
+    AccelProbe(u32, Option<accel::Request>), // le serveur accepte (ou non) plusieurs connexions pour ce téléchargement
 }
 
 /// Fenêtre à créer (traité dans la boucle d'événements, qui seule peut créer des fenêtres).
@@ -1138,6 +1141,7 @@ fn main() -> wry::Result<()> {
     let dir = data_dir();
     let _ = std::fs::create_dir_all(dir.join("profil"));
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
+    accel::set_limit(store.lock().unwrap().settings.dl_limit_kb as u64 * 1024);
     let vault = Arc::new(Mutex::new(Vault::open(dir.join("profil"))));
 
     // « Effacer à la fermeture » : cookies, cache et données des sites sont supprimés au démarrage suivant.
@@ -1389,6 +1393,8 @@ fn main() -> wry::Result<()> {
             app.open_window(target, req);
         }
         if exit {
+            // Téléchargements accélérés : mis en pause, ils reprendront au prochain démarrage.
+            accel::pause_all();
             app.tor = None; // arrête Tor
             app.save_session();
             let mut st = app.store.lock().unwrap();
@@ -4014,6 +4020,12 @@ impl App {
                     }
                 }
             }
+            UserEvent::AccelProbe(id, req) => {
+                #[cfg(windows)]
+                win::accel_decide(id, req, self.store.clone(), self.proxy.clone());
+                #[cfg(not(windows))]
+                let _ = (id, req);
+            }
             UserEvent::RiskyDownload(_tab, rid, file, host) => {
                 let text = self.tr("{0} est un programme qui peut modifier ton PC (envoyé par {1}). Le garder seulement si tu fais confiance à ce site.", &[&file, &host]);
                 let buttons = vec![
@@ -4611,6 +4623,22 @@ impl App {
     }
 
     /// Actions demandées par la page des téléchargements.
+    /// Reprend un téléchargement accéléré en pause (pendant cette session avec ses cookies,
+    /// sinon depuis l'état enregistré à côté du fichier).
+    fn resume_accel(&self, dl: &store::Download) {
+        let conns = self.store.lock().unwrap().settings.dl_connections.clamp(2, 16) as usize;
+        let req = accel::take_paused(dl.id).or_else(|| accel::request_from_disk(dl.id, &dl.path, conns));
+        let Some(mut req) = req else {
+            let mut st = self.store.lock().unwrap();
+            st.set_download_error(dl.id, self.tr("Le fichier en cours a disparu. Clique sur « Recommencer ».", &[]));
+            st.finish_download(dl.id, "failed", None);
+            return;
+        };
+        req.connections = conns;
+        self.store.lock().unwrap().set_download_paused(dl.id, false);
+        accel::start(req, accel::load_resume(&dl.path), accel_notify(self.store.clone(), self.proxy.clone()));
+    }
+
     fn page_action(&mut self, action: &str) {
         let (cmd, arg) = action.split_once(':').unwrap_or((action, "0"));
         let (name, id): (&str, u32) = (cmd, arg.parse().unwrap_or(0));
@@ -4781,14 +4809,56 @@ impl App {
             "open" => open_path(&dl.path, false),
             "show" => open_path(&dl.path, true),
             "cancel" => {
-                #[cfg(windows)]
-                let _ = win::cancel_download(id);
-                #[cfg(not(windows))]
-                self.store.lock().unwrap().finish_download(id, "canceled", None);
+                let finished = if accel::cancel(id) {
+                    false // le moteur s'arrête et efface son fichier en cours
+                } else if dl.accel {
+                    // En pause : on efface le fichier en cours.
+                    accel::take_paused(id);
+                    accel::discard(&dl.path);
+                    true
+                } else {
+                    #[cfg(windows)]
+                    let r = win::cancel_pending(id) || !win::cancel_download(id);
+                    #[cfg(not(windows))]
+                    let r = true;
+                    r
+                };
+                if finished {
+                    self.store.lock().unwrap().finish_download(id, "canceled", None);
+                }
                 self.refresh_downloads_pages();
                 self.sync();
             }
-            "retry" => {
+            "pause" | "resume" => {
+                let pause = cmd == "pause";
+                if dl.accel {
+                    if pause {
+                        accel::pause(id);
+                    } else if !accel::is_running(id) {
+                        self.resume_accel(&dl);
+                    }
+                } else {
+                    #[cfg(windows)]
+                    if win::pause_download(id, pause) {
+                        self.store.lock().unwrap().set_download_paused(id, pause);
+                    }
+                }
+                self.refresh_downloads_pages();
+                self.sync();
+            }
+            "retry" if dl.accel && accel::has_resume(&dl.path) && !accel::is_running(id) => {
+                self.resume_accel(&dl);
+                self.refresh_downloads_pages();
+                self.sync();
+            }
+            "restart" | "retry" => {
+                if dl.accel {
+                    accel::take_paused(id);
+                    accel::discard(&dl.path);
+                    if dl.state == "paused" {
+                        self.store.lock().unwrap().finish_download(id, "canceled", None);
+                    }
+                }
                 // Relancer l'adresse démarre un nouveau téléchargement sans quitter la page.
                 if let Some(t) = self.current() {
                     if let Some(v) = &t.view { let _ = v.load_url(&dl.url); }
@@ -4797,6 +4867,27 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Reçoit les nouvelles du moteur de téléchargement accéléré (depuis ses fils) : met à jour la
+/// liste des téléchargements et prévient la fenêtre.
+pub fn accel_notify(store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent>) -> accel::Notify {
+    let proxy = Mutex::new(proxy);
+    Arc::new(move |id, u| {
+        let mut st = store.lock().unwrap();
+        match u {
+            accel::Update::Progress { received, total, speed, connections } => st.accel_progress(id, received, total, speed, connections),
+            accel::Update::Done(p) => st.finish_download(id, "done", Some(p)),
+            accel::Update::Paused => st.set_download_paused(id, true),
+            accel::Update::Canceled => st.finish_download(id, "canceled", None),
+            accel::Update::Failed(e) => {
+                st.set_download_error(id, e);
+                st.finish_download(id, "failed", None);
+            }
+        }
+        drop(st);
+        let _ = proxy.lock().unwrap().send_event(UserEvent::Downloads);
+    })
 }
 
 /// Ouvre un fichier avec le programme par défaut, ou l'affiche dans son dossier.

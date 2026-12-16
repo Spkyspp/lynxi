@@ -8,3 +8,5 @@ This product includes software developed by third parties:
 - flag-icons by Panayiotis Lipiridis (MIT), country flags in assets/flags
 - Tor, The Tor Project (BSD-3-Clause), shipped with the Windows installer
 - Microsoft WebView2Loader.dll, redistributed from the Microsoft WebView2 SDK
+- Ideas from Prism Download Manager (MIT, Copyright (c) 2026 Jan Sechovec and Prism contributors),
+  reimplemented in src/accel.rs: https://github.com/FortoGraphy/prism-download-manager

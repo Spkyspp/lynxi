@@ -31,6 +31,12 @@ pub struct Settings {
     pub autofill: bool,
     /// Langue de l'interface : "auto" (celle du système) ou un code comme "en".
     pub language: String,
+    /// Téléchargements accélérés (plusieurs connexions en même temps, idée de Prism).
+    pub dl_accel: bool,
+    /// Nombre de connexions par téléchargement accéléré (2 à 16).
+    pub dl_connections: u32,
+    /// Limite de vitesse des téléchargements accélérés en Kio/s (0 = sans limite).
+    pub dl_limit_kb: u32,
     /// Thème : "warm", "black", "night" ou "light".
     pub theme: String,
     /// Couleur d'accent : "cyan", "orange", "green", "purple" ou "pink".
@@ -195,6 +201,9 @@ impl Default for Settings {
             auto_update: true,
             gestures: false,
             ram_limit_mb: 0,
+            dl_accel: true,
+            dl_connections: 8,
+            dl_limit_kb: 0,
             cookie_autodelete: false,
             cookie_keep: Vec::new(),
             containers: vec![
@@ -337,9 +346,20 @@ pub struct Download {
     pub file: String,
     pub received: i64,
     pub total: i64,
-    /// "progress", "done", "failed" ou "canceled"
+    /// "progress", "paused", "done", "failed" ou "canceled"
     pub state: String,
     pub time: u64,
+    /// Téléchargement accéléré (plusieurs connexions, reprise possible après redémarrage).
+    #[serde(default)]
+    pub accel: bool,
+    /// Vitesse en octets par seconde et connexions ouvertes (pendant le téléchargement).
+    #[serde(default)]
+    pub speed: u64,
+    #[serde(default)]
+    pub connections: u32,
+    /// Raison d'un échec.
+    #[serde(default)]
+    pub error: String,
     /// Téléchargé depuis un onglet privé : visible jusqu'à la fermeture, jamais écrit sur le disque.
     #[serde(default, skip_serializing)]
     pub private: bool,
@@ -414,10 +434,13 @@ fn save<T: Serialize>(path: &Path, value: &T) {
 impl Store {
     pub fn open(dir: PathBuf) -> Self {
         let mut downloads: Vec<Download> = load(&dir.join("downloads.json"));
-        // Un téléchargement interrompu par la fermeture du navigateur a échoué.
+        // Un téléchargement interrompu par la fermeture du navigateur a échoué, sauf un
+        // téléchargement accéléré : il reprendra là où il s'était arrêté.
         for d in &mut downloads {
-            if d.state == "progress" {
-                d.state = "failed".into();
+            d.speed = 0;
+            d.connections = 0;
+            if d.state == "progress" || d.state == "paused" {
+                d.state = if d.accel && crate::accel::has_resume(&d.path) { "paused" } else { "failed" }.into();
             }
         }
         let next_download = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
@@ -761,7 +784,21 @@ impl Store {
             .unwrap_or_else(|| "fichier".into());
         self.downloads.insert(
             0,
-            Download { id, url, path, file, received: 0, total, state: "progress".into(), time: now(), private },
+            Download {
+                id,
+                url,
+                path,
+                file,
+                received: 0,
+                total,
+                state: "progress".into(),
+                time: now(),
+                accel: false,
+                speed: 0,
+                connections: 0,
+                error: String::new(),
+                private,
+            },
         );
         self.downloads.truncate(MAX_DOWNLOADS);
         id
@@ -777,9 +814,51 @@ impl Store {
         }
     }
 
+    /// Progression d'un téléchargement accéléré.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn accel_progress(&mut self, id: u32, received: u64, total: u64, speed: u64, connections: u32) {
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            if d.state == "progress" {
+                d.received = received as i64;
+                d.total = total as i64;
+                d.speed = speed;
+                d.connections = connections;
+            }
+        }
+    }
+
+    /// Passe un téléchargement en pause (`true`) ou le relance (`false`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_download_paused(&mut self, id: u32, paused: bool) {
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            d.state = if paused { "paused" } else { "progress" }.into();
+            d.speed = 0;
+            d.connections = 0;
+            d.error.clear();
+        }
+        self.save_downloads();
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_download_accel(&mut self, id: u32) {
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            d.accel = true;
+        }
+        self.save_downloads();
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_download_error(&mut self, id: u32, error: String) {
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            d.error = error;
+        }
+    }
+
     pub fn finish_download(&mut self, id: u32, state: &str, path: Option<String>) {
         if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
             d.state = state.into();
+            d.speed = 0;
+            d.connections = 0;
             if let Some(p) = path {
                 if let Some(f) = Path::new(&p).file_name() {
                     d.file = f.to_string_lossy().into_owned();
@@ -794,7 +873,8 @@ impl Store {
     }
 
     pub fn clear_finished_downloads(&mut self) {
-        self.downloads.retain(|d| d.state == "progress");
+        // Un téléchargement en pause reste dans la liste (son fichier en cours est gardé).
+        self.downloads.retain(|d| d.state == "progress" || d.state == "paused");
         self.save_downloads();
     }
 

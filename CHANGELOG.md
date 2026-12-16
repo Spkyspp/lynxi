@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.13.0]
+
+### Nouveautés : gestionnaire de téléchargements accéléré (idées de Prism)
+- **Téléchargements jusqu'à plusieurs fois plus rapides** : les gros fichiers (4 Mo et plus) sont découpés en morceaux téléchargés en même temps par plusieurs connexions (8 par défaut, jusqu'à 16). Quand une connexion a fini, elle aide la plus lente en prenant la moitié de son morceau, pour que toutes travaillent jusqu'au dernier octet.
+- **Pause et reprise** pour tous les téléchargements, et même **après avoir fermé Lynxi** pour les téléchargements accélérés : ils reprennent là où ils s'étaient arrêtés. Lynxi vérifie que le fichier n'a pas changé sur le serveur avant de reprendre.
+- Une coupure de connexion ne fait plus échouer le téléchargement : Lynxi réessaie tout seul, et un téléchargement normal interrompu passe « en pause » au lieu d'échouer.
+- La page Téléchargements affiche la **vitesse**, le **temps restant** et le **nombre de connexions**, avec les boutons Pause, Reprendre et Recommencer.
+- Nouveaux réglages dans Paramètres → Téléchargements : activer ou non l'accélération, nombre de connexions (2, 4, 8 ou 16) et **limite de vitesse**.
+- Si un serveur refuse les connexions en plus, Lynxi en garde moins au lieu d'échouer ; s'il n'accepte pas le découpage, le téléchargement normal continue comme avant.
+
+### Sécurité et vie privée
+- Les programmes (.exe, .msi, scripts…) restent en attente de « Garder » ou « Supprimer » avant tout téléchargement, accéléré ou non.
+- Les onglets « autre pays » (Tor) et les onglets privés n'utilisent jamais le téléchargement accéléré : tout continue de passer par Tor, et rien n'est gardé sur le disque pour une reprise.
+- Les cookies du site ne sont envoyés qu'à ce site (jamais à un autre site vers lequel le téléchargement redirige), ne sont jamais écrits sur le disque, et une redirection de https vers http est refusée.
+- Les fichiers téléchargés gardent la marque « venant d'Internet » de Windows (SmartScreen, mode protégé d'Office).
+
+Merci au projet [Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager) (licence MIT) dont les idées ont été réécrites pour Lynxi.
+
 ## [0.12.1]
 
 ### Security and privacy (full audit)

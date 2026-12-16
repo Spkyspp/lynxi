@@ -55,6 +55,7 @@
   .dl .st { color: var(--muted); font-size: 12px; margin-top: 3px; }
   .bar { height: 6px; background: var(--card); border-radius: 3px; margin-top: 8px; overflow: hidden; }
   .bar > div { height: 100%; background: var(--acc); border-radius: 3px; transition: width .3s; }
+  .bar.paused > div { background: var(--muted); }
   .bar.indet > div { width: 30% !important; animation: slide 1.2s infinite ease-in-out; }
   @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
   .dl .acts { display: flex; gap: 6px; flex: none; }
@@ -217,6 +218,14 @@ const ago = (t) => {
   return new Date(t * 1000).toLocaleDateString(LANG, { day: "numeric", month: "short", year: "numeric" });
 };
 const hhmm = (t) => new Date(t * 1000).toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" });
+/// Durée restante lisible : « 45 s », « 12 min », « 1 h 05 ».
+function eta(sec) {
+  sec = Math.round(sec);
+  if (sec < 60) return sec + " s";
+  if (sec < 3600) return Math.round(sec / 60) + " min";
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return `${h} h ${String(m).padStart(2, "0")}`;
+}
 function size(b) {
   if (b < 1024) return b + " " + T("o");
   const u = [T("Ko"), T("Mo"), T("Go"), T("To")]; let i = -1;
@@ -350,16 +359,25 @@ async function downloads() {
       let st, bar = "", acts = "";
       if (d.state === "progress") {
         st = d.total > 0 ? T("{0} sur {1} · {2} %", size(d.received), size(d.total), pct) : T("{0} téléchargés", size(d.received));
+        if (d.speed > 0) st += ` · ${size(d.speed)}/s`;
+        if (d.speed > 0 && d.total > d.received) st += " · " + T("encore {0}", eta((d.total - d.received) / d.speed));
+        if (d.connections > 1) st += " · ⚡ " + T("{0} connexions", d.connections);
         bar = `<div class="bar ${d.total > 0 ? "" : "indet"}"><div style="width:${pct}%"></div></div>`;
-        acts = `<button data-cmd="cancel" data-id="${d.id}">Annuler</button>`;
+        acts = `<button data-cmd="pause" data-id="${d.id}">${esc(T("Pause"))}</button><button data-cmd="cancel" data-id="${d.id}">Annuler</button>`;
+      } else if (d.state === "paused") {
+        st = d.total > 0 ? T("En pause · {0} sur {1}", size(d.received), size(d.total)) : T("En pause");
+        if (d.error) st += ` · ${d.error}`;
+        bar = `<div class="bar paused"><div style="width:${pct}%"></div></div>`;
+        acts = `<button class="primary" data-cmd="resume" data-id="${d.id}">${esc(T("Reprendre"))}</button><button data-cmd="cancel" data-id="${d.id}">Annuler</button>`;
       } else if (d.state === "done") {
         st = `${size(d.total > 0 ? d.total : d.received)} · ${host(d.url)} · ${dayLabel(d.time)}`;
         acts = `<button data-cmd="open" data-id="${d.id}">Ouvrir</button><button data-cmd="show" data-id="${d.id}">Afficher dans le dossier</button>`;
       } else {
-        st = d.state === "canceled" ? T("Annulé") : T("Échec du téléchargement");
+        st = d.state === "canceled" ? T("Annulé") : d.error ? T("Échec du téléchargement : {0}", d.error) : T("Échec du téléchargement");
         acts = `<button data-cmd="retry" data-id="${d.id}">Réessayer</button>`;
+        if (d.accel && d.state === "failed") acts += `<button data-cmd="restart" data-id="${d.id}">${esc(T("Recommencer"))}</button>`;
       }
-      return `<div class="dl ${d.state === "done" || d.state === "progress" ? "" : "failed"}">
+      return `<div class="dl ${d.state === "done" || d.state === "progress" || d.state === "paused" ? "" : "failed"}">
         <div class="fi">${esc(ext)}</div>
         <div class="main"><div class="nm" title="${esc(d.path)}">${esc(d.file)}</div><div class="st">${esc(st)}</div>${bar}</div>
         <div class="acts">${acts}</div></div>`;
@@ -581,6 +599,16 @@ async function settings() {
       </section>
 
       <section class="card">
+        <h3>${esc(T("Téléchargements"))}</h3>
+        <div class="opt"><div><b>${esc(T("Téléchargements accélérés"))}</b><p>${esc(T("Les gros fichiers sont téléchargés par plusieurs connexions en même temps (bien plus vite sur les serveurs qui limitent chaque connexion), avec pause et reprise, même après avoir fermé Lynxi. Les onglets privés et « autre pays » (Tor) gardent le téléchargement normal."))}</p></div>
+          ${sw("dl_accel")}</div>
+        <div class="opt"><div><b>${esc(T("Connexions par téléchargement"))}</b><p>${esc(T("Plus de connexions, c'est plus rapide si le serveur l'accepte. Lynxi en garde moins si le serveur en refuse."))}</p></div>
+          <select id="dlconn">${[2, 4, 8, 16].map(v => `<option value="${v}" ${v === st.dl_connections ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>${esc(T("Limite de vitesse"))}</b><p>${esc(T("Garde de la bande passante pour le reste pendant un gros téléchargement accéléré."))}</p></div>
+          <select id="dllimit">${[0, 512, 1024, 2048, 5120, 10240, 25600].map(v => `<option value="${v}" ${v === st.dl_limit_kb ? "selected" : ""}>${esc(v ? size(v * 1024) + "/s" : T("Sans limite"))}</option>`).join("")}</select></div>
+      </section>
+
+      <section class="card">
         <h3>Démarrage et barre d'adresse</h3>
         <div class="opt"><div><b>Rouvrir les onglets de la dernière fois</b><p>Les onglets se rechargent seulement quand tu cliques dessus, pour un démarrage rapide. Ctrl+Maj+T rouvre le dernier onglet fermé.</p></div>
           ${sw("restore_session")}</div>
@@ -760,6 +788,8 @@ async function settings() {
   };
   $("#lang").onchange = (e) => act({ cmd: "set-language", value: e.target.value }).then(() => location.reload());
   $("#ram").onchange = (e) => act({ cmd: "set-ram", value: +e.target.value }).then(saved);
+  const setDl = () => act({ cmd: "set-dl", connections: +$("#dlconn").value, limit: +$("#dllimit").value }).then(saved);
+  $("#dlconn").onchange = setDl; $("#dllimit").onchange = setDl;
   $("#sleep").onchange = (e) => act({ cmd: "set-sleep", value: +e.target.value }).then(saved);
   for (const el of document.querySelectorAll("input[data-key]"))
     el.onchange = (e) => act({ cmd: "set-bool", key: e.target.dataset.key, value: e.target.checked }).then(() => e.target.dataset.key === "cookie_autodelete" ? settings() : saved());
