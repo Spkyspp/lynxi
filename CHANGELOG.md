@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.14.3]
+
+### Improved: faster video downloads, segmented progress bar
+- **Videos are now downloaded over several connections at once** (like regular accelerated downloads): Lynxi downloads the picture and the sound itself, each split into pieces fetched in parallel (the number of connections from Settings → Downloads), then joins them with FFmpeg, without re-encoding. Before, yt-dlp used a single connection. Requests to YouTube are kept to 10 MB each so YouTube doesn't slow them down.
+- If a site refuses this (expired link, protected stream, HLS/DASH formats…), yt-dlp takes over automatically, as before.
+- Paused video downloads resume where they stopped, even after closing Lynxi: Lynxi reads the page again to get fresh links and keeps the pieces already downloaded.
+- **Segmented progress bar** on the Downloads page: one block per connection, so you can see every piece moving, for accelerated downloads and videos.
+- Private tabs and "Accelerated downloads" turned off in Settings keep the single-connection download.
+
 ## [0.14.2]
 
 ### Fixed

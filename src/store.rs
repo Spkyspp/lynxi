@@ -373,6 +373,9 @@ pub struct Download {
     /// Vidéo : son seul (MP3).
     #[serde(default)]
     pub video_audio: bool,
+    /// Morceaux téléchargés en parallèle (début, position, fin, en fraction du total) : barre segmentée.
+    #[serde(default)]
+    pub parts: Vec<[f32; 3]>,
 }
 
 pub struct Store {
@@ -812,6 +815,7 @@ impl Store {
                 tor,
                 video: String::new(),
                 video_audio: false,
+                parts: Vec::new(),
             },
         );
         self.downloads.truncate(MAX_DOWNLOADS);
@@ -830,13 +834,16 @@ impl Store {
 
     /// Progression d'un téléchargement accéléré.
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn accel_progress(&mut self, id: u32, received: u64, total: u64, speed: u64, connections: u32) {
+    pub fn accel_progress(&mut self, id: u32, received: u64, total: u64, speed: u64, connections: u32, parts: &[(u64, u64, u64)]) {
         if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
             if d.state == "progress" {
                 d.received = received as i64;
                 d.total = total as i64;
                 d.speed = speed;
                 d.connections = connections;
+                let t = total.max(1) as f64;
+                let f = |v: u64| ((v as f64 / t).clamp(0.0, 1.0) * 10000.0).round() as f32 / 10000.0;
+                d.parts = parts.iter().take(128).map(|&(a, p, e)| [f(a), f(p), f(e)]).collect();
             }
         }
     }
@@ -881,6 +888,7 @@ impl Store {
     pub fn finish_download(&mut self, id: u32, state: &str, path: Option<String>) {
         if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
             d.state = state.into();
+            d.parts.clear();
             d.speed = 0;
             d.connections = 0;
             if let Some(p) = path {

@@ -4884,13 +4884,21 @@ impl App {
             id
         };
         let limit = self.store.lock().unwrap().settings.dl_limit_kb as u64 * 1024;
-        let req = video::Request { id, url: info.url.clone(), dir, format: c.format, audio: c.audio, size: c.size, limit };
+        let connections = self.video_connections(private);
+        let choice = Some((c.clone(), info.title.clone(), info.id.clone()));
+        let req = video::Request { id, url: info.url.clone(), dir, format: c.format, audio: c.audio, size: c.size, limit, connections, choice };
         video::start(req, self.video_notify());
         let text = self.tr("Téléchargement de « {0} » commencé.", &[&info.title]);
         let buttons = vec![(self.tr("Téléchargements", &[]), "downloads".to_string(), false)];
         self.show_info(text, buttons, Some(6));
         self.refresh_downloads_pages();
         self.sync();
+    }
+
+    /// Connexions par flux pour les vidéos : comme les téléchargements accélérés (réglage, jamais en privé).
+    fn video_connections(&self, private: bool) -> usize {
+        let st = self.store.lock().unwrap();
+        if st.settings.dl_accel && !private { st.settings.dl_connections.clamp(2, 16) as usize } else { 0 }
     }
 
     /// Reprend (ou relance) un téléchargement de vidéo : yt-dlp repart des morceaux déjà reçus.
@@ -4905,6 +4913,8 @@ impl App {
             audio: dl.video_audio,
             size: dl.total.max(0) as u64,
             limit,
+            connections: self.video_connections(dl.private),
+            choice: None,
         };
         video::start(req, self.video_notify());
     }
@@ -5210,7 +5220,7 @@ pub fn accel_notify(store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent>) 
     Arc::new(move |id, u| {
         let mut st = store.lock().unwrap();
         match u {
-            accel::Update::Progress { received, total, speed, connections } => st.accel_progress(id, received, total, speed, connections),
+            accel::Update::Progress { received, total, speed, connections, parts } => st.accel_progress(id, received, total, speed, connections, &parts),
             accel::Update::Done(p) => st.finish_download(id, "done", Some(p)),
             accel::Update::Paused => st.set_download_paused(id, true),
             accel::Update::Canceled => st.finish_download(id, "canceled", None),

@@ -56,6 +56,11 @@
   .bar { height: 6px; background: var(--card); border-radius: 3px; margin-top: 8px; overflow: hidden; }
   .bar > div { height: 100%; background: var(--acc); border-radius: 3px; transition: width .3s; }
   .bar.paused > div { background: var(--muted); }
+  /* Barre segmentée : un bloc par connexion (morceau), comme dans Prism. */
+  .bar.seg { position: relative; height: 10px; border-radius: 3px; background: none; }
+  .bar.seg > i { position: absolute; top: 0; bottom: 0; background: var(--card); border-radius: 2px; overflow: hidden; }
+  .bar.seg > i > b { display: block; height: 100%; background: var(--acc); transition: width .3s; }
+  .bar.seg.paused > i > b { background: var(--muted); }
   .bar.indet > div { width: 30% !important; animation: slide 1.2s infinite ease-in-out; }
   @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
   .dl .acts { display: flex; gap: 6px; flex: none; }
@@ -339,6 +344,14 @@ async function bookmarks() {
   render();
 }
 
+// Barre segmentée : chaque morceau téléchargé en parallèle (début, position, fin en fraction).
+function segBar(parts, paused) {
+  return `<div class="bar seg ${paused ? "paused" : ""}">` + [...parts].sort((a, b) => a[0] - b[0]).map(([s, p, e]) => {
+    const w = Math.max(e - s, 0.0001), done = Math.min(Math.max((p - s) / w, 0), 1);
+    return `<i style="left:calc(${s * 100}% + 1px);width:calc(${w * 100}% - 2px)"><b style="width:${done * 100}%"></b></i>`;
+  }).join("") + `</div>`;
+}
+
 // ---------- Téléchargements ----------
 async function downloads() {
   document.title = "Téléchargements";
@@ -371,12 +384,12 @@ async function downloads() {
         if (d.speed > 0) st += ` · ${size(d.speed)}/s`;
         if (d.speed > 0 && d.total > d.received) st += " · " + T("encore {0}", eta((d.total - d.received) / d.speed));
         if (d.connections > 1) st += " · ⚡ " + T("{0} connexions", d.connections);
-        bar = `<div class="bar ${d.total > 0 ? "" : "indet"}"><div style="width:${pct}%"></div></div>`;
+        bar = d.parts && d.parts.length > 1 ? segBar(d.parts, false) : `<div class="bar ${d.total > 0 ? "" : "indet"}"><div style="width:${pct}%"></div></div>`;
         acts = `<button data-cmd="pause" data-id="${d.id}">${esc(T("Pause"))}</button><button data-cmd="cancel" data-id="${d.id}">Annuler</button>`;
       } else if (d.state === "paused") {
         st = d.total > 0 ? T("En pause · {0} sur {1}", size(d.received), size(d.total)) : T("En pause");
         if (d.error) st += ` · ${d.error}`;
-        bar = `<div class="bar paused"><div style="width:${pct}%"></div></div>`;
+        bar = d.parts && d.parts.length > 1 ? segBar(d.parts, true) : `<div class="bar paused"><div style="width:${pct}%"></div></div>`;
         acts = `<button class="primary" data-cmd="resume" data-id="${d.id}">${esc(T("Reprendre"))}</button><button data-cmd="cancel" data-id="${d.id}">Annuler</button>`;
       } else if (d.state === "done") {
         st = `${size(d.total > 0 ? d.total : d.received)} · ${host(d.url)} · ${dayLabel(d.time)}`;

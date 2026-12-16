@@ -95,6 +95,7 @@ unsafe fn begin_accel(args: ICoreWebView2DownloadStartingEventArgs, deferral: IC
                 cookies: if p.same_host { cookies } else { String::new() },
                 connections,
                 probe: p,
+                max_chunk: 0,
             });
             let _ = proxy.send_event(UserEvent::AccelProbe(id, req));
         });

@@ -93,10 +93,14 @@ pub struct Request {
     pub cookies: String,
     pub connections: usize,
     pub probe: Probe,
+    /// Taille maximale d'une requête (0 = sans limite). YouTube ralentit les requêtes trop grandes :
+    /// chaque connexion y demande des morceaux de 10 Mo l'un après l'autre.
+    pub max_chunk: u64,
 }
 
 pub enum Update {
-    Progress { received: u64, total: u64, speed: u64, connections: u32 },
+    /// `parts` : état de chaque morceau (début, position, fin) pour la barre segmentée.
+    Progress { received: u64, total: u64, speed: u64, connections: u32, parts: Vec<(u64, u64, u64)> },
     Done(String),
     Paused,
     Canceled,
@@ -217,6 +221,7 @@ pub fn request_from_disk(id: u32, path: &str, connections: usize) -> Option<Requ
         cookies: String::new(),
         connections,
         probe: Probe { url: r.url, total: r.total, etag: r.etag, last_modified: r.last_modified, same_host: false },
+        max_chunk: 0,
     })
 }
 
@@ -459,6 +464,8 @@ fn make_sparse(_: &File) {}
 enum Outcome {
     /// Morceau terminé (ou repris par une autre connexion).
     Done,
+    /// Requête terminée (taille limitée), le morceau continue avec une nouvelle requête.
+    More,
     /// Le serveur refuse cette connexion en plus : on en garde moins.
     Refused,
     /// Erreur passagère (réseau) : on peut réessayer.
@@ -477,9 +484,11 @@ fn fetch(sh: &Shared, agent: &ureq::Agent, me: usize, idx: usize) -> Outcome {
         return Outcome::Done;
     }
     let p = &sh.req.probe;
+    // Fin de cette requête : la fin du morceau, ou plus tôt si les requêtes sont limitées en taille.
+    let req_end = if sh.req.max_chunk > 0 { end.min(pos + sh.req.max_chunk) } else { end };
     let mut req = agent
         .get(&p.url)
-        .header("Range", &format!("bytes={pos}-{}", end - 1))
+        .header("Range", &format!("bytes={pos}-{}", req_end - 1))
         .header("Accept-Encoding", "identity");
     if !sh.req.cookies.is_empty() {
         req = req.header("Cookie", &sh.req.cookies);
@@ -521,7 +530,13 @@ fn fetch(sh: &Shared, agent: &ureq::Agent, me: usize, idx: usize) -> Outcome {
             Ok(0) => {
                 // Fin de la réponse : morceau terminé, ou connexion coupée trop tôt.
                 let segs = sh.segs.lock().unwrap();
-                return if segs[idx].pos >= segs[idx].end { Outcome::Done } else { Outcome::Retry("connexion coupée".into()) };
+                return if segs[idx].pos >= segs[idx].end {
+                    Outcome::Done
+                } else if segs[idx].pos >= req_end {
+                    Outcome::More
+                } else {
+                    Outcome::Retry("connexion coupée".into())
+                };
             }
             Ok(n) => n as u64,
             Err(e) => return Outcome::Retry(e.to_string()),
@@ -542,6 +557,9 @@ fn fetch(sh: &Shared, agent: &ureq::Agent, me: usize, idx: usize) -> Outcome {
         }
         if pos + take >= end {
             return Outcome::Done;
+        }
+        if pos + take >= req_end {
+            return Outcome::More;
         }
     }
 }
@@ -578,6 +596,7 @@ fn worker(sh: Arc<Shared>, me: usize) {
                     }
                 }
                 Outcome::Done => break Ok(true),
+                Outcome::More => tries = 0,
                 Outcome::Stopped => break Ok(false),
                 Outcome::Refused => break Ok(false),
                 Outcome::Fatal(e) => {
@@ -681,6 +700,11 @@ pub fn start(req: Request, resume: Option<Resume>, notify: Notify) {
     });
 }
 
+/// Télécharge dans le fil appelant (utilisé pour les flux des vidéos) ; `ctl` : 0 marche, 1 pause, 2 annulation.
+pub fn run_blocking(req: Request, resume: Option<Resume>, ctl: Arc<AtomicU8>, notify: &Notify) -> Update {
+    run(req, resume, ctl, notify)
+}
+
 fn run(req: Request, resume: Option<Resume>, ctl: Arc<AtomicU8>, notify: &Notify) -> Update {
     let total = req.probe.total;
     let part = part_path(&req.path);
@@ -731,7 +755,8 @@ fn run(req: Request, resume: Option<Resume>, ctl: Arc<AtomicU8>, notify: &Notify
         speed = if speed == 0.0 { inst } else { speed * 0.7 + inst * 0.3 };
         (last_n, last_t) = (n, Instant::now());
         let active = sh.active.load(Ordering::Relaxed) as u32;
-        notify(id, Update::Progress { received: n, total, speed: speed as u64, connections: active });
+        let parts = sh.segs.lock().unwrap().iter().map(|s| (s.start, s.pos, s.end)).collect();
+        notify(id, Update::Progress { received: n, total, speed: speed as u64, connections: active, parts });
         if last_save.elapsed() >= Duration::from_secs(5) {
             save_state(&sh);
             last_save = Instant::now();
@@ -903,6 +928,34 @@ mod tests {
         }
     }
 
+    /// Requêtes limitées à 1 Mo (comme pour YouTube) : chaque morceau est demandé en plusieurs fois.
+    #[test]
+    fn requetes_de_taille_limitee() {
+        let data: Arc<Vec<u8>> = Arc::new((0..(7u32 << 20) + 123).map(|i| (i.wrapping_mul(2246822519) >> 11) as u8).collect());
+        let (addr, log) = server(data.clone(), None);
+        let dir = std::env::temp_dir().join(format!("lynxi-accel-chunk-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("v.bin").display().to_string();
+        let _ = std::fs::remove_file(&path);
+        let p = probe(&format!("{addr}/file"), "", "", "test", 0).unwrap();
+        log.lock().unwrap().clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let notify: Notify = Arc::new(move |_, u| {
+            let _ = tx.lock().unwrap().send(u);
+        });
+        let req = Request { id: 77, path: path.clone(), referrer: String::new(), user_agent: "test".into(), cookies: String::new(), connections: 3, probe: p, max_chunk: 1 << 20 };
+        let ctl = Arc::new(AtomicU8::new(RUN));
+        match run_blocking(req, None, ctl, &notify) {
+            Update::Done(fin) => assert!(std::fs::read(&fin).unwrap() == *data),
+            _ => panic!("échec"),
+        }
+        drop(rx);
+        // Au moins une requête par Mo.
+        assert!(log.lock().unwrap().len() >= 7, "{}", log.lock().unwrap().len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn telechargement_complet_puis_pause_et_reprise() {
         let data: Arc<Vec<u8>> = Arc::new((0..(9u32 << 20)).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect());
@@ -924,7 +977,7 @@ mod tests {
         let notify: Notify = Arc::new(move |_, u| {
             let _ = tx.lock().unwrap().send(u);
         });
-        let req = Request { id: 1, path: path.clone(), referrer: String::new(), user_agent: "test".into(), cookies: "s=1".into(), connections: 6, probe: p };
+        let req = Request { id: 1, path: path.clone(), referrer: String::new(), user_agent: "test".into(), cookies: "s=1".into(), connections: 6, probe: p, max_chunk: 0 };
 
         // Pause tout de suite avec une limite de vitesse, puis reprise sans limite.
         set_limit(2 << 20);

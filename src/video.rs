@@ -804,11 +804,51 @@ pub struct Choice {
     pub format: String,
     /// Son seul, converti en MP3.
     pub audio: bool,
+    /// Flux à télécharger par Lynxi lui-même, en plusieurs connexions (image, puis son) ; vide si
+    /// ces formats ne s'y prêtent pas (yt-dlp s'en charge alors).
+    #[serde(default)]
+    pub streams: Vec<Stream>,
+    /// Conteneur du fichier final quand Lynxi assemble les flux (« mp4 » ou « mkv »).
+    #[serde(default)]
+    pub ext: String,
+}
+
+/// Un flux (image ou son) téléchargeable directement : adresse https, taille exacte connue.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Stream {
+    pub url: String,
+    pub size: u64,
+    pub ext: String,
+    pub user_agent: String,
+}
+
+fn stream_of(f: &Value) -> Option<Stream> {
+    let url = s(f, "url");
+    let size = num(f, "filesize") as u64;
+    let ext = s(f, "ext");
+    if s(f, "protocol") != "https" || !url.starts_with("https://") || size == 0 || !safe_id(ext) || url.len() > 8192 {
+        return None;
+    }
+    let ua = f.get("http_headers").and_then(|h| h.get("User-Agent")).and_then(|v| v.as_str()).unwrap_or("Mozilla/5.0");
+    Some(Stream { url: url.to_string(), size, ext: ext.to_string(), user_agent: ua.replace(['\r', '\n'], "") })
+}
+
+/// Conteneur de l'image et du son assemblés : MP4 si les deux s'y prêtent, sinon MKV.
+fn merged_ext(vcodec: &str, acodec: &str) -> &'static str {
+    let v = vcodec.to_ascii_lowercase();
+    let mp4_video = ["avc", "av01", "hev", "hvc", "h264", "h265"].iter().any(|p| v.starts_with(p));
+    if mp4_video && acodec.to_ascii_lowercase().starts_with("mp4a") {
+        "mp4"
+    } else {
+        "mkv"
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Info {
     pub title: String,
+    /// Identifiant de la vidéo sur le site (pour le nom du fichier).
+    pub id: String,
     pub url: String,
     pub choices: Vec<Choice>,
 }
@@ -897,12 +937,19 @@ pub fn choices(info: &Value) -> Vec<Choice> {
         }
         let id = s(f, "format_id");
         let muxed = has(ac);
-        let (format, size) = match (muxed, best_audio) {
+        let (format, size, streams, ext) = match (muxed, best_audio) {
             (false, Some(a)) => (
                 format!("{id}+{}/bv*[height<={height}]+ba/b[height<={height}]/b", s(a, "format_id")),
                 fmt_size(f, duration) + fmt_size(a, duration),
+                stream_of(f).zip(stream_of(a)).map(|(v, a)| vec![v, a]).unwrap_or_default(),
+                merged_ext(vc, s(a, "acodec")).to_string(),
             ),
-            _ => (format!("{id}/b[height<={height}]/b"), fmt_size(f, duration)),
+            _ => (
+                format!("{id}/b[height<={height}]/b"),
+                fmt_size(f, duration),
+                stream_of(f).filter(|_| muxed).map(|v| vec![v]).unwrap_or_default(),
+                s(f, "ext").to_string(),
+            ),
         };
         seen.push((height, high_fps, hdr));
         let mut label = format!("{height}p");
@@ -912,7 +959,7 @@ pub fn choices(info: &Value) -> Vec<Choice> {
         if hdr {
             label.push_str(" HDR");
         }
-        out.push(Choice { label, height, fps, hdr, codec: codec_name(vc).into(), size, format, audio: false });
+        out.push(Choice { label, height, fps, hdr, codec: codec_name(vc).into(), size, format, audio: false, streams, ext });
     }
     // Du meilleur au moins bon : hauteur, puis images par seconde ; à qualité égale, SDR d'abord
     // (lisible partout), la version HDR juste après.
@@ -925,7 +972,7 @@ pub fn choices(info: &Value) -> Vec<Choice> {
     }
     // Site qui ne décrit pas ses formats : on laisse yt-dlp prendre le meilleur.
     if out.is_empty() && formats.iter().any(|f| s(f, "vcodec") != "none") {
-        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "bv*+ba/b".into(), audio: false });
+        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "bv*+ba/b".into(), audio: false, streams: vec![], ext: String::new() });
     }
     if let Some(a) = audio.last() {
         out.push(Choice {
@@ -937,9 +984,11 @@ pub fn choices(info: &Value) -> Vec<Choice> {
             size: fmt_size(a, duration),
             format: "ba/b".into(),
             audio: true,
+            streams: vec![],
+            ext: String::new(),
         });
     } else if !out.is_empty() {
-        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "ba/b".into(), audio: true });
+        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "ba/b".into(), audio: true, streams: vec![], ext: String::new() });
     }
     out
 }
@@ -1016,7 +1065,8 @@ fn probe_once(url: &str) -> Result<Info, String> {
         return Err(if drm { "drm" } else { "nothing" }.into());
     }
     let title = s(&v, "title").chars().filter(|c| !c.is_control()).take(200).collect();
-    Ok(Info { title, url: url.to_string(), choices: list })
+    let id = s(&v, "id").to_string();
+    Ok(Info { title, id: if safe_id(&id) { id } else { String::new() }, url: url.to_string(), choices: list })
 }
 
 // ---------- Téléchargement ----------
@@ -1028,6 +1078,8 @@ const CANCEL: u8 = 2;
 struct Job {
     ctl: Arc<AtomicU8>,
     killer: Arc<Mutex<Option<Killer>>>,
+    /// Commande du téléchargement multi-connexion en cours (flux d'une vidéo).
+    inner: Arc<Mutex<Option<Arc<AtomicU8>>>>,
 }
 
 static JOBS: Mutex<Option<HashMap<u32, Job>>> = Mutex::new(None);
@@ -1046,6 +1098,11 @@ pub struct Request {
     pub size: u64,
     /// Limite de vitesse en octets par seconde (0 = sans limite).
     pub limit: u64,
+    /// Connexions par flux quand Lynxi télécharge lui-même (0 ou 1 : yt-dlp s'en charge).
+    pub connections: usize,
+    /// Choix fait dans la liste (flux, conteneur, titre) ; absent après un redémarrage : la page
+    /// est alors relue pour retrouver les mêmes formats.
+    pub choice: Option<(Choice, String, String)>,
 }
 
 /// Dossier des morceaux en cours, gardé pour reprendre après une pause (même après avoir fermé Lynxi).
@@ -1061,6 +1118,9 @@ fn signal(id: u32, v: u8) -> bool {
     let jobs = JOBS.lock().unwrap();
     let Some(j) = jobs.as_ref().and_then(|j| j.get(&id)) else { return false };
     j.ctl.store(v, Ordering::Relaxed);
+    if let Some(c) = &*j.inner.lock().unwrap() {
+        c.store(v, Ordering::Relaxed);
+    }
     if let Some(k) = *j.killer.lock().unwrap() {
         k.kill();
     }
@@ -1106,16 +1166,17 @@ pub fn start(req: Request, notify: Notify) {
     let id = req.id;
     let ctl = Arc::new(AtomicU8::new(RUN));
     let killer = Arc::new(Mutex::new(None));
+    let inner = Arc::new(Mutex::new(None));
     {
         let mut jobs = JOBS.lock().unwrap();
         let jobs = jobs.get_or_insert_with(HashMap::new);
         if jobs.contains_key(&id) {
             return;
         }
-        jobs.insert(id, Job { ctl: ctl.clone(), killer: killer.clone() });
+        jobs.insert(id, Job { ctl: ctl.clone(), killer: killer.clone(), inner: inner.clone() });
     }
     std::thread::spawn(move || {
-        let res = run(&req, &ctl, &killer, &notify);
+        let res = run(&req, &ctl, &killer, &inner, &notify);
         JOBS.lock().unwrap().as_mut().map(|j| j.remove(&id));
         let state = ctl.load(Ordering::Relaxed);
         let upd = match (state, res) {
@@ -1134,8 +1195,8 @@ pub fn start(req: Request, notify: Notify) {
     });
 }
 
-fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &Notify) -> Result<String, String> {
-    notify(req.id, Update::Progress { received: 0, total: req.size, speed: 0, connections: 0 });
+fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, inner: &Mutex<Option<Arc<AtomicU8>>>, notify: &Notify) -> Result<String, String> {
+    notify(req.id, Update::Progress { received: 0, total: req.size, speed: 0, connections: 0, parts: vec![] });
     if !allowed_url(&req.url) || !req.format.chars().all(|c| c.is_ascii_alphanumeric() || "+/[]<=*-_.".contains(c)) {
         return Err("invalid request".into());
     }
@@ -1147,6 +1208,19 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
     let tmp = temp_dir(&req.dir, req.id);
     let _ = std::fs::create_dir_all(&tmp);
     hide(&tmp);
+    // Image et son téléchargés par Lynxi en plusieurs connexions, puis assemblés par FFmpeg.
+    // Si le site refuse (adresse expirée, 403…), yt-dlp prend le relais.
+    if !req.audio && req.connections > 1 {
+        match run_accelerated(req, &tmp, ctl, killer, inner, notify) {
+            Ok(Some(file)) => return Ok(file),
+            Ok(None) => {}
+            Err(e) => return Err(e),
+        }
+        if ctl.load(Ordering::Relaxed) != RUN {
+            return Err(String::new());
+        }
+        clear_streams(&tmp);
+    }
     let mut c = base_command();
     c.args(["--newline", "--progress", "--no-simulate", "--no-mtime", "--windows-filenames", "--continue"]);
     c.args(["--progress-template", "download:[lynxi] %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s"]);
@@ -1198,10 +1272,10 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
                 last_total = total;
                 let received = base + got;
                 let total = req.size.max(base + total).max(received);
-                notify(req.id, Update::Progress { received, total, speed, connections: 0 });
+                notify(req.id, Update::Progress { received, total, speed, connections: 0, parts: vec![] });
             } else if line.starts_with("[lynxi-pp] ") {
                 let total = req.size.max(base + last_total);
-                notify(req.id, Update::Progress { received: total, total, speed: 0, connections: 0 });
+                notify(req.id, Update::Progress { received: total, total, speed: 0, connections: 0, parts: vec![] });
             } else if let Some(f) = line.strip_prefix("[lynxi-file] ") {
                 // « identifiant|chemin » : l'identifiant permet de retrouver le fichier si le chemin
                 // a été mal transmis (encodage des caractères).
@@ -1230,6 +1304,157 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
     #[cfg(windows)]
     crate::accel::mark_of_the_web(&file, &req.url, "");
     Ok(file)
+}
+
+/// Efface les flux téléchargés par Lynxi (avant de laisser yt-dlp recommencer).
+fn clear_streams(tmp: &Path) {
+    if let Ok(rd) = std::fs::read_dir(tmp) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("stream") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// Taille maximale d'une requête vers YouTube (au-delà, le site ralentit la connexion).
+const CHUNK: u64 = 10 << 20;
+
+/// Téléchargement multi-connexion des flux, puis assemblage. `Ok(None)` : pas possible ici,
+/// yt-dlp prend le relais ; `Err("")` : mis en pause ou annulé.
+fn run_accelerated(
+    req: &Request,
+    tmp: &Path,
+    ctl: &AtomicU8,
+    killer: &Mutex<Option<Killer>>,
+    inner: &Mutex<Option<Arc<AtomicU8>>>,
+    notify: &Notify,
+) -> Result<Option<String>, String> {
+    // Les adresses des flux expirent : après un redémarrage (ou une reprise), on relit la page.
+    let (choice, title, vid) = match &req.choice {
+        Some(c) if !c.0.streams.is_empty() => c.clone(),
+        Some(_) => return Ok(None),
+        None => match probe_once(&req.url) {
+            Ok(info) => match info.choices.into_iter().find(|c| c.format == req.format && !c.audio) {
+                Some(c) => (c, info.title, info.id),
+                None => return Ok(None),
+            },
+            Err(_) => return Ok(None),
+        },
+    };
+    if choice.streams.is_empty() || choice.streams.len() > 2 || !safe_id(&choice.ext) {
+        return Ok(None);
+    }
+    let total: u64 = choice.streams.iter().map(|s| s.size).sum();
+    let mut files = Vec::new();
+    let mut base = 0u64;
+    for (i, st) in choice.streams.iter().enumerate() {
+        if ctl.load(Ordering::Relaxed) != RUN {
+            return Err(String::new());
+        }
+        let path = tmp.join(format!("stream{i}.{}", st.ext)).display().to_string();
+        let done = std::fs::metadata(&path).map(|m| m.len() == st.size).unwrap_or(false) && !crate::accel::has_resume(&path);
+        if !done {
+            let _ = std::fs::remove_file(&path);
+            let areq = crate::accel::Request {
+                id: req.id,
+                path: path.clone(),
+                referrer: String::new(),
+                user_agent: st.user_agent.clone(),
+                cookies: String::new(),
+                connections: req.connections,
+                probe: crate::accel::Probe { url: st.url.clone(), total: st.size, etag: String::new(), last_modified: String::new(), same_host: false },
+                max_chunk: CHUNK,
+            };
+            let c = Arc::new(AtomicU8::new(ctl.load(Ordering::Relaxed)));
+            *inner.lock().unwrap() = Some(c.clone());
+            let outer = notify.clone();
+            let off = base;
+            let fwd: Notify = Arc::new(move |id, u| {
+                if let Update::Progress { received, speed, connections, parts, .. } = u {
+                    let parts = parts.into_iter().map(|(a, p, e)| (a + off, p + off, e + off)).collect();
+                    outer(id, Update::Progress { received: off + received, total, speed, connections, parts });
+                }
+            });
+            let res = crate::accel::run_blocking(areq, crate::accel::load_resume(&path), c, &fwd);
+            *inner.lock().unwrap() = None;
+            match res {
+                Update::Done(_) => {}
+                Update::Paused | Update::Canceled if ctl.load(Ordering::Relaxed) != RUN => return Err(String::new()),
+                _ => return Ok(None),
+            }
+        }
+        files.push(path);
+        base += st.size;
+    }
+    // Assemblage (copie des flux, sans réencodage).
+    notify(req.id, Update::Progress { received: total, total, speed: 0, connections: 0, parts: vec![] });
+    let name = file_name(&title, false);
+    let stem = name.strip_suffix(".mp4").unwrap_or(&name);
+    let stem = if vid.is_empty() { stem.to_string() } else { format!("{stem} [{vid}]") };
+    let merged = tmp.join(format!("merged.{}", choice.ext));
+    let _ = std::fs::remove_file(&merged);
+    if files.len() == 1 {
+        std::fs::rename(&files[0], &merged).map_err(|e| e.to_string())?;
+    } else {
+        let mut c = ffmpeg_command();
+        c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
+        c.arg("-i").arg(&files[0]).arg("-i").arg(&files[1]);
+        c.args(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy"]);
+        if choice.ext == "mp4" {
+            c.args(["-movflags", "+faststart"]);
+        }
+        c.arg(&merged);
+        let mut p = Proc::spawn(c)?;
+        *killer.lock().unwrap() = Some(p.killer());
+        let mut err = String::new();
+        if let Some(mut e) = p.child.stderr.take() {
+            let mut b = Vec::new();
+            let _ = e.by_ref().take(64 << 10).read_to_end(&mut b);
+            err = String::from_utf8_lossy(&b).into_owned();
+        }
+        let ok = p.child.wait().map(|s| s.success()).unwrap_or(false);
+        *killer.lock().unwrap() = None;
+        drop(p);
+        if ctl.load(Ordering::Relaxed) != RUN {
+            return Err(String::new());
+        }
+        if !ok || !merged.is_file() {
+            let e = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("FFmpeg").trim();
+            return Err(e.chars().take(220).collect());
+        }
+    }
+    let fin = free_path(&req.dir, &stem, &choice.ext);
+    std::fs::rename(&merged, &fin).map_err(|e| e.to_string())?;
+    clear_streams(tmp);
+    let fin = fin.display().to_string();
+    #[cfg(windows)]
+    crate::accel::mark_of_the_web(&fin, &req.url, "");
+    Ok(Some(fin))
+}
+
+/// FFmpeg de Lynxi (Windows) ou du système.
+fn ffmpeg_command() -> Command {
+    #[cfg(windows)]
+    let mut c = Command::new(dir().join("ffmpeg.exe"));
+    #[cfg(not(windows))]
+    let mut c = Command::new(which("ffmpeg").unwrap_or_else(|| PathBuf::from("ffmpeg")));
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    c
+}
+
+/// « titre.mp4 », sinon « titre (1).mp4 »…
+fn free_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let p = dir.join(format!("{stem}.{ext}"));
+    if !p.exists() {
+        return p;
+    }
+    (1..1000).map(|i| dir.join(format!("{stem} ({i}).{ext}"))).find(|p| !p.exists()).unwrap_or(p)
 }
 
 /// Dossier caché (Windows) : les morceaux en cours n'encombrent pas le dossier Téléchargements.
@@ -1342,11 +1567,12 @@ mod tests {
             "formats": [
                 { "format_id": "sb0", "vcodec": "none", "acodec": "none", "protocol": "mhtml", "ext": "mhtml" },
                 { "format_id": "139", "vcodec": "none", "acodec": "mp4a.40.5", "ext": "m4a", "filesize": 1000, "protocol": "https" },
-                { "format_id": "140", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "filesize": 2000, "protocol": "https" },
+                { "format_id": "140", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a", "filesize": 2000, "protocol": "https", "url": "https://v.example/140" },
                 { "format_id": "251", "vcodec": "none", "acodec": "opus", "ext": "webm", "filesize": 2100, "protocol": "https" },
                 { "format_id": "18", "vcodec": "avc1.42001E", "acodec": "mp4a.40.2", "height": 360, "fps": 30, "ext": "mp4", "filesize": 5000, "protocol": "https" },
                 { "format_id": "136", "vcodec": "avc1.4d401f", "acodec": "none", "height": 720, "fps": 30, "ext": "mp4", "filesize": 8000, "protocol": "https" },
-                { "format_id": "137", "vcodec": "avc1.640028", "acodec": "none", "height": 1080, "fps": 30, "ext": "mp4", "filesize": 20000, "protocol": "https" },
+                { "format_id": "137", "vcodec": "avc1.640028", "acodec": "none", "height": 1080, "fps": 30, "ext": "mp4", "filesize": 20000, "protocol": "https", "url": "https://v.example/137", "http_headers": { "User-Agent": "UA" } },
+                { "format_id": "136b", "vcodec": "avc1.4d401f", "acodec": "none", "height": 720, "fps": 30, "ext": "mp4", "filesize": 8000, "protocol": "m3u8_native", "url": "https://v.example/136b" },
                 { "format_id": "248", "vcodec": "vp9", "acodec": "none", "height": 1080, "fps": 30, "ext": "webm", "filesize": 18000, "protocol": "https" },
                 { "format_id": "303", "vcodec": "vp9", "acodec": "none", "height": 1080, "fps": 60, "ext": "webm", "filesize": 30000, "protocol": "https" },
                 { "format_id": "701", "vcodec": "av01.0.13M.10.0.110.09.16.09.0", "acodec": "none", "height": 2160, "fps": 60, "dynamic_range": "HDR10", "ext": "mp4", "filesize_approx": 90000, "protocol": "https" },
@@ -1363,6 +1589,16 @@ mod tests {
         assert_eq!(c[1].codec, "AV1");
         assert!(c[3].format.starts_with("248+140/"));
         assert_eq!(c[3].size, 20000);
+        // VP9 (248) : flux sans adresse, yt-dlp s'en chargera ; conteneur MKV (VP9 + AAC).
+        assert!(c[3].streams.is_empty());
+        assert_eq!(c[3].ext, "mkv");
+        // Flux https de taille exacte : téléchargés par Lynxi en plusieurs connexions.
+        let f137 = info["formats"].as_array().unwrap().iter().find(|f| f["format_id"] == "137").unwrap();
+        let st = stream_of(f137).unwrap();
+        assert_eq!((st.size, st.ext.as_str(), st.user_agent.as_str()), (20000, "mp4", "UA"));
+        assert!(stream_of(&info["formats"][7]).is_none()); // m3u8
+        assert_eq!(merged_ext("avc1.640028", "mp4a.40.2"), "mp4");
+        assert_eq!(merged_ext("vp9", "opus"), "mkv");
         // Format avec image et son ensemble : pas de son à ajouter.
         assert!(c[5].format.starts_with("18/"));
         assert!(c[6].audio);
