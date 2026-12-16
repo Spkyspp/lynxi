@@ -1,38 +1,78 @@
-<p align="center"><img src="assets/icon-128.png" width="96" alt="Lynxi"></p>
+<p align="center">
+  <img src="docs/media/banner.png" width="900" alt="Lynxi — Browse in peace. Lynxi's got your back.">
+</p>
 
-<h1 align="center">Lynxi</h1>
+<p align="center">
+  <a href="https://github.com/Spkyspp/lynxi/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Spkyspp/lynxi?include_prereleases&style=flat-square&color=f47b20&label=release"></a>
+  <a href="https://github.com/Spkyspp/lynxi/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Spkyspp/lynxi/total?style=flat-square&color=f79a4a"></a>
+  <a href="https://github.com/Spkyspp/lynxi/actions/workflows/windows.yml"><img alt="Windows build" src="https://img.shields.io/github/actions/workflow/status/Spkyspp/lynxi/windows.yml?branch=main&style=flat-square&label=build"></a>
+  <a href="LICENSE"><img alt="Apache-2.0 License" src="https://img.shields.io/badge/license-Apache--2.0-2ecc71?style=flat-square"></a>
+  <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20·%2011-0078d4?style=flat-square">
+  <img alt="Made with Rust" src="https://img.shields.io/badge/made%20with-Rust-b7410e?style=flat-square">
+</p>
 
-<h3 align="center"><i>Browse in peace. Lynxi's got your back.</i></h3>
+<p align="center">
+  <a href="https://github.com/Spkyspp/lynxi/releases/latest"><b>⬇&nbsp;Download</b></a> ·
+  <a href="#-features">Features</a> ·
+  <a href="#-screenshots">Screenshots</a> ·
+  <a href="#-what-lynxi-connects-to">Privacy&nbsp;details</a> ·
+  <a href="#-keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#-building">Build&nbsp;it&nbsp;yourself</a> ·
+  <a href="https://github.com/Spkyspp/lynxi/issues"><b>🐛&nbsp;Report&nbsp;a&nbsp;bug</b></a>
+</p>
 
-<p align="center">A lightweight, privacy-focused web browser for Windows, written in Rust.<br>Ad &amp; tracker blocking, fingerprinting protection, containers, a built-in password manager and Opera GX-style customization — without being heavy.</p>
-
-<p align="center"><b>⚠️ Beta</b> — Lynxi is young: expect a few bugs, and please <a href="../../issues">report them</a>.</p>
-
-<p align="center"><img src="docs/screenshots/new-tab.png" width="820" alt="Lynxi's new tab page"></p>
+<p align="center">
+  <img src="docs/media/teaser.gif" width="860" alt="Lynxi in motion: new tab, privacy settings, task manager and accelerated downloads">
+</p>
 
 ---
 
-## Lynxi vs. other browsers
+Lynxi is a **lightweight, privacy-focused web browser for Windows, written in Rust**. Ads and
+trackers are blocked, fingerprinting is scrambled, cookie banners are rejected for you, and your
+passwords never leave your PC — all in a ~5 MB app that reuses the WebView2 engine already on Windows,
+with Opera GX-style customization on top.
+
+Free, open source, no ads, no account, no telemetry.
+
+> **⚠️ Beta** — Lynxi is young: expect a few bugs, and please [report them](https://github.com/Spkyspp/lynxi/issues).
+
+## ✨ Why Lynxi
+
+| | |
+|---|---|
+| 🛡️ **Private by default** | ~47,000 ad & tracker domains blocked, third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
+| 🎭 **Hard to fingerprint** | Canvas and audio readouts get invisible per-site noise and your hardware looks like a common PC, so sites can't follow you around. |
+| 🍪 **No more cookie banners** | OneTrust, Didomi, Cookiebot, Axeptio… and generic *Reject all* buttons are clicked for you. |
+| 🗂️ **Containers & profiles** | Personal, Work, Banking… each with its own cookies, so you can be signed in to two accounts of the same site at once. |
+| 🌍 **Tab in another country** | Browse as if you were in the US, the UK, Japan… through the bundled Tor network, with nothing kept when the tab closes. |
+| 🔑 **Passwords built in** | Saves and fills logins, generates strong passwords, checks for leaks (k-anonymity), encrypted with Windows DPAPI. Sync between PCs **without any server**. |
+| ⚡ **Light on your PC** | ~5 MB app, sleeping and discarded tabs, a RAM limiter like Opera GX and a built-in task manager (`Shift+Esc`). |
+| ⬇️ **Accelerated downloads** | Large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit. |
+| 🎨 **Make it yours** | Any accent and background color, wallpapers, fonts, interface sounds, mods (custom CSS), vertical tabs, split view, side panel. |
+| 🧩 **Chrome extensions** | Install Manifest V3 extensions from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader… |
+| 🌐 **Your language** | 11 languages including right-to-left Arabic; follows the Windows display language. |
+
+## 🥊 Lynxi vs. other browsers
 
 <p align="center"><img src="docs/comparison-en.png" width="820" alt="Lynxi compared with Chrome, Edge, Firefox, Opera GX and Brave"><br><i>Built-in features out of the box, Windows desktop versions, December 2026. <a href="docs/comparison-fr.png">Version française</a>.</i></p>
 
----
+## ⬇ Download
 
-## Installation
-
-1. Download **Lynxi-Setup.exe** from the [latest release](../../releases).
-2. Run it. Windows will probably show **"Windows protected your PC"**: click **More info**, then **Run anyway**. This warning appears because the installer isn't signed with a paid code-signing certificate — Lynxi is open source, and every installer is built publicly by [GitHub Actions](../../actions) from this repository.
+1. Download **Lynxi-Setup.exe** from the **[latest release](https://github.com/Spkyspp/lynxi/releases/latest)**.
+2. Run it. Windows will probably show **"Windows protected your PC"**: click **More info**, then **Run anyway**. This warning appears because the installer isn't signed with a paid code-signing certificate — Lynxi is open source, and every installer is built publicly by [GitHub Actions](https://github.com/Spkyspp/lynxi/actions) from this repository.
 3. That's it. Lynxi updates itself: once a day it checks for a new version and asks before installing it (you can turn this off in Settings → About).
 
 **Requirements**: Windows 10 or 11 (64-bit) with Microsoft Edge WebView2, which is already installed on almost every PC (the installer offers to install it otherwise).
 
 To make Lynxi your default browser: Settings → *Make default*, or Windows Settings → Apps → Default apps → Lynxi.
 
----
+## 🚀 Features
 
-## Features
+Click a category to expand it.
 
-### Comfort
+<details>
+<summary><b>🧭 Comfort</b></summary>
+
 - **Chrome-style title bar**: tabs live in the window's title bar, with your own minimize / maximize / close buttons
 - **Tabs**: drag to reorder, middle-click to close, `Ctrl+Shift+T` to reopen, session restore with lazy loading
 - **Multiple windows** (`Ctrl+N`): drag a tab out of the tab strip to move it into its own window; all windows are restored next time
@@ -65,7 +105,11 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 - **Welcome page** on first launch
 - **11 languages**: English, Français, Español, Deutsch, Italiano, Português, Русский, 中文, 日本語, हिन्दी, العربية (right-to-left); follows the Windows display language
 
-### Privacy
+</details>
+
+<details>
+<summary><b>🛡️ Privacy</b></summary>
+
 - **Ad & tracker blocker**: ~47,000 domains ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT), YouTube video ads skipped, per-site toggle
 - **Strict tracking prevention** (adjustable), **third-party cookies blocked**
 - **HTTPS-only mode** with a fallback prompt for sites that don't support it
@@ -81,7 +125,11 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 - **Privacy report**: ads and trackers blocked, most blocked domains, pages upgraded to HTTPS, cookie banners rejected
 - No telemetry: Edge background services, SmartScreen, sync, crash reports and component updates are turned off
 
-### Performance
+</details>
+
+<details>
+<summary><b>⚡ Performance</b></summary>
+
 - **Lightweight**: Lynxi itself is ~5 MB because it reuses the WebView2 (Chromium) engine already installed on Windows
 - **Memory saver**: inactive tabs are put to sleep, then fully **discarded** (0 MB) after a while; fewer processes
 - **Memory limiter** (like Opera GX's RAM limiter): pick a maximum (1–8 GB) and the least recently used tabs are unloaded when Lynxi goes over it
@@ -89,7 +137,11 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 - The window only appears once the interface is ready (no white flash at startup)
 - Same search engines and search URLs as Firefox: Google, Bing, DuckDuckGo, Qwant
 
-## Screenshots
+</details>
+
+## 📸 Screenshots
+
+<p align="center"><img src="docs/screenshots/new-tab.png" width="820" alt="Lynxi's new tab page"><br><i>The new tab page, with the count of ads and trackers blocked.</i></p>
 
 | Menu | Privacy settings |
 |---|---|
@@ -97,7 +149,7 @@ To make Lynxi your default browser: Settings → *Make default*, or Windows Sett
 
 <p align="center"><img src="docs/screenshots/task-manager.png" width="720" alt="Task manager"><br><i>The built-in task manager: memory used by each tab and process.</i></p>
 
-## What Lynxi connects to
+## 🔍 What Lynxi connects to
 
 Lynxi has **no telemetry, no analytics and no account**. Besides the sites you visit, it only connects to:
 
@@ -115,7 +167,10 @@ The Microsoft Edge WebView2 engine itself may send diagnostic data to Microsoft 
 
 Your bookmarks, history and passwords stay on your PC (passwords are encrypted with Windows DPAPI). Sync, if you turn it on, only writes an encrypted file to a folder you choose.
 
-## Keyboard shortcuts
+## ⌨ Keyboard shortcuts
+
+<details>
+<summary>Show all shortcuts</summary>
 
 All shortcuts can be changed in **Settings → Keyboard shortcuts**.
 
@@ -136,7 +191,23 @@ All shortcuts can be changed in **Settings → Keyboard shortcuts**.
 | Bookmarks bar | `Ctrl+Shift+B` |
 | Task manager | `Shift+Esc` |
 
-## Project layout
+</details>
+
+## 🛠 Building
+
+Every push to `main` builds the Windows installer with GitHub Actions
+(**Actions** tab → latest run → **Lynxi-Setup** artifact).
+
+Local build (Windows, with [Rust](https://rustup.rs) installed):
+
+```bash
+cargo build --release      # → target/release/lynxi.exe
+```
+
+The release profile uses `opt-level = 3`, fat LTO, `codegen-units = 1`, `panic = "abort"` and `strip`.
+
+<details>
+<summary><b>Project layout</b></summary>
 
 ```
 src/                 the browser (wry + tao)
@@ -165,37 +236,35 @@ installer/           NSIS installer script
 .github/workflows/   automatic Windows builds
 ```
 
-## Building
+</details>
 
-Every push to `main` builds the Windows installer with GitHub Actions
-(**Actions** tab → latest run → **Lynxi-Setup** artifact).
-
-Local build (Windows, with [Rust](https://rustup.rs) installed):
-
-```bash
-cargo build --release      # → target/release/lynxi.exe
-```
-
-The release profile uses `opt-level = 3`, fat LTO, `codegen-units = 1`, `panic = "abort"` and `strip`.
-
-## Translations
+## 🌐 Translations
 
 All UI text is written in French in the source and translated at runtime. To add or fix a
 translation, edit `i18n/translations.json`: each French text is followed by its translation in
 every language (`en`, `es`, `de`, `it`, `pt`, `ru`, `zh`, `ja`, `hi`, `ar`). `cargo test` checks
 that no translation is missing.
 
-## License
+## 🙏 Credits
+
+Lynxi stands on the shoulders of great open-source projects:
+
+- **[Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager)** (MIT, © Jan Sechovec and Prism contributors): Lynxi's accelerated downloads (multi-connection downloads, pause/resume, speed limit) are inspired by Prism's ideas and reimplemented in Rust in `src/accel.rs`. If you need a full-featured download manager, go check it out!
+- **[wry](https://github.com/tauri-apps/wry)** and **[tao](https://github.com/tauri-apps/tao)** (Tauri): the webview and windowing libraries Lynxi is built on.
+- **Microsoft Edge WebView2**: the Chromium engine; `installer/WebView2Loader.dll` is redistributed from the WebView2 SDK.
+- **[Mozilla PDF.js](https://github.com/mozilla/pdf.js)** (Apache-2.0): the PDF viewer, packaged in `assets/pdfjs.zip`.
+- **[Mozilla Readability](https://github.com/mozilla/readability)** (Apache-2.0): reader view, see `src/vendor/Readability-LICENSE.md`.
+- **[StevenBlack/hosts](https://github.com/StevenBlack/hosts)** (MIT): the ad & tracker block list.
+- **[flag-icons](https://github.com/lipis/flag-icons)** (MIT): country flags, see `assets/flags/LICENSE`.
+- **[Tor](https://www.torproject.org)** (BSD-3-Clause, The Tor Project): downloaded from torproject.org during the build and shipped with the installer.
+- **[Have I Been Pwned](https://haveibeenpwned.com/Passwords)**: the leaked-password check.
+
+The full list of notices is in [NOTICE](NOTICE).
+
+## 📄 License
 
 Lynxi is licensed under the [Apache License 2.0](LICENSE): you can use, modify and redistribute it (including in your own forks and mods), as long as you keep the copyright and [NOTICE](NOTICE) and say which files you changed.
 
 **Name and logo**: the Apache License does not grant any right to the "Lynxi" name or the Lynxi logo (section 6). Forks and mods are welcome, but must use a different name and logo so that nobody confuses them with the official Lynxi, which is only published from this repository.
 
-### Third-party components
-
-- Reader view uses Mozilla Readability (Apache-2.0), see `src/vendor/Readability-LICENSE.md`.
-- Block list: StevenBlack/hosts (MIT).
-- Country flags: [flag-icons](https://github.com/lipis/flag-icons) (MIT), see `assets/flags/LICENSE`.
-- PDF viewer: Mozilla PDF.js (Apache-2.0), packaged in `assets/pdfjs.zip`.
-- Tor (BSD-3-Clause, The Tor Project) is downloaded from torproject.org during the build and shipped with the installer.
-- `installer/WebView2Loader.dll` is redistributed from the Microsoft WebView2 SDK.
+<p align="center"><br><img src="assets/icon-64.png" width="40" alt=""><br><i>Browse in peace. Lynxi's got your back.</i></p>
