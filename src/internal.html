@@ -67,6 +67,8 @@
   .sm svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .sm:hover { background: var(--line); color: var(--fg); }
   .head button { margin-left: 6px; }
+  .vurl { display: flex; gap: 8px; margin: -6px 0 18px; }
+  .vurl input { flex: 1; height: 36px; padding: 0 12px; }
   .form { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 10px; }
   .form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
   .form input { height: 34px; padding: 0 10px; }
@@ -343,9 +345,16 @@ async function downloads() {
   $("#app").innerHTML = `
     <div class="page">
       <div class="head"><h2>Téléchargements</h2><button id="clear">Effacer la liste</button></div>
+      <form id="vform" class="vurl"><input id="vurl" type="text" spellcheck="false" placeholder="Colle le lien d'une vidéo (YouTube…) pour la télécharger">
+        <button class="primary" type="submit">Télécharger la vidéo</button></form>
       <div id="list"></div>
     </div>`;
   $("#clear").onclick = async () => { await act({ cmd: "clear-downloads" }); refresh(); };
+  $("#vform").onsubmit = (e) => {
+    e.preventDefault();
+    const url = $("#vurl").value.trim(); if (!url) return;
+    act({ cmd: "video-url", url }).then(() => { $("#vurl").value = ""; });
+  };
   $("#list").onclick = (e) => {
     const b = e.target.closest("button[data-cmd]"); if (!b) return;
     act({ cmd: b.dataset.cmd, id: +b.dataset.id }).then(refresh);

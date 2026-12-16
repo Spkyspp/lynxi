@@ -476,6 +476,63 @@ fn keys_js(st: &store::Settings) -> String {
     js
 }
 
+/// Bouton « Télécharger » au survol d'une vidéo (en haut à droite) : lance « Télécharger la vidéo »
+/// pour la page (choix de la qualité). Le clic est envoyé comme un raccourci clavier de la page.
+fn video_btn_js(lang: &str) -> String {
+    VIDEO_BTN_JS.replace("__LABEL__", &js_str(&i18n::tr(lang, "Télécharger", &[])))
+}
+
+const VIDEO_BTN_JS: &str = r##"(() => {
+  if (window.top !== window || window.__lxVdl || !window.ipc || !/^https?:$/.test(location.protocol)) return; window.__lxVdl = 1;
+  let host = null, btn = null, timer = 0, raf = 0;
+  const make = () => {
+    host = document.createElement("lynxi-videodl");
+    host.style.cssText = "all:initial;position:fixed;z-index:2147483647;left:0;top:0;display:none";
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = `<style>button{all:initial;box-sizing:border-box;display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;
+      border-radius:15px;background:rgba(18,18,18,.82);color:#fff;font:600 12.5px system-ui,"Segoe UI",sans-serif;cursor:pointer;
+      box-shadow:0 2px 10px rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(6px);white-space:nowrap}
+      button:hover{background:rgba(38,38,38,.92);border-color:rgba(255,255,255,.3)}svg{width:16px;height:16px}</style>
+      <button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span></span></button>`;
+    btn = root.querySelector("button");
+    btn.querySelector("span").textContent = __LABEL__;
+    btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    btn.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation(); hide();
+      window.ipc.postMessage("key:videodl");
+    });
+    host.addEventListener("mouseenter", () => clearTimeout(timer));
+    document.documentElement.appendChild(host);
+  };
+  const hide = () => { if (host) host.style.display = "none"; };
+  const place = (x, y) => {
+    raf = 0;
+    if (document.fullscreenElement) { hide(); return; }
+    if (host && host.matches(":hover")) return;
+    const v = [...document.querySelectorAll("video")].find((v) => {
+      if (v.readyState === 0) return false;
+      const r = v.getBoundingClientRect();
+      return r.width >= 240 && r.height >= 135 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    });
+    if (!v) { hide(); return; }
+    if (!host) make();
+    if (!host.isConnected) document.documentElement.appendChild(host);
+    const r = v.getBoundingClientRect();
+    host.style.display = "block";
+    host.style.left = Math.round(Math.min(r.right, innerWidth) - btn.offsetWidth - 12) + "px";
+    host.style.top = Math.round(Math.max(r.top, 0) + 12) + "px";
+    clearTimeout(timer);
+    timer = setTimeout(hide, 2500);
+  };
+  addEventListener("mousemove", (e) => {
+    if (!raf) { const x = e.clientX, y = e.clientY; raf = requestAnimationFrame(() => place(x, y)); }
+  }, { capture: true, passive: true });
+  addEventListener("scroll", hide, { capture: true, passive: true });
+  document.addEventListener("mouseleave", hide);
+})();
+"##;
+
 /// Vidéo flottante (comme Opera GX) : un bouton au survol des vidéos les met dans une petite fenêtre
 /// (image dans l'image : toujours au premier plan, déplaçable et redimensionnable).
 /// `__rfAutoPip` est appelé par Lynxi quand on quitte l'onglet (avec un geste simulé, voir win::auto_pip),
@@ -781,6 +838,8 @@ struct App {
     pending_update: Option<update::Update>,
     /// Vidéo dont on propose les qualités : (onglet, description, onglet privé ?).
     video_pick: Option<(u32, video::Info, bool)>,
+    /// Vidéo demandée pendant l'installation des outils : (onglet, adresse).
+    video_pending: Option<(u32, String)>,
     /// Rapport du plantage de la dernière fois, à proposer de signaler.
     crash_report: Option<String>,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
@@ -1252,6 +1311,7 @@ fn main() -> wry::Result<()> {
         ram_check: false,
         pending_update: None,
         video_pick: None,
+        video_pending: None,
         crash_report,
         strip: None,
         panel_views: std::collections::HashMap::new(),
@@ -1850,6 +1910,10 @@ impl App {
                 });
         }
 
+        // Bouton « Télécharger » au survol des vidéos (jamais dans les onglets « autre pays » : Tor).
+        if tor_port.is_none() {
+            builder = builder.with_initialization_script(video_btn_js(&self.lang));
+        }
         #[cfg(not(windows))]
         if let Some(p) = tor_port {
             builder = builder.with_proxy_config(wry::ProxyConfig::Socks5(wry::ProxyEndpoint { host: "127.0.0.1".into(), port: p.to_string() }));
@@ -4657,7 +4721,9 @@ impl App {
     /// « Télécharger la vidéo » (menu ⋮) : qualités proposées pour la vidéo de l'onglet actif.
     fn video_start(&mut self) {
         let Some(t) = self.current() else { return };
-        let (tab, url, tor) = (t.id, t.url.clone(), t.country.is_some());
+        // Adresse lue dans la page à l'instant (YouTube change d'adresse sans recharger la page).
+        let live = t.view.as_ref().and_then(|v| v.url().ok());
+        let (tab, url, tor) = (t.id, live.unwrap_or_else(|| t.url.clone()), t.country.is_some());
         if tor {
             let text = self.tr("Le téléchargement de vidéos n'est pas disponible dans les onglets « autre pays » : il ne passerait pas par Tor.", &[]);
             self.show_info(text, vec![], Some(8));
@@ -4668,7 +4734,26 @@ impl App {
             self.show_info(text, vec![], Some(6));
             return;
         }
+        self.video_request(tab, url);
+    }
+
+    /// Lien de vidéo collé dans la page Téléchargements.
+    fn video_from_url(&mut self, url: &str) {
+        let url = url.trim().to_string();
+        let url = if url.contains("://") { url } else { format!("https://{url}") };
+        if !video::allowed_url(&url) || internal_page(&url).is_some() {
+            let text = self.tr("Ce n'est pas un lien de page web valide.", &[]);
+            self.show_info(text, vec![], Some(6));
+            return;
+        }
+        let Some(tab) = self.current().filter(|t| t.country.is_none()).map(|t| t.id) else { return };
+        self.video_request(tab, url);
+    }
+
+    fn video_request(&mut self, tab: u32, url: String) {
+        let url = video::clean_url(&url);
         if !video::installed() {
+            self.video_pending = Some((tab, url));
             let mb = video::FIRST_DOWNLOAD_MB.to_string();
             let text = self.tr("Pour télécharger des vidéos, Lynxi utilise yt-dlp, FFmpeg et Deno, des programmes libres. Ils sont téléchargés une seule fois (environ {0} Mo) depuis leurs pages officielles, et vérifiés avant chaque utilisation.", &[&mb]);
             let buttons = vec![
@@ -4737,9 +4822,9 @@ impl App {
                 self.show_info(text, vec![], None);
             }
             video::Msg::Installed => {
-                // On continue avec la page de l'onglet d'où vient la demande, s'il est encore là.
-                match self.tab(tab).map(|t| t.url.clone()).filter(|u| video::allowed_url(u)) {
-                    Some(url) => self.video_probe(tab, url),
+                // On continue avec la vidéo demandée, si son onglet est encore là.
+                match self.video_pending.take().filter(|(t, _)| *t == tab && self.tab(tab).is_some()) {
+                    Some((_, url)) => self.video_probe(tab, url),
                     None => self.close_info(),
                 }
             }
@@ -5006,6 +5091,10 @@ impl App {
             _ => {}
         }
         let _ = any_view;
+        if cmd == "videourl" {
+            self.video_from_url(arg);
+            return;
+        }
         if cmd == "cleardata" {
             for t in &self.tabs {
                 if !t.private {

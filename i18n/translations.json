@@ -7644,6 +7644,42 @@
       "ja": "ライブ配信は配信中にはダウンロードできません。",
       "hi": "लाइव स्ट्रीम चलते समय डाउनलोड नहीं की जा सकती।",
       "ar": "لا يمكن تنزيل البث المباشر أثناء بثه."
+    },
+    "Télécharger": {
+      "en": "Download",
+      "es": "Descargar",
+      "de": "Herunterladen",
+      "it": "Scarica",
+      "pt": "Baixar",
+      "ru": "Скачать",
+      "zh": "下载",
+      "ja": "ダウンロード",
+      "hi": "डाउनलोड",
+      "ar": "تنزيل"
+    },
+    "Ce n'est pas un lien de page web valide.": {
+      "en": "This isn't a valid web page link.",
+      "es": "No es un enlace de página web válido.",
+      "de": "Das ist kein gültiger Link zu einer Webseite.",
+      "it": "Non è un link valido a una pagina web.",
+      "pt": "Este não é um link de página web válido.",
+      "ru": "Это не действительная ссылка на веб-страницу.",
+      "zh": "这不是有效的网页链接。",
+      "ja": "有効なウェブページのリンクではありません。",
+      "hi": "यह किसी वेब पेज का मान्य लिंक नहीं है।",
+      "ar": "هذا ليس رابط صفحة ويب صالحًا."
+    },
+    "Colle le lien d'une vidéo (YouTube…) pour la télécharger": {
+      "en": "Paste a video link (YouTube…) to download it",
+      "es": "Pega el enlace de un vídeo (YouTube…) para descargarlo",
+      "de": "Füge einen Videolink (YouTube …) ein, um ihn herunterzuladen",
+      "it": "Incolla il link di un video (YouTube…) per scaricarlo",
+      "pt": "Cole o link de um vídeo (YouTube…) para baixá-lo",
+      "ru": "Вставьте ссылку на видео (YouTube…), чтобы скачать его",
+      "zh": "粘贴视频链接（YouTube…）即可下载",
+      "ja": "動画のリンク (YouTube など) を貼り付けてダウンロード",
+      "hi": "डाउनलोड करने के लिए किसी वीडियो (YouTube…) का लिंक चिपकाएँ",
+      "ar": "الصق رابط فيديو (يوتيوب…) لتنزيله"
     }
   }
 }

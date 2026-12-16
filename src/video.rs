@@ -634,6 +634,30 @@ pub fn allowed_url(url: &str) -> bool {
         && url.len() < 4096
 }
 
+/// Adresse d'une vidéo YouTube réduite à la vidéo elle-même : sans la liste de lecture (« &list= »),
+/// la position ni les paramètres de suivi. Les autres adresses ne changent pas.
+pub fn clean_url(url: &str) -> String {
+    let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { return url.to_string() };
+    let (host, path_query) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = host.to_ascii_lowercase();
+    let (path, query) = path_query.split_once('?').unwrap_or((path_query, ""));
+    let query = query.split('#').next().unwrap_or("");
+    let yt = matches!(host.as_str(), "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com");
+    let ok_id = |id: &str| !id.is_empty() && id.len() <= 20 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if yt && path.trim_end_matches('/') == "/watch" {
+        if let Some(id) = query.split('&').find_map(|kv| kv.strip_prefix("v=")).filter(|id| ok_id(id)) {
+            return format!("https://www.youtube.com/watch?v={id}");
+        }
+    }
+    if host == "youtu.be" {
+        let id = path.trim_start_matches('/').trim_end_matches('/');
+        if ok_id(id) {
+            return format!("https://www.youtube.com/watch?v={id}");
+        }
+    }
+    url.to_string()
+}
+
 /// Processus lancé avec tous ses descendants (yt-dlp.exe lance une copie de lui-même, puis FFmpeg
 /// et Deno) : sous Windows, ils sont dans un « job » qui les arrête tous ensemble, y compris
 /// quand Lynxi se ferme.
@@ -1221,6 +1245,17 @@ mod tests {
         assert!(!allowed_url("file:///C:/Windows/win.ini"));
         assert!(!allowed_url("--exec calc"));
         assert!(!allowed_url("https://a b"));
+    }
+
+    #[test]
+    fn adresses_youtube() {
+        let v = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        assert_eq!(clean_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&index=4"), v);
+        assert_eq!(clean_url("https://m.youtube.com/watch?list=RDabc&v=dQw4w9WgXcQ&start_radio=1#t=3"), v);
+        assert_eq!(clean_url("https://youtu.be/dQw4w9WgXcQ?si=xyz"), v);
+        assert_eq!(clean_url("https://www.youtube.com/playlist?list=PL123"), "https://www.youtube.com/playlist?list=PL123");
+        assert_eq!(clean_url("https://vimeo.com/123?x=1"), "https://vimeo.com/123?x=1");
+        assert_eq!(clean_url("https://www.youtube.com/watch?v=a%20b"), "https://www.youtube.com/watch?v=a%20b");
     }
 
     #[test]

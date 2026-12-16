@@ -498,6 +498,11 @@ pub fn handler(
                                 return respond(500, "text/plain", e.into_bytes());
                             }
                         }
+                        "video-url" => {
+                            let url = s("url");
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(format!("videourl:{url}")));
+                        }
                         "reading-open" => {
                             let url = s("url");
                             drop(st);

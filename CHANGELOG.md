@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.14.1]
+
+### Fixed
+- **"This page is a playlist" on a single YouTube video**: Lynxi now reads the page address at the moment you click (YouTube changes the address without reloading the page), and a video opened from a playlist or a mix (`&list=…`) downloads just that video.
+
+### Improved: video downloads are easier to find
+- A **Download** button now appears when you hover over a video, in the top-right corner of the player. One click shows the list of qualities.
+- The **Downloads page** has a new field: paste a video link (YouTube…) and click **Download video**.
+- The ⋮ menu entry **Download video** is still there.
+
 ## [0.14.0]
 
 ### Added: high-quality video downloads (idea from Prism)
