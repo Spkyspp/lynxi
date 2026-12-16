@@ -12,13 +12,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Spkyspp/lynxi/releases/latest"><b>⬇&nbsp;Download</b></a> ·
-  <a href="#-features">Features</a> ·
-  <a href="#-screenshots">Screenshots</a> ·
-  <a href="#-what-lynxi-connects-to">Privacy&nbsp;details</a> ·
-  <a href="#-keyboard-shortcuts">Shortcuts</a> ·
-  <a href="#-building">Build&nbsp;it&nbsp;yourself</a> ·
-  <a href="https://github.com/Spkyspp/lynxi/issues"><b>🐛&nbsp;Report&nbsp;a&nbsp;bug</b></a>
+  <a href="https://github.com/Spkyspp/lynxi/releases/latest"><b>Download</b></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#what-lynxi-connects-to">Privacy&nbsp;details</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#building">Build&nbsp;it&nbsp;yourself</a> ·
+  <a href="https://github.com/Spkyspp/lynxi/issues"><b>Report&nbsp;a&nbsp;bug</b></a>
 </p>
 
 <p align="center">
@@ -34,29 +34,29 @@ with Opera GX-style customization on top.
 
 Free, open source, no ads, no account, no telemetry.
 
-> **⚠️ Beta** — Lynxi is young: expect a few bugs, and please [report them](https://github.com/Spkyspp/lynxi/issues).
+> **Beta** — Lynxi is young: expect a few bugs, and please [report them](https://github.com/Spkyspp/lynxi/issues).
 
-## ✨ Why Lynxi
+## Why Lynxi
 
 | | |
 |---|---|
-| 🛡️ **Private by default** | ~47,000 ad & tracker domains blocked, third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
-| 🎭 **Hard to fingerprint** | Canvas and audio readouts get invisible per-site noise and your hardware looks like a common PC, so sites can't follow you around. |
-| 🍪 **No more cookie banners** | OneTrust, Didomi, Cookiebot, Axeptio… and generic *Reject all* buttons are clicked for you. |
-| 🗂️ **Containers & profiles** | Personal, Work, Banking… each with its own cookies, so you can be signed in to two accounts of the same site at once. |
-| 🌍 **Tab in another country** | Browse as if you were in the US, the UK, Japan… through the bundled Tor network, with nothing kept when the tab closes. |
-| 🔑 **Passwords built in** | Saves and fills logins, generates strong passwords, checks for leaks (k-anonymity), encrypted with Windows DPAPI. Sync between PCs **without any server**. |
-| ⚡ **Light on your PC** | ~5 MB app, sleeping and discarded tabs, a RAM limiter like Opera GX and a built-in task manager (`Shift+Esc`). |
-| ⬇️ **Accelerated downloads** | Large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit. |
-| 🎨 **Make it yours** | Any accent and background color, wallpapers, fonts, interface sounds, mods (custom CSS), vertical tabs, split view, side panel. |
-| 🧩 **Chrome extensions** | Install Manifest V3 extensions from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader… |
-| 🌐 **Your language** | 11 languages including right-to-left Arabic; follows the Windows display language. |
+| **Private by default** | ~47,000 ad & tracker domains blocked, third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
+| **Hard to fingerprint** | Canvas and audio readouts get invisible per-site noise and your hardware looks like a common PC, so sites can't follow you around. |
+| **No more cookie banners** | OneTrust, Didomi, Cookiebot, Axeptio… and generic *Reject all* buttons are clicked for you. |
+| **Containers & profiles** | Personal, Work, Banking… each with its own cookies, so you can be signed in to two accounts of the same site at once. |
+| **Tab in another country** | Browse as if you were in the US, the UK, Japan… through the bundled Tor network, with nothing kept when the tab closes. |
+| **Passwords built in** | Saves and fills logins, generates strong passwords, checks for leaks (k-anonymity), encrypted with Windows DPAPI. Sync between PCs **without any server**. |
+| **Light on your PC** | ~5 MB app, sleeping and discarded tabs, a RAM limiter like Opera GX and a built-in task manager (`Shift+Esc`). |
+| **Accelerated downloads** | Large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit. |
+| **Make it yours** | Any accent and background color, wallpapers, fonts, interface sounds, mods (custom CSS), vertical tabs, split view, side panel. |
+| **Chrome extensions** | Install Manifest V3 extensions from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader… |
+| **Your language** | 11 languages including right-to-left Arabic; follows the Windows display language. |
 
-## 🥊 Lynxi vs. other browsers
+## Lynxi vs. other browsers
 
 <p align="center"><img src="docs/comparison-en.png" width="820" alt="Lynxi compared with Chrome, Edge, Firefox, Opera GX and Brave"><br><i>Built-in features out of the box, Windows desktop versions, December 2026. <a href="docs/comparison-fr.png">Version française</a>.</i></p>
 
-## ⬇ Download
+## Download
 
 1. Download **Lynxi-Setup.exe** from the **[latest release](https://github.com/Spkyspp/lynxi/releases/latest)**.
 2. Run it. Windows will probably show **"Windows protected your PC"**: click **More info**, then **Run anyway**. This warning appears because the installer isn't signed with a paid code-signing certificate — Lynxi is open source, and every installer is built publicly by [GitHub Actions](https://github.com/Spkyspp/lynxi/actions) from this repository.
@@ -66,12 +66,12 @@ Free, open source, no ads, no account, no telemetry.
 
 To make Lynxi your default browser: Settings → *Make default*, or Windows Settings → Apps → Default apps → Lynxi.
 
-## 🚀 Features
+## Features
 
 Click a category to expand it.
 
 <details>
-<summary><b>🧭 Comfort</b></summary>
+<summary><b>Comfort</b></summary>
 
 - **Chrome-style title bar**: tabs live in the window's title bar, with your own minimize / maximize / close buttons
 - **Tabs**: drag to reorder, middle-click to close, `Ctrl+Shift+T` to reopen, session restore with lazy loading
@@ -108,7 +108,7 @@ Click a category to expand it.
 </details>
 
 <details>
-<summary><b>🛡️ Privacy</b></summary>
+<summary><b>Privacy</b></summary>
 
 - **Ad & tracker blocker**: ~47,000 domains ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT), YouTube video ads skipped, per-site toggle
 - **Strict tracking prevention** (adjustable), **third-party cookies blocked**
@@ -128,7 +128,7 @@ Click a category to expand it.
 </details>
 
 <details>
-<summary><b>⚡ Performance</b></summary>
+<summary><b>Performance</b></summary>
 
 - **Lightweight**: Lynxi itself is ~5 MB because it reuses the WebView2 (Chromium) engine already installed on Windows
 - **Memory saver**: inactive tabs are put to sleep, then fully **discarded** (0 MB) after a while; fewer processes
@@ -139,7 +139,7 @@ Click a category to expand it.
 
 </details>
 
-## 📸 Screenshots
+## Screenshots
 
 <p align="center"><img src="docs/screenshots/new-tab.png" width="820" alt="Lynxi's new tab page"><br><i>The new tab page, with the count of ads and trackers blocked.</i></p>
 
@@ -149,7 +149,7 @@ Click a category to expand it.
 
 <p align="center"><img src="docs/screenshots/task-manager.png" width="720" alt="Task manager"><br><i>The built-in task manager: memory used by each tab and process.</i></p>
 
-## 🔍 What Lynxi connects to
+## What Lynxi connects to
 
 Lynxi has **no telemetry, no analytics and no account**. Besides the sites you visit, it only connects to:
 
@@ -167,7 +167,7 @@ The Microsoft Edge WebView2 engine itself may send diagnostic data to Microsoft 
 
 Your bookmarks, history and passwords stay on your PC (passwords are encrypted with Windows DPAPI). Sync, if you turn it on, only writes an encrypted file to a folder you choose.
 
-## ⌨ Keyboard shortcuts
+## Keyboard shortcuts
 
 <details>
 <summary>Show all shortcuts</summary>
@@ -193,7 +193,7 @@ All shortcuts can be changed in **Settings → Keyboard shortcuts**.
 
 </details>
 
-## 🛠 Building
+## Building
 
 Every push to `main` builds the Windows installer with GitHub Actions
 (**Actions** tab → latest run → **Lynxi-Setup** artifact).
@@ -238,14 +238,14 @@ installer/           NSIS installer script
 
 </details>
 
-## 🌐 Translations
+## Translations
 
 All UI text is written in French in the source and translated at runtime. To add or fix a
 translation, edit `i18n/translations.json`: each French text is followed by its translation in
 every language (`en`, `es`, `de`, `it`, `pt`, `ru`, `zh`, `ja`, `hi`, `ar`). `cargo test` checks
 that no translation is missing.
 
-## 🙏 Credits
+## Credits
 
 Lynxi stands on the shoulders of great open-source projects:
 
@@ -261,7 +261,7 @@ Lynxi stands on the shoulders of great open-source projects:
 
 The full list of notices is in [NOTICE](NOTICE).
 
-## 📄 License
+## License
 
 Lynxi is licensed under the [Apache License 2.0](LICENSE): you can use, modify and redistribute it (including in your own forks and mods), as long as you keep the copyright and [NOTICE](NOTICE) and say which files you changed.
 
