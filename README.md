@@ -90,6 +90,7 @@ Click a category to expand it.
 - **Address bar suggestions**: history, bookmarks and search-engine suggestions
 - **Bookmarks, history, downloads** with progress, cancel, open and show in folder
 - **Accelerated downloads** (ideas from [Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager)): large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit
+- **High-quality video downloads** (idea from Prism): YouTube and [thousands of other sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), choose the quality (up to 4K/8K, 60 fps, HDR) or audio only (MP3). Uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and Deno, downloaded on first use and signature/checksum-verified before every run
 - **Password manager**: saves logins when you sign in, fills them automatically, encrypted with Windows DPAPI; view, edit, import/export CSV
 - **Strong password generator** offered right in sign-up forms (fills the password and its confirmation)
 - **Password checkup**: leaked passwords (via [Have I Been Pwned](https://haveibeenpwned.com/Passwords) with k-anonymity — only the first 5 characters of the SHA-1 hash leave your PC), reused and weak passwords
@@ -249,7 +250,7 @@ that no translation is missing.
 
 Lynxi stands on the shoulders of great open-source projects:
 
-- **[Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager)** (MIT, © Jan Sechovec and Prism contributors): Lynxi's accelerated downloads (multi-connection downloads, pause/resume, speed limit) are inspired by Prism's ideas and reimplemented in Rust in `src/accel.rs`. If you need a full-featured download manager, go check it out!
+- **[Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager)** (MIT, © Jan Sechovec and Prism contributors): Lynxi's accelerated downloads (multi-connection downloads, pause/resume, speed limit) are inspired by Prism's ideas and reimplemented in Rust in `src/accel.rs`, and its video downloader inspired `src/video.rs`. If you need a full-featured download manager, go check it out!
 - **[wry](https://github.com/tauri-apps/wry)** and **[tao](https://github.com/tauri-apps/tao)** (Tauri): the webview and windowing libraries Lynxi is built on.
 - **Microsoft Edge WebView2**: the Chromium engine; `installer/WebView2Loader.dll` is redistributed from the WebView2 SDK.
 - **[Mozilla PDF.js](https://github.com/mozilla/pdf.js)** (Apache-2.0): the PDF viewer, packaged in `assets/pdfjs.zip`.

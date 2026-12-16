@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.14.0]
+
+### Added: high-quality video downloads (idea from Prism)
+- **Download the video of the page you're on**: ⋮ menu → **Download video** (you can also give it a keyboard shortcut in Settings). Works on YouTube and the [thousands of sites supported by yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+- **Pick the quality** from a list: up to 4K/8K, 60 fps and HDR when the video has them, with the codec (AV1, VP9, H.264) and the estimated size of each choice, or **audio only (MP3)**.
+- Picture and sound are downloaded separately in the best quality and joined into a single MP4 file (MKV when the formats don't fit in an MP4).
+- Video downloads appear on the Downloads page with progress and speed, and can be **paused and resumed, even after closing Lynxi**. The speed limit from Settings → Downloads applies to them too.
+
+### Security and privacy
+- Lynxi uses three free programs for this: [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), [FFmpeg](https://ffmpeg.org) (gyan.dev "essentials" build, GPL) and [Deno](https://deno.com) (MIT, the sandboxed JavaScript engine yt-dlp needs for YouTube). They are **not** included in the installer: they are downloaded only the first time you use the feature, after you say yes (about 185 MB), from their authors' official GitHub pages.
+- **Every program is checked before it runs**:
+  - yt-dlp: the list of checksums of each release must carry a valid **signature from the yt-dlp developers' OpenPGP key** (built into Lynxi), and the program must match the signed SHA-256 checksum. New versions (YouTube changes often) are picked up at most once a day, and only with a good signature.
+  - FFmpeg and Deno: exact version pinned in Lynxi with its SHA-256 checksum (updated together with Lynxi).
+  - At the first use in each session, the installed programs are checked again; a modified program is deleted and never started.
+- yt-dlp runs without any configuration file, plugin or self-update, uses only Lynxi's own Deno, never receives your cookies or passwords, and only gets web addresses (http/https) of the tab you're on.
+- yt-dlp and everything it starts run in a Windows job object: cancelling a download or closing Lynxi stops them all.
+- Not available in "other country" (Tor) tabs, because yt-dlp would not go through Tor. From a private tab, the download is not kept in the Downloads list after closing.
+- Downloaded videos keep Windows' "from the Internet" mark.
+
+Thanks to the [Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager) project (MIT license), whose video downloader inspired this feature.
+
 ## [0.13.1]
 
 ### Security and privacy (new audit)

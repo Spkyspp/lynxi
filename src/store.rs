@@ -366,6 +366,13 @@ pub struct Download {
     /// Téléchargé depuis un onglet « autre pays » (Tor) : ne doit jamais être relancé hors de Tor.
     #[serde(default, skip_serializing)]
     pub tor: bool,
+    /// Vidéo téléchargée par yt-dlp (voir video.rs) : formats choisis ; vide pour un fichier ordinaire.
+    /// Pendant le téléchargement, `path` est le dossier de destination.
+    #[serde(default)]
+    pub video: String,
+    /// Vidéo : son seul (MP3).
+    #[serde(default)]
+    pub video_audio: bool,
 }
 
 pub struct Store {
@@ -443,7 +450,8 @@ impl Store {
             d.speed = 0;
             d.connections = 0;
             if d.state == "progress" || d.state == "paused" {
-                d.state = if d.accel && crate::accel::has_resume(&d.path) { "paused" } else { "failed" }.into();
+                let resumable = (d.accel && crate::accel::has_resume(&d.path)) || !d.video.is_empty();
+                d.state = if resumable { "paused" } else { "failed" }.into();
             }
         }
         let next_download = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
@@ -802,6 +810,8 @@ impl Store {
                 error: String::new(),
                 private: private || tor,
                 tor,
+                video: String::new(),
+                video_audio: false,
             },
         );
         self.downloads.truncate(MAX_DOWNLOADS);
@@ -839,6 +849,16 @@ impl Store {
             d.speed = 0;
             d.connections = 0;
             d.error.clear();
+        }
+        self.save_downloads();
+    }
+
+    /// Marque un téléchargement comme vidéo (yt-dlp) : formats choisis, son seul ?
+    pub fn set_download_video(&mut self, id: u32, format: String, audio: bool, file: String) {
+        if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
+            d.video = format;
+            d.video_audio = audio;
+            d.file = file;
         }
         self.save_downloads();
     }

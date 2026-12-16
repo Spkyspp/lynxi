@@ -9,4 +9,10 @@ This product includes software developed by third parties:
 - Tor, The Tor Project (BSD-3-Clause), shipped with the Windows installer
 - Microsoft WebView2Loader.dll, redistributed from the Microsoft WebView2 SDK
 - Ideas from Prism Download Manager (MIT, Copyright (c) 2026 Jan Sechovec and Prism contributors),
-  reimplemented in src/accel.rs: https://github.com/FortoGraphy/prism-download-manager
+  reimplemented in src/accel.rs and src/video.rs: https://github.com/FortoGraphy/prism-download-manager
+
+Programs downloaded on demand (not shipped with Lynxi, only when the user turns on video
+downloads, from their official releases, checksum-verified, run as separate processes):
+- yt-dlp (Unlicense): https://github.com/yt-dlp/yt-dlp
+- FFmpeg, gyan.dev "essentials" build (GPL-3.0): https://ffmpeg.org, https://www.gyan.dev/ffmpeg/builds/
+- Deno (MIT): https://github.com/denoland/deno

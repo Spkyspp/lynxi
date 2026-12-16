@@ -22,6 +22,7 @@ mod sync;
 mod theme;
 mod tor;
 mod update;
+mod video;
 #[cfg(windows)]
 mod win;
 
@@ -288,13 +289,13 @@ const PW_JS: &str = r##"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newwindow", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner", "tasks", "translate", "readlater", "readinglist", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner", "tasks", "translate", "readlater", "readinglist", "videodl", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Commandes de PAGE_KEYS qui ouvrent quelque chose (onglet, fenêtre, boîte de dialogue) : limitées en nombre.
 const HEAVY_KEYS: &[&str] = &[
     "new", "newwindow", "newprivate", "reopen", "print", "devtools", "screenshot", "history", "downloads", "bookmarks",
-    "tasks", "translate", "readlater", "readinglist", "fullscreen", "tabsearch", "star", "reader",
+    "tasks", "translate", "readlater", "readinglist", "fullscreen", "tabsearch", "star", "reader", "videodl",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -342,6 +343,7 @@ pub enum UserEvent {
     UpdateReady(Result<std::path::PathBuf, String>),      // installateur de la mise à jour téléchargé et vérifié
     #[allow(dead_code)]
     AccelProbe(u32, Option<accel::Request>), // le serveur accepte (ou non) plusieurs connexions pour ce téléchargement
+    Video(u32, video::Msg),      // téléchargement de vidéo : (onglet d'où vient la demande, nouvelle)
 }
 
 /// Fenêtre à créer (traité dans la boucle d'événements, qui seule peut créer des fenêtres).
@@ -441,6 +443,7 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("reader", "Mode lecture", "F9"),
     ("translate", "Traduire la page", ""),
     ("pip", "Image dans l'image", "Ctrl+Maj+P"),
+    ("videodl", "Télécharger la vidéo", ""),
     ("screenshot", "Capture d'écran", "Ctrl+Maj+S"),
     ("fullscreen", "Plein écran", "F11"),
     ("zoomin", "Zoom avant", "Ctrl++"),
@@ -776,6 +779,8 @@ struct App {
     ram_check: bool,
     /// Mise à jour proposée (en attente d'un clic sur « Mettre à jour »).
     pending_update: Option<update::Update>,
+    /// Vidéo dont on propose les qualités : (onglet, description, onglet privé ?).
+    video_pick: Option<(u32, video::Info, bool)>,
     /// Rapport du plantage de la dernière fois, à proposer de signaler.
     crash_report: Option<String>,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
@@ -1158,6 +1163,7 @@ fn main() -> wry::Result<()> {
     let _ = std::fs::create_dir_all(dir.join("profil"));
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
     accel::set_limit(store.lock().unwrap().settings.dl_limit_kb as u64 * 1024);
+    video::init(base_dir().join("tools"));
     let vault = Arc::new(Mutex::new(Vault::open(dir.join("profil"))));
 
     // « Effacer à la fermeture » : cookies, cache et données des sites sont supprimés au démarrage suivant.
@@ -1245,6 +1251,7 @@ fn main() -> wry::Result<()> {
         sweep_origins: std::collections::HashSet::new(),
         ram_check: false,
         pending_update: None,
+        video_pick: None,
         crash_report,
         strip: None,
         panel_views: std::collections::HashMap::new(),
@@ -1411,6 +1418,7 @@ fn main() -> wry::Result<()> {
         if exit {
             // Téléchargements accélérés : mis en pause, ils reprendront au prochain démarrage.
             accel::pause_all();
+            video::pause_all();
             app.tor = None; // arrête Tor
             app.save_session();
             let mut st = app.store.lock().unwrap();
@@ -3279,6 +3287,9 @@ impl App {
                     let _ = v.evaluate_script("window.__rfPip && window.__rfPip()");
                 }
             }
+            "videodl" => self.video_start(),
+            "videoinstall" => self.video_install(arg.parse().unwrap_or(0)),
+            "videopick" => self.video_choose(arg.parse().unwrap_or(usize::MAX)),
             "pipnone" => {
                 let text = self.tr("Aucune vidéo dans cette page.", &[]);
                 self.show_info(text, vec![], Some(4));
@@ -3439,7 +3450,7 @@ impl App {
         let tab = match &ev {
             E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
             | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
-            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) => Some(*id),
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) => Some(*id),
             _ => None,
         };
         if let Some(id) = tab {
@@ -4045,6 +4056,7 @@ impl App {
                 #[cfg(not(windows))]
                 let _ = (id, req);
             }
+            UserEvent::Video(tab, msg) => self.video_event(tab, msg),
             UserEvent::RiskyDownload(_tab, rid, file, host) => {
                 let text = self.tr("{0} est un programme qui peut modifier ton PC (envoyé par {1}). Le garder seulement si tu fais confiance à ce site.", &[&file, &host]);
                 let buttons = vec![
@@ -4642,6 +4654,186 @@ impl App {
     }
 
     /// Actions demandées par la page des téléchargements.
+    /// « Télécharger la vidéo » (menu ⋮) : qualités proposées pour la vidéo de l'onglet actif.
+    fn video_start(&mut self) {
+        let Some(t) = self.current() else { return };
+        let (tab, url, tor) = (t.id, t.url.clone(), t.country.is_some());
+        if tor {
+            let text = self.tr("Le téléchargement de vidéos n'est pas disponible dans les onglets « autre pays » : il ne passerait pas par Tor.", &[]);
+            self.show_info(text, vec![], Some(8));
+            return;
+        }
+        if !video::allowed_url(&url) || internal_page(&url).is_some() {
+            let text = self.tr("Ouvre la page d'une vidéo (YouTube, par exemple), puis choisis « Télécharger la vidéo ».", &[]);
+            self.show_info(text, vec![], Some(6));
+            return;
+        }
+        if !video::installed() {
+            let mb = video::FIRST_DOWNLOAD_MB.to_string();
+            let text = self.tr("Pour télécharger des vidéos, Lynxi utilise yt-dlp, FFmpeg et Deno, des programmes libres. Ils sont téléchargés une seule fois (environ {0} Mo) depuis leurs pages officielles, et vérifiés avant chaque utilisation.", &[&mb]);
+            let buttons = vec![
+                (self.tr("Installer", &[]), format!("videoinstall:{tab}"), true),
+                (self.tr("Plus tard", &[]), "infoclose".to_string(), false),
+            ];
+            self.show_info(text, buttons, None);
+            return;
+        }
+        self.video_probe(tab, url);
+    }
+
+    /// Taille lisible : « 350 Mo », « 1,2 Go ».
+    fn human_size(&self, b: u64) -> String {
+        let mb = b as f64 / 1_048_576.0;
+        let (v, unit) = if mb >= 1024.0 { (mb / 1024.0, "Go") } else { (mb, "Mo") };
+        let mut n = if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
+        if self.lang == "fr" || self.lang == "de" || self.lang == "es" || self.lang == "it" || self.lang == "pt" || self.lang == "ru" {
+            n = n.replace('.', ",");
+        }
+        format!("{n} {}", self.tr(unit, &[]))
+    }
+
+    fn video_probe(&mut self, tab: u32, url: String) {
+        let text = self.tr("Recherche des qualités disponibles…", &[]);
+        self.show_info(text, vec![], None);
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            let msg = match video::probe(&url) {
+                Ok(info) => video::Msg::Choices(info),
+                Err(e) => video::Msg::Failed(e),
+            };
+            let _ = p.send_event(UserEvent::Video(tab, msg));
+        });
+    }
+
+    /// Installe yt-dlp, FFmpeg et Deno (après accord), puis reprend la demande de l'onglet `tab`.
+    fn video_install(&mut self, tab: u32) {
+        let text = self.tr("Installation des outils vidéo… {0} %", &["0"]);
+        self.show_info(text, vec![], None);
+        let p = self.proxy.clone();
+        std::thread::spawn(move || {
+            // Tailles approximatives des trois téléchargements (yt-dlp, FFmpeg, Deno) pour un seul pourcentage.
+            const MB: u64 = 1 << 20;
+            let (offsets, total) = ([0, 18 * MB, 132 * MB], 176 * MB);
+            let last = std::sync::atomic::AtomicU8::new(0);
+            let res = video::install(&|step, got, _| {
+                let done = offsets[(step.clamp(1, 3) - 1) as usize] + got;
+                let pct = (done * 100 / total).min(99) as u8;
+                if pct > last.swap(pct, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = p.send_event(UserEvent::Video(tab, video::Msg::Installing(pct)));
+                }
+            });
+            let msg = match res {
+                Ok(()) => video::Msg::Installed,
+                Err(e) => video::Msg::InstallFailed(e),
+            };
+            let _ = p.send_event(UserEvent::Video(tab, msg));
+        });
+    }
+
+    fn video_event(&mut self, tab: u32, msg: video::Msg) {
+        match msg {
+            video::Msg::Installing(pct) => {
+                let text = self.tr("Installation des outils vidéo… {0} %", &[&pct.to_string()]);
+                self.show_info(text, vec![], None);
+            }
+            video::Msg::Installed => {
+                // On continue avec la page de l'onglet d'où vient la demande, s'il est encore là.
+                match self.tab(tab).map(|t| t.url.clone()).filter(|u| video::allowed_url(u)) {
+                    Some(url) => self.video_probe(tab, url),
+                    None => self.close_info(),
+                }
+            }
+            video::Msg::InstallFailed(e) => {
+                let text = self.tr("L'installation des outils vidéo a échoué : {0}", &[&e]);
+                self.show_info(text, vec![], Some(12));
+            }
+            video::Msg::Failed(e) => {
+                let text = match e.as_str() {
+                    "playlist" => self.tr("Cette page est une liste de lecture : ouvre une des vidéos, puis réessaie.", &[]),
+                    "drm" => self.tr("Cette vidéo est protégée contre la copie (DRM) : elle ne peut pas être téléchargée.", &[]),
+                    "live" => self.tr("Un direct ne peut pas être téléchargé pendant qu'il est en cours.", &[]),
+                    "nothing" | "unsupported" => self.tr("Aucune vidéo téléchargeable sur cette page.", &[]),
+                    "tools" => self.tr("Les outils vidéo ont été modifiés ou abîmés : choisis à nouveau « Télécharger la vidéo » pour les réinstaller.", &[]),
+                    _ => self.tr("Impossible de lire la vidéo : {0}", &[&e]),
+                };
+                self.show_info(text, vec![], Some(10));
+            }
+            video::Msg::Choices(info) => {
+                self.close_info();
+                // L'utilisateur a changé d'onglet entre-temps : on ne propose rien sur un autre onglet.
+                if tab != self.active {
+                    return;
+                }
+                let private = self.tab(tab).map(|t| t.private).unwrap_or(true);
+                let mut items = vec![json!({ "label": info.title.clone(), "cmd": "popupclose" }), json!({ "sep": true })];
+                for (i, c) in info.choices.iter().enumerate() {
+                    let label = if c.audio {
+                        self.tr("Son seul (MP3)", &[])
+                    } else if c.height == 0 {
+                        self.tr("Meilleure qualité", &[])
+                    } else if c.codec.is_empty() {
+                        c.label.clone()
+                    } else {
+                        format!("{} · {}", c.label, c.codec)
+                    };
+                    let size = if c.size > 0 { format!("~{}", self.human_size(c.size)) } else { String::new() };
+                    items.push(json!({ "label": label, "sc": size, "cmd": format!("videopick:{i}") }));
+                }
+                self.video_pick = Some((tab, info, private));
+                let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+                let (x, y) = (self.menu_x(size.width), TABS_H + NAV_H - 4.0);
+                self.open_ctx("video", json!(items), x, y);
+            }
+        }
+    }
+
+    /// Qualité choisie dans la liste : le téléchargement commence (page Téléchargements).
+    fn video_choose(&mut self, n: usize) {
+        let Some((_tab, info, private)) = self.video_pick.take() else { return };
+        let Some(c) = info.choices.get(n).cloned() else { return };
+        let dir = video::downloads_dir();
+        let id = {
+            let mut st = self.store.lock().unwrap();
+            let id = st.start_download(info.url.clone(), dir.display().to_string(), c.size as i64, private, false);
+            st.set_download_video(id, c.format.clone(), c.audio, video::file_name(&info.title, c.audio));
+            id
+        };
+        let limit = self.store.lock().unwrap().settings.dl_limit_kb as u64 * 1024;
+        let req = video::Request { id, url: info.url.clone(), dir, format: c.format, audio: c.audio, size: c.size, limit };
+        video::start(req, self.video_notify());
+        let text = self.tr("Téléchargement de « {0} » commencé.", &[&info.title]);
+        let buttons = vec![(self.tr("Téléchargements", &[]), "downloads".to_string(), false)];
+        self.show_info(text, buttons, Some(6));
+        self.refresh_downloads_pages();
+        self.sync();
+    }
+
+    /// Reprend (ou relance) un téléchargement de vidéo : yt-dlp repart des morceaux déjà reçus.
+    fn resume_video(&self, dl: &store::Download) {
+        let limit = self.store.lock().unwrap().settings.dl_limit_kb as u64 * 1024;
+        self.store.lock().unwrap().set_download_paused(dl.id, false);
+        let req = video::Request {
+            id: dl.id,
+            url: dl.url.clone(),
+            dir: std::path::PathBuf::from(&dl.path),
+            format: dl.video.clone(),
+            audio: dl.video_audio,
+            size: dl.total.max(0) as u64,
+            limit,
+        };
+        video::start(req, self.video_notify());
+    }
+
+    /// Comme pour les téléchargements accélérés, avec des messages d'erreur traduits.
+    fn video_notify(&self) -> accel::Notify {
+        let inner = accel_notify(self.store.clone(), self.proxy.clone());
+        let tools = self.tr("Les outils vidéo ont été modifiés ou abîmés : choisis à nouveau « Télécharger la vidéo » pour les réinstaller.", &[]);
+        Arc::new(move |id, u| match u {
+            accel::Update::Failed(e) if e == "tools" => inner(id, accel::Update::Failed(tools.clone())),
+            u => inner(id, u),
+        })
+    }
+
     /// Reprend un téléchargement accéléré en pause (pendant cette session avec ses cookies,
     /// sinon depuis l'état enregistré à côté du fichier).
     fn resume_accel(&self, dl: &store::Download) {
@@ -4827,6 +5019,27 @@ impl App {
         match cmd {
             "open" => open_path(&dl.path, false),
             "show" => open_path(&dl.path, true),
+            "cancel" if !dl.video.is_empty() => {
+                let dir = std::path::PathBuf::from(&dl.path);
+                if !video::cancel(id) {
+                    video::discard(&dir, id);
+                    self.store.lock().unwrap().finish_download(id, "canceled", None);
+                }
+                self.refresh_downloads_pages();
+                self.sync();
+            }
+            "pause" | "resume" | "retry" | "restart" if !dl.video.is_empty() => {
+                if cmd == "pause" {
+                    video::pause(id);
+                } else if !video::is_running(id) && dl.state != "done" {
+                    if cmd == "restart" {
+                        video::discard(std::path::Path::new(&dl.path), id);
+                    }
+                    self.resume_video(&dl);
+                }
+                self.refresh_downloads_pages();
+                self.sync();
+            }
             "cancel" => {
                 let finished = if accel::cancel(id) {
                     false // le moteur s'arrête et efface son fichier en cours

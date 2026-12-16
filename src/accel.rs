@@ -646,7 +646,7 @@ fn free_name(path: &str) -> String {
 /// Marque « venant d'Internet » (Mark of the Web), comme le fait le navigateur : Windows et
 /// Office se méfient alors du fichier (SmartScreen, mode protégé).
 #[cfg(windows)]
-fn mark_of_the_web(path: &str, referrer: &str, url: &str) {
+pub fn mark_of_the_web(path: &str, referrer: &str, url: &str) {
     let clean = |u: &str| if u.starts_with("http") { u.replace(['\r', '\n'], "") } else { String::new() };
     let mut s = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
     let (r, h) = (clean(referrer), clean(url));

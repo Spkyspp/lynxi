@@ -375,7 +375,7 @@ async function downloads() {
       } else {
         st = d.state === "canceled" ? T("Annulé") : d.error ? T("Échec du téléchargement : {0}", d.error) : T("Échec du téléchargement");
         acts = `<button data-cmd="retry" data-id="${d.id}">Réessayer</button>`;
-        if (d.accel && d.state === "failed") acts += `<button data-cmd="restart" data-id="${d.id}">${esc(T("Recommencer"))}</button>`;
+        if ((d.accel || d.video) && d.state === "failed") acts += `<button data-cmd="restart" data-id="${d.id}">${esc(T("Recommencer"))}</button>`;
       }
       return `<div class="dl ${d.state === "done" || d.state === "progress" || d.state === "paused" ? "" : "failed"}">
         <div class="fi">${esc(ext)}</div>
