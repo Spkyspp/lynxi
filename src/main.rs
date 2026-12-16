@@ -5088,7 +5088,7 @@ mod tests {
 
     #[test]
     fn stockage() {
-        let dir = std::env::temp_dir().join(format!("lynxi-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lynxi-test-stockage-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let mut s = Store::open(dir.clone());
         assert!(s.toggle_bookmark("https://a.fr", "A", ""));
