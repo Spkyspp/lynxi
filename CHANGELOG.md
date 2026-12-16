@@ -2,21 +2,21 @@
 
 ## [0.13.0]
 
-### Nouveautés : gestionnaire de téléchargements accéléré (idées de Prism)
-- **Téléchargements jusqu'à plusieurs fois plus rapides** : les gros fichiers (4 Mo et plus) sont découpés en morceaux téléchargés en même temps par plusieurs connexions (8 par défaut, jusqu'à 16). Quand une connexion a fini, elle aide la plus lente en prenant la moitié de son morceau, pour que toutes travaillent jusqu'au dernier octet.
-- **Pause et reprise** pour tous les téléchargements, et même **après avoir fermé Lynxi** pour les téléchargements accélérés : ils reprennent là où ils s'étaient arrêtés. Lynxi vérifie que le fichier n'a pas changé sur le serveur avant de reprendre.
-- Une coupure de connexion ne fait plus échouer le téléchargement : Lynxi réessaie tout seul, et un téléchargement normal interrompu passe « en pause » au lieu d'échouer.
-- La page Téléchargements affiche la **vitesse**, le **temps restant** et le **nombre de connexions**, avec les boutons Pause, Reprendre et Recommencer.
-- Nouveaux réglages dans Paramètres → Téléchargements : activer ou non l'accélération, nombre de connexions (2, 4, 8 ou 16) et **limite de vitesse**.
-- Si un serveur refuse les connexions en plus, Lynxi en garde moins au lieu d'échouer ; s'il n'accepte pas le découpage, le téléchargement normal continue comme avant.
+### Added: accelerated download manager (ideas from Prism)
+- **Much faster downloads**: large files (4 MB and up) are split into pieces downloaded at the same time over several connections (8 by default, up to 16). When a connection finishes, it helps the slowest one by taking half of its remaining piece, so every connection keeps working until the last byte.
+- **Pause and resume** for all downloads, and accelerated downloads even resume **after closing Lynxi**, right where they stopped. Lynxi checks that the file hasn't changed on the server before resuming.
+- A dropped connection no longer makes a download fail: Lynxi retries on its own, and an interrupted regular download is shown as "paused" instead of "failed".
+- The Downloads page shows the **speed**, **time left** and **number of connections**, with Pause, Resume and Start over buttons.
+- New settings in Settings → Downloads: turn acceleration on or off, number of connections (2, 4, 8 or 16) and a **speed limit**.
+- If a server refuses extra connections, Lynxi uses fewer instead of failing; if it doesn't support split downloads, the regular download continues as before.
 
-### Sécurité et vie privée
-- Les programmes (.exe, .msi, scripts…) restent en attente de « Garder » ou « Supprimer » avant tout téléchargement, accéléré ou non.
-- Les onglets « autre pays » (Tor) et les onglets privés n'utilisent jamais le téléchargement accéléré : tout continue de passer par Tor, et rien n'est gardé sur le disque pour une reprise.
-- Les cookies du site ne sont envoyés qu'à ce site (jamais à un autre site vers lequel le téléchargement redirige), ne sont jamais écrits sur le disque, et une redirection de https vers http est refusée.
-- Les fichiers téléchargés gardent la marque « venant d'Internet » de Windows (SmartScreen, mode protégé d'Office).
+### Security and privacy
+- Programs (.exe, .msi, scripts…) still wait for "Keep" or "Delete" before downloading, accelerated or not.
+- "Other country" (Tor) tabs and private tabs never use accelerated downloads: everything still goes through Tor, and nothing is kept on disk for resuming.
+- Site cookies are only sent to that site (never to another site the download redirects to), are never written to disk, and a redirect from https to http is refused.
+- Downloaded files keep Windows' "from the Internet" mark (SmartScreen, Office Protected View).
 
-Merci au projet [Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager) (licence MIT) dont les idées ont été réécrites pour Lynxi.
+Thanks to the [Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager) project (MIT license), whose ideas were rewritten for Lynxi.
 
 ## [0.12.1]
 
