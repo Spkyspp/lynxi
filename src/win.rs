@@ -65,7 +65,13 @@ pub fn answer_risky(id: u64, keep: bool) {
 /// La réponse revient par `UserEvent::AccelProbe`, puis `accel_decide`.
 unsafe fn begin_accel(args: ICoreWebView2DownloadStartingEventArgs, deferral: ICoreWebView2Deferral, ctx: AccelCtx) {
     PENDING.with(|p| p.borrow_mut().insert(ctx.id, (args, deferral, ctx.taken.clone())));
-    let referrer = pwstr(|p| ctx.sender.Source(p));
+    // Page d'origine : jamais une page interne de Lynxi (elle ne doit pas être révélée aux sites).
+    let page = pwstr(|p| ctx.sender.Source(p));
+    let page = if crate::pages::internal_page(&page).is_some() { String::new() } else { page };
+    // Cookies « SameSite=Strict » : seulement si le téléchargement part d'une page du même site,
+    // comme le ferait le navigateur (sinon un site pourrait déclencher une requête « authentifiée »).
+    let same_origin_page = crate::accel::same_origin(&page, &ctx.url);
+    let secure_url = ctx.url.starts_with("https://");
     let ua = ctx
         .sender
         .Settings()
@@ -77,12 +83,14 @@ unsafe fn begin_accel(args: ICoreWebView2DownloadStartingEventArgs, deferral: IC
     let uri = windows_core::HSTRING::from(ctx.url.as_str());
     let probe = move |cookies: String| {
         let AccelCtx { id, url, path, total, connections, proxy, .. } = ctx.clone();
-        let (referrer, ua) = (referrer.clone(), ua.clone());
+        let (page, ua) = (page.clone(), ua.clone());
         std::thread::spawn(move || {
-            let req = crate::accel::probe(&url, &cookies, &referrer, &ua, total).ok().map(|p| crate::accel::Request {
+            let req = crate::accel::probe(&url, &cookies, &page, &ua, total).ok().map(|p| crate::accel::Request {
                 id,
                 path,
-                referrer,
+                // Seulement ce que le navigateur enverrait à l'adresse finale (jamais l'adresse
+                // complète de la page à un autre site) : c'est aussi ce qui est écrit sur le disque.
+                referrer: crate::accel::referer_for(&page, &p.url),
                 user_agent: ua,
                 cookies: if p.same_host { cookies } else { String::new() },
                 connections,
@@ -106,9 +114,18 @@ unsafe fn begin_accel(args: ICoreWebView2DownloadStartingEventArgs, deferral: IC
                 for i in 0..n {
                     let c = list.GetValueAtIndex(i)?;
                     let (name, value) = (pwstr(|p| c.Name(p)), pwstr(|p| c.Value(p)));
-                    if !name.is_empty() {
-                        parts.push(format!("{name}={value}"));
+                    let mut same_site = COREWEBVIEW2_COOKIE_SAME_SITE_KIND::default();
+                    let strict = c.SameSite(&mut same_site).is_err() || same_site == COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT;
+                    let mut secure = BOOL::default();
+                    let secure = c.IsSecure(&mut secure).is_err() || secure.as_bool();
+                    if (strict && !same_origin_page) || (secure && !secure_url) {
+                        continue;
                     }
+                    // Un nom ou une valeur avec retour à la ligne ou « ; » casserait l'en-tête Cookie.
+                    if name.is_empty() || format!("{name}{value}").contains(['\r', '\n', ';']) {
+                        continue;
+                    }
+                    parts.push(format!("{name}={value}"));
                 }
             }
             probe2(parts.join("; "));
@@ -439,7 +456,7 @@ pub fn setup(
                 // Cache la fenêtre de téléchargement d'Edge : Lynxi affiche la sienne.
                 args.SetHandled(true)?;
 
-                let id = store.lock().unwrap().start_download(url.clone(), path.clone(), total, private);
+                let id = store.lock().unwrap().start_download(url.clone(), path.clone(), total, private, tor);
                 OPERATIONS.with(|ops| ops.borrow_mut().insert(id, op.clone()));
                 let _ = proxy.send_event(UserEvent::Downloads);
                 // Vrai quand Lynxi a repris le téléchargement avec son moteur accéléré : WebView2

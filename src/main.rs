@@ -165,12 +165,22 @@ fn pw_js(lang: &str, enabled: bool) -> String {
     } else {
         serde_json::Value::Null
     };
-    PW_JS.replace("__PWLABELS__", &labels.to_string())
+    PW_JS.replace("__PWLABELS__", &labels.to_string()).replace("__PWKEY__", pw_key())
+}
+
+/// Secret connu seulement du script des mots de passe (gardé dans sa fermeture, jamais dans la
+/// page) : un script de la page ne peut pas demander le remplissage à la place de l'utilisateur.
+fn pw_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(random_token)
 }
 
 const PW_JS: &str = r##"(() => {
   if (window.top !== window || window.__rfPw || !location.protocol.startsWith("http")) return; window.__rfPw = 1;
-  const send = (m) => window.ipc.postMessage(m);
+  // Lu avant les scripts de la page : elle ne peut pas le remplacer pour lire ce qui est envoyé.
+  const post = window.ipc && window.ipc.postMessage ? window.ipc.postMessage.bind(window.ipc) : null;
+  const send = (m) => (post ? post(m) : window.ipc.postMessage(m));
+  const KEY = "__PWKEY__";
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const pwFields = () => [...document.querySelectorAll('input[type="password"]')].filter(visible);
   const userFor = (pw) => {
@@ -193,8 +203,17 @@ const PW_JS: &str = r##"(() => {
     if (uf && u && !uf.value) setValue(uf, u);
     setValue(pw, p);
   }, writable: false, configurable: false });
-  let asked = false, timer = null, lastSent = "";
-  const check = () => { if (!asked && pwFields().length) { asked = true; send("pw:ask"); } };
+  // Remplissage seulement après un vrai geste de l'utilisateur (clic ou clavier) sur le champ
+  // du mot de passe ou de l'identifiant : un script de la page (traqueur, pub, faille du site) ne
+  // peut ni le déclencher ni récupérer un mot de passe rempli tout seul au chargement.
+  let asked = false, lastSent = "";
+  const onGesture = (e) => {
+    if (asked || !e.isTrusted || !(e.target instanceof HTMLInputElement)) return;
+    const pws = pwFields();
+    if (pws.some((p) => p === e.target || userFor(p) === e.target)) { asked = true; send("pw:ask:" + KEY); }
+  };
+  document.addEventListener("pointerdown", onGesture, true);
+  document.addEventListener("keyup", onGesture, true);
   const capture = (pw) => {
     if (!pw || !pw.value) return;
     const uf = userFor(pw);
@@ -207,9 +226,6 @@ const PW_JS: &str = r##"(() => {
     if (b && pwFields().some(p => p.value)) capture(pwFields().find(p => p.value));
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.type === "password") capture(e.target); }, true);
-  new MutationObserver(() => { if (!asked && !timer) timer = setTimeout(() => { timer = null; check(); }, 400); })
-    .observe(document.documentElement, { childList: true, subtree: true });
-  if (document.readyState === "loading") addEventListener("DOMContentLoaded", check); else check();
 
   // ----- Mot de passe sécurisé suggéré quand on crée un compte (ou change de mot de passe). -----
   const L = __PWLABELS__;
@@ -1812,7 +1828,7 @@ impl App {
                         let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "fichier".into());
                         *path = dl.join(name);
                     }
-                    let id = s1.lock().unwrap().start_download(url.clone(), path.display().to_string(), 0, private);
+                    let id = s1.lock().unwrap().start_download(url.clone(), path.display().to_string(), 0, private, tor_port.is_some());
                     ids.lock().unwrap().insert(url, id);
                     let _ = px.send_event(UserEvent::Downloads);
                     true
@@ -2238,7 +2254,10 @@ impl App {
         if !enabled {
             return;
         }
-        if msg == "ask" {
+        if let Some(key) = msg.strip_prefix("ask:") {
+            if key != pw_key() {
+                return;
+            }
             // Jamais de remplissage automatique sur une page non chiffrée (http://) : n'importe qui sur
             // le réseau (Wi-Fi public…) pourrait modifier la page et récupérer le mot de passe.
             let host = adblock::host_of(&origin);
@@ -4859,9 +4878,22 @@ impl App {
                         self.store.lock().unwrap().finish_download(id, "canceled", None);
                     }
                 }
-                // Relancer l'adresse démarre un nouveau téléchargement sans quitter la page.
-                if let Some(t) = self.current() {
+                // Seulement une adresse web (jamais data:, file:, blob:… chargée comme une page).
+                if !dl.url.starts_with("https://") && !dl.url.starts_with("http://") {
+                    return;
+                }
+                // Relancer l'adresse démarre un nouveau téléchargement sans quitter la page, mais
+                // jamais en dehors du mode d'où il vient : un téléchargement d'un onglet « autre pays »
+                // ne repart que par Tor, celui d'un onglet privé seulement en privé.
+                let Some(t) = self.current() else { return };
+                let same_mode = if dl.tor { t.country.is_some() } else { !dl.private || t.private };
+                if same_mode {
                     if let Some(v) = &t.view { let _ = v.load_url(&dl.url); }
+                } else if dl.private && !dl.tor {
+                    self.open_tab(Some(dl.url.clone()), true, Some(self.active));
+                } else {
+                    let text = self.tr("Ce téléchargement venait d'un onglet « autre pays » : relance-le depuis un onglet de ce type.", &[]);
+                    self.show_info(text, vec![], Some(8));
                 }
             }
             _ => {}
@@ -4957,17 +4989,19 @@ fn base_dir() -> std::path::PathBuf {
     dir
 }
 
-/// Jeton aléatoire qui protège les pages internes.
+/// Jeton aléatoire qui protège les pages internes (128 bits du générateur du système).
 fn random_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    (0..2)
-        .map(|i| {
-            let mut h = RandomState::new().build_hasher();
-            h.write_u64(i ^ store::now() ^ std::process::id() as u64);
-            format!("{:016x}", h.finish())
-        })
-        .collect()
+    let mut b = [0u8; 16];
+    if getrandom::getrandom(&mut b).is_err() {
+        // Secours très improbable : clés aléatoires de la table de hachage, différentes à chaque fois.
+        use std::hash::{BuildHasher, Hasher};
+        for (i, c) in b.chunks_mut(8).enumerate() {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(i as u64 ^ store::now() ^ std::process::id() as u64);
+            c.copy_from_slice(&h.finish().to_le_bytes());
+        }
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// Comme dans Firefox : une adresse est ouverte, tout le reste est recherché.
@@ -5095,7 +5129,7 @@ mod tests {
         s.add_visit("https://a.fr", "A");
         s.add_visit("https://b.fr", "");
         s.set_visit_title("https://b.fr", "B");
-        let id = s.start_download("https://a.fr/f.zip".into(), "/tmp/f.zip".into(), 100, false);
+        let id = s.start_download("https://a.fr/f.zip".into(), "/tmp/f.zip".into(), 100, false, false);
         s.download_progress(id, 50, 100);
         assert_eq!(s.download_summary(), (1, 0.5));
         s.finish_download(id, "done", None);

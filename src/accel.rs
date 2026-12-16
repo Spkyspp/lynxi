@@ -211,7 +211,8 @@ pub fn request_from_disk(id: u32, path: &str, connections: usize) -> Option<Requ
     Some(Request {
         id,
         path: path.to_string(),
-        referrer: r.referrer,
+        // Fichiers d'état des anciennes versions : l'adresse complète de la page y était écrite.
+        referrer: referer_for(&r.referrer, &r.url),
         user_agent: if r.user_agent.is_empty() { "Mozilla/5.0 (Windows NT 10.0; Win64; x64)".into() } else { r.user_agent },
         cookies: String::new(),
         connections,
@@ -264,6 +265,41 @@ fn host_of(url: &str) -> String {
     host.to_ascii_lowercase()
 }
 
+/// « https://exemple.fr:8443 » : schéma et hôte (avec port), en minuscules.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, _) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let host = host_of(url);
+    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
+/// Même origine (schéma, hôte et port identiques).
+pub fn same_origin(a: &str, b: &str) -> bool {
+    matches!((origin_of(a), origin_of(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// En-tête Referer qu'enverrait le navigateur (règle « strict-origin-when-cross-origin ») :
+/// l'adresse complète pour la même origine, seulement l'origine pour un autre site, et rien
+/// du tout de https vers http (ni identifiants, ni fragment).
+pub fn referer_for(page: &str, target: &str) -> String {
+    let (Some(from), Some(to)) = (origin_of(page), origin_of(target)) else { return String::new() };
+    if from.starts_with("https://") && to.starts_with("http://") {
+        return String::new();
+    }
+    if from != to {
+        return format!("{from}/");
+    }
+    // Même origine : adresse sans fragment ni identifiants (« user:pass@ »).
+    let page = page.split('#').next().unwrap_or(page);
+    let rest = &page[page.find("://").map(|i| i + 3).unwrap_or(0)..];
+    let path = rest.find(['/', '?']).map(|i| &rest[i..]).unwrap_or("/");
+    let path = if path.starts_with('?') { format!("/{path}") } else { path.to_string() };
+    format!("{from}{path}").replace(['\r', '\n'], "")
+}
+
 /// Adresse d'une redirection (relative ou absolue).
 fn join(base: &str, loc: &str) -> Option<String> {
     if loc.starts_with("https://") || loc.starts_with("http://") {
@@ -286,7 +322,8 @@ fn join(base: &str, loc: &str) -> Option<String> {
 /// Vérifie que le serveur accepte les téléchargements par morceaux et que le fichier a bien
 /// la taille attendue. Les cookies ne sont envoyés qu'au site d'origine (jamais à un autre site
 /// vers lequel on est redirigé), et une redirection de https vers http est refusée.
-pub fn probe(url: &str, cookies: &str, referrer: &str, user_agent: &str, expected: u64) -> Result<Probe, String> {
+/// `page` : adresse de la page d'origine, réduite pour chaque requête par `referer_for`.
+pub fn probe(url: &str, cookies: &str, page: &str, user_agent: &str, expected: u64) -> Result<Probe, String> {
     // Vérification rapide : le téléchargement attend la réponse.
     let agent = agent(user_agent, 15);
     let origin = host_of(url);
@@ -300,8 +337,9 @@ pub fn probe(url: &str, cookies: &str, referrer: &str, user_agent: &str, expecte
         if same && !cookies.is_empty() {
             req = req.header("Cookie", cookies);
         }
-        if !referrer.is_empty() && referrer.starts_with("http") {
-            req = req.header("Referer", referrer);
+        let referrer = referer_for(page, &cur);
+        if !referrer.is_empty() {
+            req = req.header("Referer", &referrer);
         }
         let resp = req.call().map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
@@ -446,8 +484,9 @@ fn fetch(sh: &Shared, agent: &ureq::Agent, me: usize, idx: usize) -> Outcome {
     if !sh.req.cookies.is_empty() {
         req = req.header("Cookie", &sh.req.cookies);
     }
-    if sh.req.referrer.starts_with("http") {
-        req = req.header("Referer", &sh.req.referrer);
+    let referrer = referer_for(&sh.req.referrer, &p.url);
+    if !referrer.is_empty() {
+        req = req.header("Referer", &referrer);
     }
     // Le serveur renvoie le fichier entier (200) au lieu du morceau si le fichier a changé.
     if !p.etag.is_empty() && !p.etag.starts_with("W/") {
@@ -778,6 +817,25 @@ mod tests {
         assert_eq!(join("https://a.fr/x/y.zip", "/z.zip").as_deref(), Some("https://a.fr/z.zip"));
         assert_eq!(join("https://a.fr/x/y.zip", "z.zip").as_deref(), Some("https://a.fr/x/z.zip"));
         assert_eq!(join("https://a.fr/x", "//cdn.fr/f").as_deref(), Some("https://cdn.fr/f"));
+    }
+
+    #[test]
+    fn referer_comme_le_navigateur() {
+        let page = "https://User:pw@Site.fr/compte/factures?id=42#top";
+        // Même origine : adresse complète, sans identifiants ni fragment.
+        assert_eq!(referer_for(page, "https://site.fr/f.zip"), "https://site.fr/compte/factures?id=42");
+        // Autre site : seulement l'origine.
+        assert_eq!(referer_for(page, "https://cdn.fr/f.zip"), "https://site.fr/");
+        assert_eq!(referer_for(page, "https://site.fr:8443/f.zip"), "https://site.fr/");
+        // De https vers http : rien.
+        assert_eq!(referer_for(page, "http://site.fr/f.zip"), "");
+        // Pages qui ne sont pas des sites : rien.
+        assert_eq!(referer_for("about:blank", "https://a.fr/"), "");
+        assert_eq!(referer_for("", "https://a.fr/"), "");
+        assert!(same_origin("https://a.fr/x", "https://A.fr/y"));
+        assert!(!same_origin("https://a.fr/x", "http://a.fr/x"));
+        assert!(!same_origin("https://a.fr/x", "https://b.a.fr/x"));
+        assert!(!same_origin("", ""));
     }
 
     /// Petit serveur HTTP local qui gère les requêtes par morceaux (Range).

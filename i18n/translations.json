@@ -7440,6 +7440,18 @@
       "ja": "途中のファイルが見つかりません。「最初からやり直す」をクリックしてください。",
       "hi": "अधूरी फ़ाइल गायब है। «फिर से शुरू करें» पर क्लिक करें।",
       "ar": "اختفى الملف الجزئي. انقر على «البدء من جديد»."
+    },
+    "Ce téléchargement venait d'un onglet « autre pays » : relance-le depuis un onglet de ce type.": {
+      "en": "This download came from an \"other country\" tab: restart it from a tab of that kind.",
+      "es": "Esta descarga venía de una pestaña «otro país»: reiníciala desde una pestaña de ese tipo.",
+      "de": "Dieser Download stammt aus einem „anderes Land“-Tab: Starte ihn erneut aus einem solchen Tab.",
+      "it": "Questo download proveniva da una scheda «altro paese»: riavvialo da una scheda di quel tipo.",
+      "pt": "Este download veio de uma aba «outro país»: reinicie-o a partir de uma aba desse tipo.",
+      "ru": "Эта загрузка была из вкладки «другая страна»: перезапустите её из такой же вкладки.",
+      "zh": "此下载来自“其他国家”标签页：请从同类标签页重新开始。",
+      "ja": "このダウンロードは「別の国」タブからのものです。同じ種類のタブから再開してください。",
+      "hi": "यह डाउनलोड \"दूसरा देश\" टैब से था: इसे उसी प्रकार के टैब से फिर से शुरू करें।",
+      "ar": "جاء هذا التنزيل من لسان «بلد آخر»: أعد تشغيله من لسان من هذا النوع."
     }
   }
 }

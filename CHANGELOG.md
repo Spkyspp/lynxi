@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.1]
+
+### Security and privacy (new audit)
+- **Saved passwords are no longer filled in on their own when a page loads.** Lynxi now fills your login only after you click or type in the username or password field. Before, any script on the page (an ad, a tracker, or a hacked site) could read a password the moment it was filled in. A page can no longer ask Lynxi to fill a password by itself either.
+- Restarting a download from the Downloads page now stays in the mode it came from: a download from an "other country" (Tor) tab is never restarted outside Tor (which would have shown your real IP address), and a download from a private tab restarts in a private tab.
+- "Start over" and "Retry" only reload real web addresses (never `data:`, `file:` or other local pages).
+- Accelerated downloads now send the same `Referer` as the browser itself: the full page address only to the same site, just the site name to another site, and nothing when going from https to http. The full address of the page is also no longer written to disk next to a paused download.
+- Accelerated downloads follow the browser's cookie rules: "SameSite=Strict" cookies are only sent when the download starts from the same site, and "Secure" cookies never over http.
+- Lynxi's internal pages are never revealed to download servers.
+- The secret key that protects Lynxi's internal pages now comes straight from the system's secure random generator.
+
 ## [0.13.0]
 
 ### Added: accelerated download manager (ideas from Prism)

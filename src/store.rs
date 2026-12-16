@@ -363,6 +363,9 @@ pub struct Download {
     /// Téléchargé depuis un onglet privé : visible jusqu'à la fermeture, jamais écrit sur le disque.
     #[serde(default, skip_serializing)]
     pub private: bool,
+    /// Téléchargé depuis un onglet « autre pays » (Tor) : ne doit jamais être relancé hors de Tor.
+    #[serde(default, skip_serializing)]
+    pub tor: bool,
 }
 
 pub struct Store {
@@ -775,7 +778,7 @@ impl Store {
 
     // ----- Téléchargements -----
 
-    pub fn start_download(&mut self, url: String, path: String, total: i64, private: bool) -> u32 {
+    pub fn start_download(&mut self, url: String, path: String, total: i64, private: bool, tor: bool) -> u32 {
         let id = self.next_download;
         self.next_download += 1;
         let file = Path::new(&path)
@@ -797,7 +800,8 @@ impl Store {
                 speed: 0,
                 connections: 0,
                 error: String::new(),
-                private,
+                private: private || tor,
+                tor,
             },
         );
         self.downloads.truncate(MAX_DOWNLOADS);
