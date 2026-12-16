@@ -12,6 +12,12 @@
 
 ---
 
+## Lynxi vs. other browsers
+
+<p align="center"><img src="docs/comparison-en.png" width="820" alt="Lynxi compared with Chrome, Edge, Firefox, Opera GX and Brave"><br><i>Built-in features out of the box, Windows desktop versions, December 2026. <a href="docs/comparison-fr.png">Version française</a>.</i></p>
+
+---
+
 ## Installation
 
 1. Download **Lynxi-Setup.exe** from the [latest release](../../releases).
