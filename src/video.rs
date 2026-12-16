@@ -305,7 +305,7 @@ pub fn verify_signature(data: &[u8], sig: &[u8]) -> bool {
 }
 
 fn verify_signature_with(data: &[u8], sig: &[u8], n_hex: &str, e: u32) -> bool {
-    use rsa::{BigUint, Pkcs1v15Sign, RsaPublicKey};
+    use rsa::{BoxedUint, Pkcs1v15Sign, PublicKey};
     // En-tête du paquet : ancien format (0x88-0x8a) ou nouveau format (0xc2).
     let be = |i: usize, n: usize| -> Option<usize> { Some(sig.get(i..i + n)?.iter().fold(0usize, |a, b| (a << 8) | *b as usize)) };
     let (start, len): (usize, Option<usize>) = match sig.first().copied() {
@@ -348,8 +348,8 @@ fn verify_signature_with(data: &[u8], sig: &[u8], n_hex: &str, e: u32) -> bool {
     let len = (hashed_end as u32).to_be_bytes();
     let parts: [&[u8]; 4] = [data, &b[..hashed_end], &[4, 0xff], &len];
     let (digest, scheme) = match hash_algo {
-        10 => (digest::<Sha512>(&parts), Pkcs1v15Sign::new::<Sha512>()),
-        8 => (digest::<Sha256>(&parts), Pkcs1v15Sign::new::<Sha256>()),
+        10 => (digest::<Sha512>(&parts), Pkcs1v15Sign::new::<sha2_011::Sha512>()),
+        8 => (digest::<Sha256>(&parts), Pkcs1v15Sign::new::<sha2_011::Sha256>()),
         _ => return false,
     };
     if digest[..2] != left16[..] {
@@ -362,7 +362,10 @@ fn verify_signature_with(data: &[u8], sig: &[u8], n_hex: &str, e: u32) -> bool {
     else {
         return false;
     };
-    let Ok(key) = RsaPublicKey::new(BigUint::from_bytes_be(&n), BigUint::from(e)) else { return false };
+    let (Ok(n_big), Ok(e_big)) = (BoxedUint::from_be_slice(&n, (n.len() * 8) as u32), BoxedUint::from_be_slice(&e.to_be_bytes(), 32)) else {
+        return false;
+    };
+    let Ok(key) = PublicKey::new(n_big, e_big) else { return false };
     // La signature est complétée par des zéros à gauche jusqu'à la taille de la clé.
     if mpi.len() > n.len() {
         return false;
