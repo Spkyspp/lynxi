@@ -1,6 +1,6 @@
 [package]
 name = "lynxi"
-version = "0.14.1"
+version = "0.14.2"
 edition = "2021"
 description = "Lightweight, privacy-focused web browser for Windows, written in Rust"
 license = "Apache-2.0"

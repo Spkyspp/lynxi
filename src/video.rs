@@ -617,6 +617,9 @@ fn base_command() -> Command {
     }
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Les programmes ne voient pas la configuration de l'utilisateur (yt-dlp, Deno).
+    // Sorties en UTF-8 (sinon Windows les écrit dans l'encodage local : « Î » devient illisible).
+    c.args(["--encoding", "utf-8"]);
+    c.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     c.env("DENO_NO_UPDATE_CHECK", "1").env("PYTHONNOUSERSITE", "1").env_remove("PYTHONPATH");
     #[cfg(windows)]
     {
@@ -736,13 +739,45 @@ impl Killer {
     }
 }
 
+/// Lignes d'une sortie de programme, même si elle n'est pas en UTF-8 valide (un caractère illisible
+/// ne doit pas arrêter la lecture).
+fn lossy_lines<R: Read>(r: R) -> impl Iterator<Item = String> {
+    let mut r = BufReader::new(r);
+    std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n']).to_string()),
+        }
+    })
+}
+
+/// Fichier terminé dont le nom contient « [identifiant] » (le plus récent), dans `dir`.
+fn find_by_id(dir: &Path, id: &str, audio: bool) -> Option<String> {
+    if !safe_id(id) {
+        return None;
+    }
+    let tag = format!("[{id}].");
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.contains(&tag) && !n.ends_with(".part") && !n.ends_with(".ytdl") && (!audio || n.ends_with(".mp3"))
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(_, p)| p.is_file())
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, p)| p.display().to_string())
+}
+
 /// Dernière ligne « ERROR: … » de yt-dlp, raccourcie.
 fn error_line(stderr: &str) -> String {
     let line = stderr
         .lines()
         .rev()
         .find(|l| l.starts_with("ERROR:"))
-        .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty()))
+        .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty() && !l.starts_with("[lynxi")))
         .unwrap_or("")
         .trim_start_matches("ERROR:")
         .trim();
@@ -1116,7 +1151,7 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
     c.args(["--newline", "--progress", "--no-simulate", "--no-mtime", "--windows-filenames", "--continue"]);
     c.args(["--progress-template", "download:[lynxi] %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s"]);
     c.args(["--progress-template", "postprocess:[lynxi-pp] %(progress.postprocessor)s"]);
-    c.args(["--print", "after_move:[lynxi-file] %(filepath)s"]);
+    c.args(["--print", "after_move:[lynxi-file] %(id)s|%(filepath)s"]);
     c.arg("-P").arg(&req.dir).arg("-P").arg(format!("temp:{}", tmp.display()));
     c.args(["-o", "%(title).150B [%(id)s].%(ext)s"]);
     c.args(["-N", "4"]);
@@ -1140,7 +1175,7 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
     let errt = std::thread::spawn(move || {
         let mut s = String::new();
         if let Some(e) = stderr {
-            for l in BufReader::new(e).lines().map_while(Result::ok) {
+            for l in lossy_lines(e) {
                 if s.len() < 64 << 10 {
                     s.push_str(&l);
                     s.push('\n');
@@ -1152,8 +1187,9 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
     // Plusieurs flux (image puis son) : le compteur repart de zéro pour chacun.
     let (mut base, mut last, mut last_total) = (0u64, 0u64, 0u64);
     let mut file = String::new();
+    let mut video_id = String::new();
     if let Some(o) = p.child.stdout.take() {
-        for line in BufReader::new(o).lines().map_while(Result::ok) {
+        for line in lossy_lines(o) {
             if let Some((got, total, speed)) = parse_progress(&line) {
                 if got + (1 << 20) < last {
                     base += last_total.max(last);
@@ -1167,7 +1203,11 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
                 let total = req.size.max(base + last_total);
                 notify(req.id, Update::Progress { received: total, total, speed: 0, connections: 0 });
             } else if let Some(f) = line.strip_prefix("[lynxi-file] ") {
-                file = f.trim().to_string();
+                // « identifiant|chemin » : l'identifiant permet de retrouver le fichier si le chemin
+                // a été mal transmis (encodage des caractères).
+                let (id, path) = f.trim().split_once('|').unwrap_or(("", f.trim()));
+                video_id = id.to_string();
+                file = path.to_string();
             }
         }
     }
@@ -1177,6 +1217,11 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, notify: &N
     let err = errt.join().unwrap_or_default();
     if ctl.load(Ordering::Relaxed) != RUN {
         return Err(String::new());
+    }
+    if status.success() && !Path::new(&file).is_file() {
+        if let Some(f) = find_by_id(&req.dir, &video_id, req.audio) {
+            file = f;
+        }
     }
     if !status.success() || file.is_empty() || !Path::new(&file).is_file() {
         let e = error_line(&err);
@@ -1263,6 +1308,25 @@ mod tests {
         assert_eq!(parse_progress("[lynxi] 100 1000 NA 50.5"), Some((100, 1000, 50)));
         assert_eq!(parse_progress("[lynxi] 100 NA 2000 NA"), Some((100, 2000, 0)));
         assert_eq!(parse_progress("autre"), None);
+    }
+
+    #[test]
+    fn sortie_pas_en_utf8() {
+        // « QUI CONNAÎT » écrit en Windows-1252 : la lecture continue après la ligne illisible.
+        let out: &[u8] = b"[lynxi] 1 2 NA 3\r\n[lynxi-file] abc|C:\\QUI CONNA\xceT [abc].mp4\r\n[lynxi] 4 5 NA 6\n";
+        let lines: Vec<String> = lossy_lines(out).collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].starts_with("[lynxi-file] abc|C:\\QUI CONNA"));
+        assert_eq!(lines[2], "[lynxi] 4 5 NA 6");
+        let dir = std::env::temp_dir().join(format!("lynxi-find-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("QUI CONNAÎT [abc].mp4"), b"x").unwrap();
+        std::fs::write(dir.join("autre [abd].mp4"), b"x").unwrap();
+        assert_eq!(find_by_id(&dir, "abc", false), Some(dir.join("QUI CONNAÎT [abc].mp4").display().to_string()));
+        assert_eq!(find_by_id(&dir, "abc", true), None);
+        assert_eq!(find_by_id(&dir, "../x", false), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(error_line("[download] x\n[lynxi-pp] MoveFiles\n"), "[download] x");
     }
 
     #[test]

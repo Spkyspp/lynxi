@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.14.2]
+
+### Fixed
+- **Video downloads failing at the end with "[lynxi-pp] MoveFiles"** when the video title has accented or special characters (for example "CONNAÎT"). The video was downloaded, but Windows reported its file name in its local encoding and Lynxi lost track of it. yt-dlp now talks to Lynxi in UTF-8, Lynxi no longer stops reading at an unreadable character, and it finds the finished file by its video ID as a fallback. A video that failed this way can simply be retried: it won't be downloaded again.
+- Error messages for video downloads now show yt-dlp's real error instead of an internal progress line.
+
 ## [0.14.1]
 
 ### Fixed
