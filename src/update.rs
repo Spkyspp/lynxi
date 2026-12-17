@@ -21,7 +21,7 @@ const SETUP: &str = "Lynxi-Setup.exe";
 /// Clé publique Ed25519 (hexadécimal) qui signe les mises à jour. Créée avec
 /// lynxi-sign.exe (`tools/lynxi-sign`) ; la clé privée correspondante reste sur le PC du mainteneur.
 /// Vide : aucune mise à jour n'est acceptée.
-const UPDATE_KEY: &str = "";
+const UPDATE_KEY: &str = "5badfd0beecb25798c26a89a900a1e33105033f3e9bd3c90eef8fc53be1300cf";
 
 /// Version disponible : numéro, installateur, son empreinte, page des nouveautés.
 #[derive(Clone, Debug)]
@@ -228,5 +228,11 @@ mod tests {
         assert!(!signature_ok(TEST_KEY, "0.15.0", &sha, &TEST_SIG.replace('f', "e")));
         assert!(!signature_ok(TEST_KEY, "0.15.0", &sha, ""));
         assert!(!signature_ok("", "0.15.0", &sha, TEST_SIG));
+    }
+
+    #[test]
+    fn cle_officielle() {
+        assert!(from_hex::<32>(UPDATE_KEY).is_some());
+        assert_ne!(UPDATE_KEY, TEST_KEY);
     }
 }
