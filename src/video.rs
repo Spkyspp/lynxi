@@ -243,10 +243,19 @@ pub fn file_name(title: &str, audio: bool) -> String {
     let clean: String = title
         .chars()
         .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
-        .take(150)
+        // 150 unités UTF-16 au plus (un emoji en compte deux) : Windows limite un nom à 255.
+        .scan(0, |n, c| {
+            *n += c.len_utf16();
+            (*n <= 150).then_some(c)
+        })
         .collect();
     let clean = clean.trim().trim_end_matches('.');
     let clean = if clean.is_empty() { "video" } else { clean };
+    // Noms réservés par Windows (« CON », « NUL », « COM1 »…) : impossibles à créer tels quels.
+    let base = clean.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit());
+    let clean = if reserved { format!("_{clean}") } else { clean.to_string() };
     format!("{clean}.{}", if audio { "mp3" } else { "mp4" })
 }
 
@@ -1507,6 +1516,105 @@ mod tests {
     fn nom_de_fichier() {
         assert_eq!(file_name("A/B: c?", false), "A_B_ c_.mp4");
         assert_eq!(file_name("  ", true), "video.mp3");
+        assert_eq!(file_name("con", false), "_con.mp4");
+        assert_eq!(file_name("NUL.txt", false), "_NUL.txt.mp4");
+        assert_eq!(file_name("COM1", true), "_COM1.mp3");
+        assert_eq!(file_name("Console", false), "Console.mp4");
+        assert_eq!(file_name("Fin...", false), "Fin.mp4");
+    }
+
+    /// Titres réels difficiles : chaque nom doit pouvoir être créé sur le disque.
+    #[test]
+    fn noms_valides_sur_le_disque() {
+        let dir = std::env::temp_dir().join(format!("lynxi-noms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "é".repeat(400);
+        let emoji = "🎵".repeat(200);
+        let titles = [
+            "QUI CONNAÎT ça ? | Clip officiel *HD*",
+            "Ελληνικά — 日本語 — العربية — 🎵🔥",
+            "a\tb\nc\u{7}",
+            "Fin. . .",
+            "CON",
+            "lpt9",
+            "\"guillemets\" <balises> C:\\chemin/avec:deux-points",
+            long.as_str(),
+            emoji.as_str(),
+        ];
+        for t in titles {
+            for audio in [false, true] {
+                let name = file_name(t, audio);
+                assert!(name.encode_utf16().count() <= 154, "{name}");
+                // Ailleurs que sous Windows, la limite est de 255 octets (pas de caractères).
+                if !cfg!(windows) && name.len() > 255 {
+                    continue;
+                }
+                let p = free_path(&dir, name.rsplit_once('.').unwrap().0, if audio { "mp3" } else { "mp4" });
+                std::fs::write(&p, b"x").unwrap_or_else(|e| panic!("{name} : {e}"));
+                assert!(p.is_file(), "{name}");
+            }
+        }
+        // Même titre deux fois : « (1) ».
+        let p = free_path(&dir, "CON_ç", "mp4");
+        std::fs::write(&p, b"x").unwrap();
+        assert!(free_path(&dir, "CON_ç", "mp4").ends_with("CON_ç (1).mp4"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Chemin complet d'une vidéo téléchargée par Lynxi (plusieurs connexions) avec un titre
+    /// accentué : le fichier final porte le titre et l'identifiant, et le dossier temporaire est vidé.
+    #[test]
+    fn video_acceleree_titre_accentue() {
+        let data: Arc<Vec<u8>> = Arc::new((0..(3u32 << 20) + 11).map(|i| (i.wrapping_mul(131) >> 5) as u8).collect());
+        let (addr, log) = crate::accel::tests::server(data.clone(), None);
+        let dir = std::env::temp_dir().join(format!("lynxi-video-é-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = temp_dir(&dir, 5);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let st = Stream { url: format!("{addr}/file"), size: data.len() as u64, ext: "m4a".into(), user_agent: "UA".into() };
+        let choice = Choice {
+            label: "720p".into(),
+            height: 720,
+            fps: 30,
+            hdr: false,
+            codec: "H.264".into(),
+            size: st.size,
+            format: "136+140/b".into(),
+            audio: false,
+            streams: vec![st],
+            ext: "mp4".into(),
+        };
+        let title = "QUI CONNAÎT ça ? — 日本語 🎵".to_string();
+        let req = Request {
+            id: 5,
+            url: "https://www.youtube.com/watch?v=abc".into(),
+            dir: dir.clone(),
+            format: choice.format.clone(),
+            audio: false,
+            size: choice.size,
+            limit: 0,
+            connections: 3,
+            choice: Some((choice, title, "abc".into())),
+        };
+        let (ctl, killer, inner) = (AtomicU8::new(RUN), Mutex::new(None), Mutex::new(None));
+        let last = Arc::new(Mutex::new(0u64));
+        let last2 = last.clone();
+        let notify: Notify = Arc::new(move |_, u| {
+            if let Update::Progress { received, total, .. } = u {
+                assert!(received <= total);
+                *last2.lock().unwrap() = received;
+            }
+        });
+        let fin = run_accelerated(&req, &tmp, &ctl, &killer, &inner, &notify).unwrap().expect("pas de fichier");
+        assert_eq!(fin, dir.join("QUI CONNAÎT ça _ — 日本語 🎵 [abc].mp4").display().to_string());
+        assert!(std::fs::read(&fin).unwrap() == *data);
+        assert_eq!(*last.lock().unwrap(), data.len() as u64);
+        assert!(log.lock().unwrap().len() >= 3);
+        // Seuls les flux sont effacés (le dossier lui-même est retiré par `discard`).
+        assert!(!std::fs::read_dir(&tmp).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("stream")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

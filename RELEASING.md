@@ -6,6 +6,9 @@
    elle devient automatiquement le texte de la version sur GitHub.
 3. Sur GitHub : onglet **Actions** → **Release** → **Run workflow** (laisser « bêta » coché tant que
    Lynxi est en bêta) → **Run workflow**.
+   Avant de créer le brouillon, GitHub vérifie tout sous Windows (tests, Clippy, numéros de
+   version identiques partout, démarrage de Lynxi). Si une vérification échoue, aucun brouillon
+   n'est créé : l'onglet Actions montre laquelle.
 4. Quand c'est terminé (environ 15 minutes) : onglet **Releases** → le brouillon « Lynxi 0.11.0 » →
    **Edit** → relire → **Publish release**.
 

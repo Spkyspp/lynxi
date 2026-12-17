@@ -1,12 +1,57 @@
 name: Windows
 
+# Vérifications automatiques à chaque envoi sur main (et avant chaque brouillon de release,
+# via release.yml) : si un test échoue, aucun brouillon n'est créé.
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
   workflow_call:   # utilisé par release.yml
 
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
 jobs:
+  # Tests (compilation de développement : les dépassements de capacité y sont détectés),
+  # Clippy et cohérence des numéros de version. Tourne en parallèle de la construction.
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Same version everywhere
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $rc = $v -replace '\.', ','
+          $checks = @(
+            @{ file = "installer/lynxi.nsi"; text = "!define VERSION  `"$v`"" },
+            @{ file = "installer/lynxi.nsi"; text = "VIProductVersion `"$v.0`"" },
+            @{ file = "assets/lynxi.rc"; text = "FILEVERSION $rc,0" },
+            @{ file = "assets/lynxi.rc"; text = "PRODUCTVERSION $rc,0" },
+            @{ file = "assets/lynxi.rc"; text = "`"FileVersion`", `"$v`"" },
+            @{ file = "CHANGELOG.md"; text = "## [$v]" }
+          )
+          $bad = 0
+          foreach ($c in $checks) {
+            if (-not (Select-String -Path $c.file -SimpleMatch -Quiet $c.text)) {
+              Write-Host "::error file=$($c.file)::Missing '$($c.text)' (Cargo.toml says $v)"
+              $bad++
+            }
+          }
+          if ($bad) { exit 1 }
+          Write-Host "Version $v OK"
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings -A clippy::style -A clippy::complexity
+      - name: Tests
+        run: cargo test --locked --no-fail-fast
+
   build:
     runs-on: windows-latest
     steps:
@@ -15,8 +60,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build Lynxi
         run: cargo build --release --locked
-      - name: Tests
-        run: cargo test --release --locked
+      - name: Smoke test (Lynxi starts and stays open)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath target\release\lynxi.exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) {
+            Write-Host "::error::lynxi.exe exited after start (code $($p.ExitCode))"
+            Get-ChildItem -Recurse "$env:APPDATA\Lynxi", "$env:LOCALAPPDATA\Lynxi" -Include *crash* -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -TotalCount 60 }
+            exit 1
+          }
+          Write-Host "Lynxi is running (pid $($p.Id))"
+          Get-Process lynxi, msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name, Id, WorkingSet64 | Format-Table | Out-String | Write-Host
+          Stop-Process -Name lynxi -Force -ErrorAction SilentlyContinue
       - name: Download Tor (official Tor Expert Bundle)
         shell: pwsh
         run: |

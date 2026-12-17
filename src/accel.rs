@@ -802,7 +802,7 @@ fn run(req: Request, resume: Option<Resume>, ctl: Arc<AtomicU8>, notify: &Notify
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
@@ -864,14 +864,20 @@ mod tests {
     }
 
     /// Petit serveur HTTP local qui gère les requêtes par morceaux (Range).
-    fn server(data: Arc<Vec<u8>>, redirect_from: Option<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
+    pub(crate) fn server(data: Arc<Vec<u8>>, redirect_from: Option<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
+        server_with(data, redirect_from, 0)
+    }
+
+    /// Même serveur ; les `cut` premières réponses s'arrêtent au milieu (connexion coupée).
+    pub(crate) fn server_with(data: Arc<Vec<u8>>, redirect_from: Option<&'static str>, cut: usize) -> (String, Arc<Mutex<Vec<String>>>) {
+        let cuts = Arc::new(AtomicU64::new(cut as u64));
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = format!("http://{}", l.local_addr().unwrap());
         let log = Arc::new(Mutex::new(Vec::new()));
         let log2 = log.clone();
         std::thread::spawn(move || {
             for s in l.incoming().flatten() {
-                let (data, log) = (data.clone(), log2.clone());
+                let (data, log, cuts) = (data.clone(), log2.clone(), cuts.clone());
                 std::thread::spawn(move || {
                     let mut r = BufReader::new(s.try_clone().unwrap());
                     let mut s = s;
@@ -909,6 +915,12 @@ mod tests {
                             data.len(),
                             body.len()
                         );
+                        if body.len() > 1 && cuts.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1)).is_ok() {
+                            let _ = s.write_all(head.as_bytes());
+                            let _ = s.write_all(&body[..body.len() / 2]);
+                            let _ = s.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
                         if s.write_all(head.as_bytes()).is_err() || s.write_all(body).is_err() {
                             return;
                         }
@@ -919,7 +931,7 @@ mod tests {
         (addr, log)
     }
 
-    fn wait_result(rx: &std::sync::mpsc::Receiver<Update>) -> Update {
+    pub(crate) fn wait_result(rx: &std::sync::mpsc::Receiver<Update>) -> Update {
         loop {
             match rx.recv_timeout(Duration::from_secs(30)).expect("pas de réponse") {
                 Update::Progress { .. } => continue,
@@ -1002,6 +1014,56 @@ mod tests {
         }
         assert!(!has_resume(&path));
         assert!(log.lock().unwrap().iter().all(|l| l.ends_with("s=1")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Noms avec accents, symboles et emoji (le bogue de la 0.14.2), et nom déjà pris : « (1) ».
+    #[test]
+    fn nom_avec_accents_et_fichier_deja_present() {
+        let data: Arc<Vec<u8>> = Arc::new((0..(5u32 << 20) + 7).map(|i| (i.wrapping_mul(40503) >> 7) as u8).collect());
+        let (addr, _) = server(data.clone(), None);
+        let dir = std::env::temp_dir().join(format!("lynxi-accel-é-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "QUI CONNAÎT ça — Ελληνικά 日本語 🎵.bin";
+        std::fs::write(dir.join(name), b"ancien").unwrap();
+        let path = dir.join(name).display().to_string();
+        let p = probe(&format!("{addr}/file"), "", "", "test", data.len() as u64).unwrap();
+        let notify: Notify = Arc::new(|_, _| {});
+        let req = Request { id: 78, path: path.clone(), referrer: String::new(), user_agent: "test".into(), cookies: String::new(), connections: 4, probe: p, max_chunk: 0 };
+        match run_blocking(req, None, Arc::new(AtomicU8::new(RUN)), &notify) {
+            Update::Done(fin) => {
+                assert_eq!(fin, dir.join("QUI CONNAÎT ça — Ελληνικά 日本語 🎵 (1).bin").display().to_string());
+                assert!(std::fs::read(&fin).unwrap() == *data);
+            }
+            _ => panic!("échec"),
+        }
+        // Le fichier déjà là n'est pas touché, et il ne reste aucun fichier temporaire.
+        assert_eq!(std::fs::read(&path).unwrap(), b"ancien");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Connexions coupées au milieu d'une réponse : le téléchargement reprend où il en était.
+    #[test]
+    fn connexions_coupees() {
+        let data: Arc<Vec<u8>> = Arc::new((0..(6u32 << 20) + 99).map(|i| (i.wrapping_mul(97) >> 3) as u8).collect());
+        let (addr, log) = server_with(data.clone(), None, 4);
+        let dir = std::env::temp_dir().join(format!("lynxi-accel-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c.bin").display().to_string();
+        // La vérification demande un seul octet : elle n'est pas coupée.
+        let p = probe(&format!("{addr}/file"), "", "", "test", 0).unwrap();
+        let notify: Notify = Arc::new(|_, _| {});
+        let req = Request { id: 79, path: path.clone(), referrer: String::new(), user_agent: "test".into(), cookies: String::new(), connections: 3, probe: p, max_chunk: 0 };
+        match run_blocking(req, None, Arc::new(AtomicU8::new(RUN)), &notify) {
+            Update::Done(fin) => assert!(std::fs::read(&fin).unwrap() == *data),
+            Update::Failed(e) => panic!("échec : {e}"),
+            _ => panic!("échec"),
+        }
+        assert!(log.lock().unwrap().len() >= 5);
+        assert!(!has_resume(&path));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

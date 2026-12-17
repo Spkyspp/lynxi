@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Video downloads no longer fail on titles that Windows cannot use as file names: reserved names ("CON", "NUL", "COM1"...) and very long titles made of emoji.
+
+### Development
+- Automatic checks on Windows for every change and before every release draft: Clippy, all tests, version numbers in sync, and a start-up test of the built browser. A release draft is only created if they all pass.
+- New tests for downloads: titles with accents, symbols and emoji, a file name already taken, connections cut in the middle, and a full multi-connection video download.
+
 ## [0.14.3]
 
 ### Improved: faster video downloads, segmented progress bar
