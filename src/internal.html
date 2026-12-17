@@ -484,7 +484,7 @@ async function passwords() {
   const edit = (l) => {
     const e = $("#edit"); e.classList.remove("hidden");
     e.innerHTML = `<h3>${esc(T(l ? "Modifier l'identifiant" : "Nouvel identifiant"))}</h3>
-      <div class="form"><label>${esc(T("Site"))}<input id="e-o" value="${esc(l ? l.origin : "")}" placeholder="https://exemple.fr"></label>
+      <div class="form"><label>${esc(T("Site"))}<input id="e-o" value="${esc(l ? l.origin : "")}" placeholder="https://example.com"></label>
       <label>${esc(T("Identifiant"))}<input id="e-u" value="${esc(l ? l.username : "")}"></label>
       <label>${esc(T("Mot de passe"))}<input id="e-p" type="password" value="${esc(l ? l.password : "")}"></label></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="e-gen">${esc(T("Générer"))}</button><button id="e-c">${esc(T("Annuler"))}</button><button id="e-s" class="primary">${esc(T("Enregistrer"))}</button></div>`;

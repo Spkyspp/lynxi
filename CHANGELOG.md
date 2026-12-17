@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Privacy: addresses typed in the address bar ("https://...", "lynxi://...", "site.com/page") are no longer sent to the search engine for suggestions. Only real searches are.
+- Passwords: the "Site" field example is no longer in French in other languages.
+
 ## [0.15.0]
 
 ### Security: signed updates

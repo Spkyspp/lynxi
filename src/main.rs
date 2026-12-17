@@ -2458,7 +2458,7 @@ impl App {
         let engine = self.engine();
         let allow_remote = self.store.lock().unwrap().settings.suggest;
         let private = self.current().map(|t| t.private).unwrap_or(false);
-        if allow_remote && !private && suggest::endpoint(engine.id, &self.lang).is_some() {
+        if allow_remote && !private && is_search_text(&q, engine) && suggest::endpoint(engine.id, &self.lang).is_some() {
             let (gen, p, id, enc, lang) = (self.suggest_gen, self.proxy.clone(), engine.id, url_encode(&q), self.lang.clone());
             std::thread::spawn(move || {
                 let list = suggest::fetch(id, &lang, &enc, 6);
@@ -5355,6 +5355,16 @@ fn resolve_input(input: &str, engine: &Engine) -> String {
     }
 }
 
+/// Le texte tapé est-il une recherche (et non une adresse) ? Seules les recherches partent vers
+/// le moteur pour les suggestions : une adresse tapée (« https://… », « lynxi://… », « site.fr/page »)
+/// reste sur l'ordinateur.
+fn is_search_text(input: &str, engine: &Engine) -> bool {
+    let lower = input.trim().to_ascii_lowercase();
+    !lower.contains("://")
+        && !["lynxi:", "about:", "data:", "file:", "view-source:"].iter().any(|p| lower.starts_with(p))
+        && resolve_input(input, engine).starts_with(engine.search_url)
+}
+
 /// Encodage d'URL minimal (sans dépendance externe).
 fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
@@ -5433,6 +5443,12 @@ mod tests {
             resolve_input("météo paris", g),
             "https://www.google.com/search?client=firefox-b-d&q=m%C3%A9t%C3%A9o+paris"
         );
+        assert!(is_search_text("météo paris", g));
+        assert!(is_search_text("github", g));
+        assert!(!is_search_text("lynxi://setti", g));
+        assert!(!is_search_text("https://github.com/a", g));
+        assert!(!is_search_text("github.com/spkyspp", g));
+        assert!(!is_search_text("localhost:8080", g));
         assert_eq!(js_str("a\"b</script>"), "\"a\\\"b\\u003c/script>\"");
         assert_eq!(display_url(&internal_url("newtab")), "");
         assert_eq!(display_url(&internal_url("downloads")), "lynxi://downloads");
