@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.15.1]
 
 ### Fixed
 - Privacy: addresses typed in the address bar ("https://...", "lynxi://...", "site.com/page") are no longer sent to the search engine for suggestions. Only real searches are.
