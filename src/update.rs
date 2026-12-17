@@ -2,7 +2,11 @@
 //!
 //! Lynxi regarde une fois par jour s'il existe une version plus récente. Si oui, il le propose ;
 //! l'installateur n'est téléchargé et lancé que si tu cliques sur « Mettre à jour ». Son empreinte
-//! SHA-256 est comparée à celle publiée avec la version avant de le lancer.
+//! SHA-256 est comparée à celle publiée avec la version, et sa signature Ed25519 est vérifiée avec
+//! la clé publique ci-dessous avant de le lancer. La clé privée qui signe les versions n'est jamais
+//! sur GitHub : même quelqu'un qui prendrait le contrôle du dépôt ne pourrait pas publier une mise à
+//! jour acceptée par Lynxi. La signature porte aussi sur le numéro de version, pour qu'on ne puisse
+//! pas republier une ancienne version sous un nouveau numéro.
 
 use crate::UserEvent;
 use sha2::{Digest, Sha256};
@@ -14,12 +18,18 @@ use tao::event_loop::EventLoopProxy;
 pub const REPO: &str = "Spkyspp/lynxi";
 const SETUP: &str = "Lynxi-Setup.exe";
 
+/// Clé publique Ed25519 (hexadécimal) qui signe les mises à jour. Créée avec
+/// `tools/lynxi-sign/creer-cle.bat` ; la clé privée correspondante reste sur le PC du mainteneur.
+/// Vide : aucune mise à jour n'est acceptée.
+const UPDATE_KEY: &str = "";
+
 /// Version disponible : numéro, installateur, son empreinte, page des nouveautés.
 #[derive(Clone, Debug)]
 pub struct Update {
     pub version: String,
     pub setup_url: String,
     pub sha_url: String,
+    pub sig_url: String,
     pub page: String,
 }
 
@@ -68,12 +78,43 @@ pub fn newest(releases: &serde_json::Value, current: &str) -> Option<Update> {
                 .filter(|u| u.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase()))
                 .map(str::to_string)
         };
-        // Sans installateur ou sans empreinte, cette version n'est pas proposée.
-        let (Some(setup_url), Some(sha_url)) = (asset(SETUP), asset(&format!("{SETUP}.sha256"))) else { continue };
+        // Sans installateur, empreinte ou signature, cette version n'est pas proposée.
+        let (Some(setup_url), Some(sha_url), Some(sig_url)) =
+            (asset(SETUP), asset(&format!("{SETUP}.sha256")), asset(&format!("{SETUP}.sig")))
+        else {
+            continue;
+        };
         let page = r["html_url"].as_str().unwrap_or("").to_string();
-        best = Some((v, Update { version: format!("{}.{}.{}", v.0, v.1, v.2), setup_url, sha_url, page }));
+        best = Some((v, Update { version: format!("{}.{}.{}", v.0, v.1, v.2), setup_url, sha_url, sig_url, page }));
     }
     best.map(|(_, u)| u)
+}
+
+fn from_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let s = s.trim();
+    if s.len() != N * 2 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Texte signé pour une version : le numéro de version et l'empreinte SHA-256 de l'installateur.
+/// Doit rester identique à celui de `tools/lynxi-sign`.
+pub fn signed_message(version: &str, sha256_hex: &str) -> String {
+    format!("lynxi-update-v1\nversion={version}\nsha256={}\n", sha256_hex.to_ascii_lowercase())
+}
+
+/// La signature `sig_hex` (contenu de `Lynxi-Setup.exe.sig`) est-elle valide pour cette version
+/// et cette empreinte, avec la clé publique `key_hex` ?
+pub fn signature_ok(key_hex: &str, version: &str, sha256_hex: &str, sig_hex: &str) -> bool {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let (Some(key), Some(sig)) = (from_hex::<32>(key_hex), from_hex::<64>(sig_hex)) else { return false };
+    let Ok(key) = VerifyingKey::from_bytes(&key) else { return false };
+    key.verify_strict(signed_message(version, sha256_hex).as_bytes(), &Signature::from_bytes(&sig)).is_ok()
 }
 
 /// Cherche une mise à jour (fil séparé). `manual` : demandée depuis les paramètres.
@@ -115,6 +156,14 @@ pub fn download(u: Update, proxy: EventLoopProxy<UserEvent>) {
             if got != expected {
                 return Err("le fichier téléchargé est abîmé (empreinte différente)".into());
             }
+            let sig = a
+                .get(&u.sig_url)
+                .call()
+                .and_then(|mut r| r.body_mut().with_config().limit(10_000).read_to_string())
+                .map_err(|e| e.to_string())?;
+            if !signature_ok(UPDATE_KEY, &u.version, &got, &sig) {
+                return Err("signature de la mise à jour invalide : elle n'a pas été installée".into());
+            }
             let path = std::env::temp_dir().join(format!("Lynxi-Setup-{}.exe", u.version));
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
             Ok(path)
@@ -148,9 +197,10 @@ mod tests {
         let rel = |tag: &str, draft: bool, assets: Vec<serde_json::Value>| {
             serde_json::json!({ "tag_name": tag, "draft": draft, "html_url": format!("https://x/{tag}"), "assets": assets })
         };
-        let full = || vec![asset("Lynxi-Setup.exe"), asset("Lynxi-Setup.exe.sha256")];
+        let full = || vec![asset("Lynxi-Setup.exe"), asset("Lynxi-Setup.exe.sha256"), asset("Lynxi-Setup.exe.sig")];
         let list = serde_json::json!([
             rel("v0.12.0", true, full()),                            // brouillon : ignoré
+            rel("v0.11.7", false, vec![asset("Lynxi-Setup.exe"), asset("Lynxi-Setup.exe.sha256")]), // sans signature : ignoré
             rel("v0.11.5", false, vec![asset("Lynxi-Setup.exe")]), // sans empreinte : ignoré
             rel("v0.11.0", false, full()),
             rel("v0.9.0", false, full()),
@@ -159,5 +209,24 @@ mod tests {
         assert_eq!(u.version, "0.11.0");
         assert_eq!(u.setup_url, format!("https://github.com/{REPO}/releases/download/v1/Lynxi-Setup.exe"));
         assert!(newest(&list, "0.11.0").is_none());
+    }
+
+    // Même vecteur que dans tools/lynxi-sign : clé de test (graine = 32 octets 0x07).
+    const TEST_KEY: &str = "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
+    const TEST_SIG: &str = "f37cbdb46048bb603a9bcce1590f5e14cb1de5d5a2aaeb897034660a5e3e3542b429646a3e4f6c15bd1794357f358593c53469d4493ddc8bf39a1c995a011f05";
+
+    #[test]
+    fn signature() {
+        let sha = "ab".repeat(32);
+        assert!(signature_ok(TEST_KEY, "0.15.0", &sha, TEST_SIG));
+        assert!(signature_ok(TEST_KEY, "0.15.0", &sha.to_uppercase(), &format!("{TEST_SIG}\r\n")));
+        // Autre version (ancienne version republiée sous un nouveau numéro) : refusée.
+        assert!(!signature_ok(TEST_KEY, "0.16.0", &sha, TEST_SIG));
+        // Autre fichier : refusé.
+        assert!(!signature_ok(TEST_KEY, "0.15.0", &"cd".repeat(32), TEST_SIG));
+        // Signature abîmée, vide, ou clé absente : refusé.
+        assert!(!signature_ok(TEST_KEY, "0.15.0", &sha, &TEST_SIG.replace('f', "e")));
+        assert!(!signature_ok(TEST_KEY, "0.15.0", &sha, ""));
+        assert!(!signature_ok("", "0.15.0", &sha, TEST_SIG));
     }
 }

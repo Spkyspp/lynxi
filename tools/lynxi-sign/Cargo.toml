@@ -1,0 +1,15 @@
+[package]
+name = "lynxi-sign"
+version = "1.0.0"
+edition = "2021"
+description = "Signe les mises à jour de Lynxi avec une clé privée qui reste sur le PC du mainteneur"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+aes-gcm = "0.10"
+ed25519-dalek = "3"
+getrandom = "0.2"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+rpassword = "7"
+sha2 = "0.10"

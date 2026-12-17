@@ -33,6 +33,11 @@ jobs:
           BETA: ${{ inputs.beta }}
         run: |
           set -e
+          # Sans clé publique dans src/update.rs, les Lynxi installés refuseraient toute mise à jour.
+          if ! grep -Eq '^const UPDATE_KEY: &str = "[0-9a-f]{64}";' src/update.rs; then
+            echo "::error::UPDATE_KEY (src/update.rs) n'est pas configurée : crée la clé avec tools/lynxi-sign/creer-cle.bat."
+            exit 1
+          fi
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if gh release view "v$v" >/dev/null 2>&1; then
             if [ "$(gh release view "v$v" --json isDraft -q .isDraft)" = "true" ]; then
@@ -53,4 +58,4 @@ jobs:
           [ "$BETA" = "true" ] && flags="$flags --prerelease"
           gh release create "v$v" dist/Lynxi-Setup.exe dist/Lynxi-Setup.exe.sha256 $flags \
             --title "Lynxi $v" --notes-file notes.md --target "$GITHUB_SHA"
-          echo "Brouillon créé : onglet Releases → Lynxi $v → Edit → Publish release."
+          echo "Brouillon créé. Télécharge Lynxi-Setup.exe, signe-le avec tools/lynxi-sign/signer.bat, ajoute Lynxi-Setup.exe.sig au brouillon (Edit), puis Publish release."

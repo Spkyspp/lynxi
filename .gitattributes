@@ -1,1 +1,2 @@
 tests/data/** binary
+*.bat text eol=crlf
