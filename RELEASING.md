@@ -11,9 +11,9 @@
    n'est créé : l'onglet Actions montre laquelle.
 4. Quand c'est terminé (environ 15 minutes) : onglet **Releases** → le brouillon « Lynxi 0.11.0 » →
    télécharger **Lynxi-Setup.exe** (il va dans Téléchargements).
-5. **Signer la version** sur ton PC : faire `git pull`, puis double-cliquer sur
-   `tools\lynxi-sign\signer.bat`. Appuyer sur Entrée pour garder le numéro de version proposé, taper le
-   mot de passe de la clé. Le fichier **Lynxi-Setup.exe.sig** apparaît dans Téléchargements.
+5. **Signer la version** sur ton PC : double-cliquer sur **lynxi-sign.exe**. Appuyer sur Entrée pour
+   confirmer le numéro de version, taper le mot de passe de la clé. Le fichier
+   **Lynxi-Setup.exe.sig** apparaît dans Téléchargements.
 6. Sur le brouillon : **Edit** → glisser **Lynxi-Setup.exe.sig** dans la zone des fichiers → relire →
    **Publish release**.
 
@@ -32,10 +32,10 @@ Lynxi n'installe une mise à jour que si elle est signée par ta clé privée. C
 même quelqu'un qui prendrait le contrôle de ton compte GitHub ne pourrait pas envoyer une fausse mise
 à jour aux utilisateurs.
 
-- Elle se crée une seule fois avec `tools\lynxi-sign\creer-cle.bat`, qui affiche la clé publique à
-  mettre dans `UPDATE_KEY` (`src/update.rs`).
+- Elle se crée une seule fois : le premier double-clic sur **lynxi-sign.exe** la crée et affiche la
+  clé publique à mettre dans `UPDATE_KEY` (`src/update.rs`).
 - **Garde une copie** du fichier `.key` sur une clé USB et le mot de passe dans un endroit sûr. Si la
   clé est perdue, les Lynxi déjà installés ne pourront plus se mettre à jour tout seuls : il faudrait
   que chaque utilisateur réinstalle Lynxi à la main.
 - Ne l'envoie jamais à personne (mail, chat, dépôt).
-- `signer.bat` et `creer-cle.bat` ont besoin de Rust (`cargo`), comme pour compiler Lynxi.
+- `lynxi-sign.exe` se compile depuis `tools/lynxi-sign` (`cargo build --release`).

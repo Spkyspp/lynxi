@@ -4,6 +4,10 @@
 //! PC du mainteneur, jamais sur GitHub. Lynxi n'installe une mise à jour que si
 //! `Lynxi-Setup.exe.sig` est une signature valide de cette clé.
 //!
+//! Double-clic sur `lynxi-sign.exe` : crée la clé la première fois, puis signe
+//! `Téléchargements\Lynxi-Setup.exe` les fois suivantes (on peut aussi glisser l'installateur
+//! sur `lynxi-sign.exe`). En ligne de commande :
+//!
 //!   lynxi-sign creer-cle [fichier-cle]
 //!   lynxi-sign signer [Lynxi-Setup.exe] [version]
 //!   lynxi-sign cle-publique [fichier-cle]
@@ -32,7 +36,7 @@ fn hex(b: &[u8]) -> String {
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
@@ -135,11 +139,13 @@ fn create_key(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Version écrite dans le Cargo.toml du dépôt, pour la proposer par défaut.
-fn repo_version() -> Option<String> {
-    let toml = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml")).ok()?;
-    let line = toml.lines().find(|l| l.trim_start().starts_with("version"))?;
-    normalize_version(line.split('"').nth(1)?)
+/// « ProductVersion » écrit dans les informations de version de l'installateur (installer/lynxi.nsi).
+fn exe_version(bytes: &[u8]) -> Option<String> {
+    let key: Vec<u8> = "ProductVersion\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let start = bytes.windows(key.len()).position(|w| w == key.as_slice())? + key.len();
+    let mut units = bytes[start..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).skip_while(|&u| u == 0);
+    let text: String = char::decode_utf16(units.by_ref().take_while(|&u| u != 0).take(40)).collect::<Result<_, _>>().ok()?;
+    normalize_version(&text)
 }
 
 fn sign(file: &Path, version: Option<&str>, key_path: &Path) -> Result<(), String> {
@@ -148,8 +154,8 @@ fn sign(file: &Path, version: Option<&str>, key_path: &Path) -> Result<(), Strin
     let version = match version {
         Some(v) => v.to_string(),
         None => {
-            let def = repo_version().unwrap_or_default();
-            let v = ask(&format!("Numéro de cette version [{def}] : "));
+            let def = exe_version(&bytes).unwrap_or_default();
+            let v = ask(&format!("Numéro de cette version : {def}\nAppuie sur Entrée si c'est bon (sinon tape le bon numéro) : "));
             if v.is_empty() { def } else { v }
         }
     };
@@ -166,26 +172,58 @@ fn sign(file: &Path, version: Option<&str>, key_path: &Path) -> Result<(), Strin
     let out = PathBuf::from(out);
     std::fs::write(&out, format!("{}\n", hex(&sig.to_bytes()))).map_err(|e| e.to_string())?;
     println!();
-    println!("Signature créée : {}", out.display());
+    println!("C'est signé ! Fichier créé : {}", out.display());
     println!("Ajoute ce fichier au brouillon de la version sur GitHub (Edit, puis glisser le fichier).");
     Ok(())
+}
+
+/// Chemin tapé ou glissé dans la fenêtre (Windows l'entoure parfois de guillemets).
+fn clean_path(s: &str) -> PathBuf {
+    PathBuf::from(s.trim().trim_matches('"'))
+}
+
+/// Double-clic (ou installateur glissé sur l'outil) : créer la clé, ou signer.
+fn interactive(file: Option<&str>) -> Result<(), String> {
+    let key = default_key();
+    if !key.exists() {
+        println!("Création de ta clé de signature des mises à jour de Lynxi.");
+        println!();
+        return create_key(&key);
+    }
+    let mut file = file.map(clean_path).unwrap_or_else(|| home().join("Downloads").join("Lynxi-Setup.exe"));
+    if !file.exists() {
+        println!("Je ne trouve pas {}.", file.display());
+        file = clean_path(&ask("Glisse Lynxi-Setup.exe dans cette fenêtre puis appuie sur Entrée : "));
+    }
+    sign(&file, None, &key)
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map(String::as_str);
+    let mut pause = false;
     let res = match arg(0) {
         Some("creer-cle") => create_key(&arg(1).map(PathBuf::from).unwrap_or_else(default_key)),
         Some("signer") => {
-            let file = arg(1).map(PathBuf::from).unwrap_or_else(|| home().join("Downloads").join("Lynxi-Setup.exe"));
+            let file = arg(1).map(clean_path).unwrap_or_else(|| home().join("Downloads").join("Lynxi-Setup.exe"));
             sign(&file, arg(2), &default_key())
         }
         Some("cle-publique") => load_key(&arg(1).map(PathBuf::from).unwrap_or_else(default_key))
             .map(|k| println!("{}", hex(k.verifying_key().as_bytes()))),
-        _ => Err("usage : lynxi-sign creer-cle | signer [Lynxi-Setup.exe] [version] | cle-publique".into()),
+        file => {
+            pause = true;
+            interactive(file)
+        }
     };
-    if let Err(e) = res {
+    if let Err(e) = &res {
+        eprintln!();
         eprintln!("Erreur : {e}");
+    }
+    if pause {
+        println!();
+        ask("Appuie sur Entrée pour fermer.");
+    }
+    if res.is_err() {
         std::process::exit(1);
     }
 }
@@ -200,6 +238,16 @@ mod tests {
         let f = encrypt_key(&seed, "un mot de passe long");
         assert_eq!(decrypt_key(&f, "un mot de passe long").unwrap().to_bytes(), seed);
         assert!(decrypt_key(&f, "mauvais").is_err());
+    }
+
+    #[test]
+    fn version_de_l_installateur() {
+        let mut exe = b"MZ....".to_vec();
+        for t in ["ProductVersion\0\0", "0.15.2\0"] {
+            exe.extend(t.encode_utf16().flat_map(u16::to_le_bytes));
+        }
+        assert_eq!(exe_version(&exe).as_deref(), Some("0.15.2"));
+        assert_eq!(exe_version(b"MZ rien"), None);
     }
 
     #[test]

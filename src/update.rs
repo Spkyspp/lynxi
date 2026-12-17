@@ -19,7 +19,7 @@ pub const REPO: &str = "Spkyspp/lynxi";
 const SETUP: &str = "Lynxi-Setup.exe";
 
 /// Clé publique Ed25519 (hexadécimal) qui signe les mises à jour. Créée avec
-/// `tools/lynxi-sign/creer-cle.bat` ; la clé privée correspondante reste sur le PC du mainteneur.
+/// lynxi-sign.exe (`tools/lynxi-sign`) ; la clé privée correspondante reste sur le PC du mainteneur.
 /// Vide : aucune mise à jour n'est acceptée.
 const UPDATE_KEY: &str = "";
 
