@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.15.0]
+
+### Security: signed updates
+- **Updates are now signed** with the maintainer's offline Ed25519 key. Lynxi only installs an update whose signature matches the key built into it, so even someone who took over the GitHub account could not push a fake update. Updating from 0.14.x works as usual.
 
 ### Improved: clearer errors, crash reports you control, friendlier first run
 - **Error messages you can understand**, in all 11 languages: instead of technical text like "os error 112" or "http status: 404", Lynxi now says what happened and what to do ("The disk is full: free up some space, then try again."). This covers downloads, video downloads, extensions, imports, sync and updates. The technical detail is kept in brackets when the cause is unknown.
