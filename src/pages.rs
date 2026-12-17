@@ -235,6 +235,8 @@ pub fn handler(
                         "updates": cfg!(windows),
                         // Navigateur par défaut (Windows seulement) : null ailleurs.
                         "defaultBrowser": if cfg!(windows) { json!(crate::is_default_browser()) } else { Value::Null },
+                        // Rapport à joindre à un signalement (versions et dernier plantage, rien de personnel).
+                        "report": crate::crash::report(&crate::data_dir(), &crate::i18n::resolve(&st.settings.language)),
                         "counts": { "history": st.history.len(), "bookmarks": st.bookmarks.len() },
                         "doh": crate::DOH.iter().map(|d| json!([d.0, d.1])).collect::<Vec<_>>(),
                         "blocked": st.privacy.blocked,
@@ -318,6 +320,11 @@ pub fn handler(
                             st.save_settings();
                             return json_resp(json!({ "ok": true }));
                         }
+                        "crash-github" => {
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("crashgithub:0".into()));
+                            return json_resp(json!({ "ok": true }));
+                        }
                         "update-check" => {
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action("updatecheck:0".into()));
@@ -339,11 +346,12 @@ pub fn handler(
                         }
                         "import" => {
                             let res = crate::importer::import(&s("source"), a["bookmarks"] == true, a["history"] == true, &mut st);
+                            let lang = crate::i18n::resolve(&st.settings.language);
                             drop(st);
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action("refresh:0".into()));
                             return json_resp(match res {
                                 Ok((b, h)) => json!({ "ok": true, "bookmarks": b, "history": h }),
-                                Err(e) => json!({ "ok": false, "error": e }),
+                                Err(e) => json!({ "ok": false, "error": crate::errors::friendly(&lang, &e) }),
                             });
                         }
                         // Fichier de favoris HTML (exporté depuis n'importe quel navigateur).

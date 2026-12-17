@@ -756,6 +756,14 @@ async function settings() {
           ${sw("auto_update")}</div>
         <div class="opt"><div></div><button id="updcheck">${esc(T("Rechercher les mises à jour"))}</button></div>` : ""}
       </section>
+
+      <section class="card" id="report">
+        <h3>${esc(T("Signaler un problème"))}</h3>
+        <p class="hint">${esc(T("Ce rapport aide à corriger les plantages. Il contient seulement les versions de Lynxi, de Windows et de WebView2, et la cause de la dernière erreur : jamais tes pages, ton historique ni tes mots de passe. Rien n'est envoyé tout seul."))}</p>
+        <textarea id="reptext" readonly rows="8" style="width:100%;box-sizing:border-box;font:12px ui-monospace,Consolas,monospace;resize:vertical;margin:8px 0">${esc(d.report)}</textarea>
+        <div class="opt"><div><p>${esc(T("Copie le rapport pour l'envoyer comme tu veux, ou ouvre un signalement sur GitHub déjà rempli (un compte GitHub est nécessaire)."))}</p></div>
+          <div style="display:flex;gap:8px"><button id="repcopy">${esc(T("Copier le rapport"))}</button><button class="primary" id="repgh">${esc(T("Signaler sur GitHub"))}</button></div></div>
+      </section>
       <p id="saved" class="hint" style="text-align:center;margin-top:16px;opacity:0;transition:opacity .3s">Enregistré</p>
     </div>`;
   const saved = () => { $("#saved").style.opacity = 1; setTimeout(() => $("#saved").style.opacity = 0, 1200); };
@@ -787,6 +795,9 @@ async function settings() {
   $("#modsave").onclick = () => style("custom_css", $("#mods").value);
   if ($("#setdef")) $("#setdef").onclick = () => act({ cmd: "set-default" });
   if ($("#updcheck")) $("#updcheck").onclick = () => act({ cmd: "update-check" });
+  $("#repcopy").onclick = async () => { await navigator.clipboard.writeText(d.report); $("#repcopy").textContent = T("Copié"); };
+  $("#repgh").onclick = () => act({ cmd: "crash-github" });
+  if (location.hash === "#report") $("#report").scrollIntoView();
   if ($("#keepsave")) $("#keepsave").onclick = () => act({ cmd: "set-keep", value: $("#keep").value }).then(saved);
   // Conteneurs : toute modification renvoie la liste complète.
   const ctrList = () => [...document.querySelectorAll(".ctrrow")].map((r) => ({ id: +r.dataset.id, color: r.querySelector("[type=color]").value, name: r.querySelector("[type=text]").value.trim() }));
@@ -994,7 +1005,7 @@ async function tasks() {
 
 // ---------- Bienvenue ----------
 async function welcome() {
-  document.title = "Bienvenue dans Lynxi";
+  document.title = T("Bienvenue dans {0}", "Lynxi");
   const d = await api("settings"), st = d.settings;
   const langOpts = [["auto", "Automatique"], ...d.languages];
   $("#app").innerHTML = `
@@ -1003,9 +1014,9 @@ async function welcome() {
       <h1>${T("Bienvenue dans {0}", "Lynx<span>i</span>")}</h1>
       <p class="lead">Un navigateur léger, rapide et respectueux de ta vie privée.</p>
       <div class="feats">
-        <div class="feat"><b>🛡 Vie privée</b>Pubs, traqueurs et bandeaux de cookies bloqués, HTTPS et DNS sécurisé activés.</div>
-        <div class="feat"><b>⚡ Léger</b>Les onglets inactifs sont mis en veille puis déchargés pour économiser la mémoire.</div>
-        <div class="feat"><b>🧩 Complet</b>Extensions Chrome, mots de passe, mode lecture, onglets verticaux, écran partagé…</div>
+        <div class="feat"><b>Vie privée</b>Pubs, traqueurs et bandeaux de cookies bloqués, HTTPS et DNS sécurisé activés.</div>
+        <div class="feat"><b>Léger</b>Les onglets inactifs sont mis en veille puis déchargés pour économiser la mémoire.</div>
+        <div class="feat"><b>Complet</b>Extensions Chrome, mots de passe, mode lecture, onglets verticaux, écran partagé…</div>
       </div>
       <section class="card">
         <h3>Personnalise Lynxi</h3>
@@ -1017,8 +1028,10 @@ async function welcome() {
           <select id="engine">${d.engines.map(e => `<option value="${e.id}" ${e.id === st.engine ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Onglets verticaux</b><p>Les onglets dans une colonne à gauche.</p></div>
           <label class="switch"><input type="checkbox" id="vt" ${st.vertical_tabs ? "checked" : ""}><span></span></label></div>
-        ${d.importSources.length ? `<div class="opt"><div><b>Importer depuis ${esc(d.importSources[0][1])}</b><p>Favoris et historique. Tu pourras aussi importer tes mots de passe dans les paramètres.</p><p id="impres"></p></div>
+        ${d.importSources.length ? `<div class="opt"><div><b>${esc(T("Importer depuis {0}", d.importSources[0][1]))}</b><p>Favoris et historique. Tu pourras aussi importer tes mots de passe dans les paramètres.</p><p id="impres"></p></div>
           <button id="imp">Importer</button></div>` : ""}
+        ${d.defaultBrowser === false ? `<div class="opt"><div><b>${esc(T("Navigateur par défaut"))}</b><p>${esc(T("Les liens que tu ouvres (mails, documents, applications) s'ouvriront dans Lynxi."))}</p></div>
+          <button id="defb">${esc(T("Définir par défaut"))}</button></div>` : ""}
       </section>
       <button class="primary go" id="go">Commencer</button>
       <p class="hint" style="margin-top:14px">Tout se règle plus tard dans ⋮ → Paramètres.</p>
@@ -1033,6 +1046,7 @@ async function welcome() {
     const r = await act({ cmd: "import", source: d.importSources[0][0], bookmarks: true, history: true }).then(r => r.json());
     $("#impres").textContent = r.ok ? T("Importé : {0} favoris et {1} pages d'historique.", r.bookmarks, r.history) : T("L'import a échoué : {0}", r.error);
   };
+  if ($("#defb")) $("#defb").onclick = () => act({ cmd: "set-default" });
   $("#go").onclick = () => { location.href = location.origin + "/newtab"; };
 }
 

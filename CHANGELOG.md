@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Improved: clearer errors, crash reports you control, friendlier first run
+- **Error messages you can understand**, in all 11 languages: instead of technical text like "os error 112" or "http status: 404", Lynxi now says what happened and what to do ("The disk is full: free up some space, then try again."). This covers downloads, video downloads, extensions, imports, sync and updates. The technical detail is kept in brackets when the cause is unknown.
+- Downloads handled by WebView2 now say why they failed (no space, access denied, connection lost, blocked by Windows…) instead of just "Download failed".
+- **New "Report a problem" section** in Settings: it shows the exact report (Lynxi, Windows and WebView2 versions, language, last crash) so you can read it before anything leaves your computer, with "Copy report" and "Report on GitHub" buttons. Nothing is ever sent automatically.
+- After a crash, "Report the problem" now opens that report first instead of going straight to GitHub.
+- Welcome page: no more emojis, the "Import from…" line is translated, and you can make Lynxi your default browser right from the first run.
+
 ### Fixed
 - Video downloads no longer fail on titles that Windows cannot use as file names: reserved names ("CON", "NUL", "COM1"...) and very long titles made of emoji.
 

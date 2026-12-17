@@ -7,6 +7,7 @@
 mod accel;
 mod adblock;
 mod crash;
+mod errors;
 mod extensions;
 mod i18n;
 mod importer;
@@ -3834,7 +3835,7 @@ impl App {
                 }
                 Err(e) => {
                     if manual {
-                        let text = self.tr("Impossible de vérifier les mises à jour : {0}", &[&e]);
+                        let text = self.tr("Impossible de vérifier les mises à jour : {0}", &[&errors::friendly(&self.lang, &e)]);
                         self.show_info(text, vec![], Some(10));
                     }
                 }
@@ -3847,7 +3848,7 @@ impl App {
                         return true;
                     }
                     Err(e) => {
-                        let text = self.tr("La mise à jour a échoué : {0}", &[&e]);
+                        let text = self.tr("La mise à jour a échoué : {0}", &[&errors::friendly(&self.lang, &e)]);
                         self.show_info(text, vec![], Some(10));
                     }
                 }
@@ -4167,7 +4168,7 @@ impl App {
                 self.syncing = false;
                 let text = match &res {
                     Ok((b, p)) => format!("ok:{b}:{p}"),
-                    Err(e) => format!("error:{e}"),
+                    Err(e) => format!("error:{}", errors::friendly(&self.lang, e)),
                 };
                 if first && res.is_err() {
                     // Mauvaise phrase secrète ou dossier inaccessible : la synchronisation n'est pas activée.
@@ -4190,14 +4191,14 @@ impl App {
                         #[cfg(not(windows))]
                         let _ = path;
                     }
-                    Err(e) => self.store.lock().unwrap().ext_status = format!("error:{e}"),
+                    Err(e) => self.store.lock().unwrap().ext_status = format!("error:{}", errors::friendly(&self.lang, &e)),
                 }
                 self.refresh_pages("extensions");
             }
             UserEvent::ExtAdded(res) => {
                 self.store.lock().unwrap().ext_status = match res {
                     Ok(name) => format!("done:{name}"),
-                    Err(e) => format!("error:{e}"),
+                    Err(e) => format!("error:{}", errors::friendly(&self.lang, &e)),
                 };
                 #[cfg(windows)]
                 win::list_extensions(&self.toolbar, self.proxy.clone());
@@ -4386,10 +4387,10 @@ impl App {
                 }
             }
             "crashsend" => {
+                // On montre d'abord le rapport (rien n'est envoyé sans que l'utilisateur le voie).
                 self.close_info();
-                if let Some(r) = self.crash_report.take() {
-                    self.open_tab(Some(crash::issue_url(&r)), false, None);
-                }
+                self.crash_report = None;
+                self.open_tab(Some(format!("{}#report", internal_url("settings"))), false, None);
             }
             "updatenow" => {
                 if let Some(u) = self.pending_update.clone() {
@@ -4829,7 +4830,7 @@ impl App {
                 }
             }
             video::Msg::InstallFailed(e) => {
-                let text = self.tr("L'installation des outils vidéo a échoué : {0}", &[&e]);
+                let text = self.tr("L'installation des outils vidéo a échoué : {0}", &[&errors::friendly(&self.lang, &e)]);
                 self.show_info(text, vec![], Some(12));
             }
             video::Msg::Failed(e) => {
@@ -4839,7 +4840,7 @@ impl App {
                     "live" => self.tr("Un direct ne peut pas être téléchargé pendant qu'il est en cours.", &[]),
                     "nothing" | "unsupported" => self.tr("Aucune vidéo téléchargeable sur cette page.", &[]),
                     "tools" => self.tr("Les outils vidéo ont été modifiés ou abîmés : choisis à nouveau « Télécharger la vidéo » pour les réinstaller.", &[]),
-                    _ => self.tr("Impossible de lire la vidéo : {0}", &[&e]),
+                    _ => self.tr("Impossible de lire la vidéo : {0}", &[&errors::friendly(&self.lang, &e)]),
                 };
                 self.show_info(text, vec![], Some(10));
             }
@@ -4922,9 +4923,10 @@ impl App {
     /// Comme pour les téléchargements accélérés, avec des messages d'erreur traduits.
     fn video_notify(&self) -> accel::Notify {
         let inner = accel_notify(self.store.clone(), self.proxy.clone());
-        let tools = self.tr("Les outils vidéo ont été modifiés ou abîmés : choisis à nouveau « Télécharger la vidéo » pour les réinstaller.", &[]);
+        // Texte français : `accel_notify` le traduit (comme toutes les erreurs de téléchargement).
+        let tools = "Les outils vidéo ont été modifiés ou abîmés : choisis à nouveau « Télécharger la vidéo » pour les réinstaller.";
         Arc::new(move |id, u| match u {
-            accel::Update::Failed(e) if e == "tools" => inner(id, accel::Update::Failed(tools.clone())),
+            accel::Update::Failed(e) if e == "tools" => inner(id, accel::Update::Failed(tools.to_string())),
             u => inner(id, u),
         })
     }
@@ -4973,6 +4975,11 @@ impl App {
             }
             "updatecheck" => {
                 update::check(self.proxy.clone(), true);
+                return;
+            }
+            "crashgithub" => {
+                let report = crash::report(&data_dir(), &self.lang);
+                self.open_tab(Some(crash::issue_url(&report)), false, None);
                 return;
             }
             "cookiesweep" => {
@@ -5225,7 +5232,8 @@ pub fn accel_notify(store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent>) 
             accel::Update::Paused => st.set_download_paused(id, true),
             accel::Update::Canceled => st.finish_download(id, "canceled", None),
             accel::Update::Failed(e) => {
-                st.set_download_error(id, e);
+                let lang = i18n::resolve(&st.settings.language);
+                st.set_download_error(id, errors::friendly(&lang, &e));
                 st.finish_download(id, "failed", None);
             }
         }

@@ -109,7 +109,7 @@ pub fn parse_crx<'a>(data: &'a [u8], id: &str) -> Result<(&'a [u8], Option<Vec<u
     let version = u32::from_le_bytes(data[4..8].try_into().unwrap());
     let len = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
     if version != 3 || 12 + len > data.len() {
-        return Err(format!("format d'extension non pris en charge (version {version})"));
+        return Err("format d'extension non pris en charge".into());
     }
     let header = &data[12..12 + len];
     let key = proto_fields(header)
@@ -134,12 +134,12 @@ pub fn unzip(zip: &[u8], dest: &Path) -> Result<usize, String> {
         if !zip.get(p..).map(|z| z.starts_with(b"PK\x01\x02")).unwrap_or(false) {
             return Err("archive zip abîmée".into());
         }
-        let method = u16_at(p + 10).ok_or("zip")?;
-        let csize = u32_at(p + 20).ok_or("zip")?;
-        let usize_ = u32_at(p + 24).ok_or("zip")?;
-        let (nlen, elen, clen) = (u16_at(p + 28).ok_or("zip")?, u16_at(p + 30).ok_or("zip")?, u16_at(p + 32).ok_or("zip")?);
-        let local = u32_at(p + 42).ok_or("zip")?;
-        let name = String::from_utf8_lossy(zip.get(p + 46..p + 46 + nlen).ok_or("zip")?).replace('\\', "/");
+        let method = u16_at(p + 10).ok_or("archive zip invalide")?;
+        let csize = u32_at(p + 20).ok_or("archive zip invalide")?;
+        let usize_ = u32_at(p + 24).ok_or("archive zip invalide")?;
+        let (nlen, elen, clen) = (u16_at(p + 28).ok_or("archive zip invalide")?, u16_at(p + 30).ok_or("archive zip invalide")?, u16_at(p + 32).ok_or("archive zip invalide")?);
+        let local = u32_at(p + 42).ok_or("archive zip invalide")?;
+        let name = String::from_utf8_lossy(zip.get(p + 46..p + 46 + nlen).ok_or("archive zip invalide")?).replace('\\', "/");
         p += 46 + nlen + elen + clen;
 
         // Pas de chemins qui sortent du dossier de l'extension.
@@ -151,14 +151,14 @@ pub fn unzip(zip: &[u8], dest: &Path) -> Result<usize, String> {
             std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
             continue;
         }
-        let lnlen = u16_at(local + 26).ok_or("zip")?;
-        let lelen = u16_at(local + 28).ok_or("zip")?;
+        let lnlen = u16_at(local + 26).ok_or("archive zip invalide")?;
+        let lelen = u16_at(local + 28).ok_or("archive zip invalide")?;
         let start = local + 30 + lnlen + lelen;
         let raw = zip.get(start..start + csize).ok_or("archive zip tronquée")?;
         let bytes = match method {
             0 => raw.to_vec(),
             8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, 64 << 20).map_err(|_| "décompression impossible")?,
-            m => return Err(format!("méthode de compression {m} non prise en charge")),
+            _ => return Err("méthode de compression non prise en charge".into()),
         };
         if bytes.len() != usize_ {
             return Err("fichier abîmé dans l'archive".into());

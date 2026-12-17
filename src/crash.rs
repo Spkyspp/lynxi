@@ -57,26 +57,97 @@ pub fn install(dir: &Path) {
     }
 }
 
-/// Rapport de la dernière fois (s'il y en a un), qui est alors mis de côté.
+/// Plantage de la dernière fois (s'il y en a un), qui est alors mis de côté dans
+/// `crash-previous.log` (on peut encore le voir et l'envoyer depuis les Paramètres).
 pub fn take_report(dir: &Path) -> Option<String> {
     let path = dir.join("crash.log");
     let text = std::fs::read_to_string(&path).ok()?;
     let _ = std::fs::rename(&path, dir.join("crash-previous.log"));
+    tail(&text)
+}
+
+/// Les 5 dernières lignes non vides.
+fn tail(text: &str) -> Option<String> {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = lines[lines.len().saturating_sub(5)..].join("\n");
     (!tail.is_empty()).then_some(tail)
 }
 
+/// Version de Windows (« 23H2, build 22631 »), lue dans le registre.
+#[cfg(windows)]
+fn windows_version() -> String {
+    use windows_core::{w, PCWSTR};
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let read = |name: PCWSTR| {
+        let mut buf = [0u16; 64];
+        let mut size = (buf.len() * 2) as u32;
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+                name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
+        };
+        if r.is_err() {
+            return String::new();
+        }
+        let len = (size as usize / 2).saturating_sub(1).min(buf.len());
+        String::from_utf16_lossy(&buf[..len])
+    };
+    let (display, build) = (read(w!("DisplayVersion")), read(w!("CurrentBuild")));
+    let build: u32 = build.parse().unwrap_or(0);
+    // Windows 11 se présente encore comme « Windows 10 » : on le reconnaît à son numéro de build.
+    let name = if build >= 22000 { "Windows 11" } else { "Windows 10" };
+    format!("{name} {display} (build {build})")
+}
+
+#[cfg(not(windows))]
+fn windows_version() -> String {
+    std::env::consts::OS.to_string()
+}
+
+/// Rapport complet : versions (Lynxi, Windows, WebView2), langue, et le dernier plantage.
+/// Il ne contient rien de personnel (ni pages visitées, ni nom d'utilisateur, ni dossiers).
+pub fn report(dir: &Path, lang: &str) -> String {
+    let crash = std::fs::read_to_string(dir.join("crash-previous.log")).ok().and_then(|t| tail(&t));
+    format!(
+        "Lynxi {}\n{} {}\nWebView2 {}\nLanguage: {lang}\n\n{}",
+        env!("CARGO_PKG_VERSION"),
+        windows_version(),
+        std::env::consts::ARCH,
+        wry::webview_version().unwrap_or_else(|_| "?".into()),
+        crash.unwrap_or_else(|| "No crash recorded.".into())
+    )
+}
+
 /// Lien « nouveau signalement » sur GitHub, déjà rempli avec le rapport.
 pub fn issue_url(report: &str) -> String {
-    let body = format!(
-        "**What I was doing when Lynxi closed:**\n\n(describe it here)\n\n**Crash report:**\n```\n{report}\n```\n\nWindows: {}\n",
-        std::env::consts::ARCH
-    );
+    let body = format!("**What I was doing when the problem happened:**\n\n(describe it here)\n\n**Report:**\n```\n{report}\n```\n");
     format!(
         "https://github.com/{}/issues/new?title={}&body={}",
         crate::update::REPO,
-        crate::url_encode(&format!("Crash in Lynxi {}", env!("CARGO_PKG_VERSION"))),
+        crate::url_encode(&format!("Problem in Lynxi {}", env!("CARGO_PKG_VERSION"))),
         crate::url_encode(&body)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rapport() {
+        let dir = std::env::temp_dir().join(format!("lynxi-crash-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        assert!(super::report(&dir, "fr").contains("No crash recorded."));
+        std::fs::write(dir.join("crash.log"), "a\n\nb\n").unwrap();
+        assert_eq!(super::take_report(&dir).as_deref(), Some("a\nb"));
+        assert!(!dir.join("crash.log").exists());
+        let r = super::report(&dir, "en");
+        assert!(r.contains("a\nb") && r.contains(env!("CARGO_PKG_VERSION")));
+        assert!(super::issue_url(&r).starts_with("https://github.com/"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

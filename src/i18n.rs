@@ -71,6 +71,11 @@ pub fn resolve(setting: &str) -> String {
     if supported(&code) { code } else { "en".into() }
 }
 
+/// Ce texte français fait-il partie des textes traduits ?
+pub fn known(fr: &str) -> bool {
+    data()["strings"]["en"].get(fr).is_some()
+}
+
 /// Traduit un texte français ; {0}, {1}… sont remplacés par `args`.
 pub fn tr(lang: &str, fr: &str, args: &[&str]) -> String {
     let mut s = data()["strings"][lang][fr].as_str().unwrap_or(fr).to_string();

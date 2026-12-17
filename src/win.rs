@@ -558,12 +558,19 @@ pub fn setup(
                                 let mut s = st.lock().unwrap();
                                 s.set_download_paused(id, true);
                                 if reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED {
-                                    s.set_download_error(id, "connexion perdue".into());
+                                    let lang = crate::i18n::resolve(&s.settings.language);
+                                    s.set_download_error(id, crate::errors::friendly(&lang, "connexion perdue"));
                                 }
                                 drop(s);
                                 let _ = px.send_event(UserEvent::Downloads);
                                 return Ok(());
                             } else {
+                                // Cause de l'échec, en mots compréhensibles.
+                                let mut s = st.lock().unwrap();
+                                let lang = crate::i18n::resolve(&s.settings.language);
+                                let why = crate::errors::webview_download_reason(reason.0);
+                                s.set_download_error(id, crate::errors::friendly(&lang, why));
+                                drop(s);
                                 "failed"
                             }
                         };
