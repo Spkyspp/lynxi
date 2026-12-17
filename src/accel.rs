@@ -915,7 +915,20 @@ pub(crate) mod tests {
                             data.len(),
                             body.len()
                         );
-                        if body.len() > 1 && cuts.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1)).is_ok() {
+                        // Une coupure de moins à faire (sans `fetch_update`, déprécié dans les dernières versions de Rust).
+                        let cut = body.len() > 1 && {
+                            let mut c = cuts.load(Ordering::Relaxed);
+                            loop {
+                                if c == 0 {
+                                    break false;
+                                }
+                                match cuts.compare_exchange_weak(c, c - 1, Ordering::Relaxed, Ordering::Relaxed) {
+                                    Ok(_) => break true,
+                                    Err(now) => c = now,
+                                }
+                            }
+                        };
+                        if cut {
                             let _ = s.write_all(head.as_bytes());
                             let _ = s.write_all(&body[..body.len() / 2]);
                             let _ = s.shutdown(std::net::Shutdown::Both);
