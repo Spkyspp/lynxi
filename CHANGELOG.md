@@ -10,7 +10,7 @@
 - A hidden tab asking for a permission (camera, location, notifications…) is now refused silently. Before, Lynxi switched to that tab, so any background site could jump in front of the page you were reading.
 - Video downloads: a site can no longer make Lynxi save a video as a program (`.exe`, `.hta`…). Only real video and audio file types are accepted.
 - Bookmarks, history and the New tab page only open web links (`http`/`https`): a `javascript:` link can no longer run inside Lynxi's internal pages.
-- Updates: test versions (pre-releases) are never installed, and the installer is now downloaded into a new folder with a random name, so no other program can place files next to it beforehand.
+- Updates: the installer is now downloaded into a new folder with a random name, so no other program can place files next to it beforehand.
 
 ### Fixed
 - Sync: a bookmark or password added or deleted while a sync was running is no longer lost.

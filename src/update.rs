@@ -58,13 +58,14 @@ pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// La version la plus récente publiée (brouillons et préversions exclus), si elle est plus récente que celle-ci.
+/// La version la plus récente publiée (brouillons exclus), si elle est plus récente que celle-ci.
 pub fn newest(releases: &serde_json::Value, current: &str) -> Option<Update> {
     let cur = parse_version(current)?;
     let mut best: Option<((u32, u32, u32), Update)> = None;
     for r in releases.as_array()? {
-        // Brouillons et préversions (versions de test) : jamais proposés.
-        if r["draft"].as_bool().unwrap_or(true) || r["prerelease"].as_bool().unwrap_or(false) {
+        // Brouillons : jamais proposés. Les préversions (bêta) le sont : Lynxi publie ses versions ainsi,
+        // et elles sont signées comme les autres.
+        if r["draft"].as_bool().unwrap_or(true) {
             continue;
         }
         let Some(v) = r["tag_name"].as_str().and_then(parse_version) else { continue };
@@ -210,9 +211,6 @@ mod tests {
             rel("v0.11.0", false, full()),
             rel("v0.9.0", false, full()),
         ]);
-        let mut pre = rel("v0.13.0", false, full());
-        pre["prerelease"] = true.into(); // préversion : ignorée
-        let list = serde_json::Value::Array([vec![pre], list.as_array().unwrap().clone()].concat());
         let u = newest(&list, "0.10.0").unwrap();
         assert_eq!(u.version, "0.11.0");
         assert_eq!(u.setup_url, format!("https://github.com/{REPO}/releases/download/v1/Lynxi-Setup.exe"));
