@@ -58,12 +58,13 @@ pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// La version la plus récente publiée (brouillons exclus), si elle est plus récente que celle-ci.
+/// La version la plus récente publiée (brouillons et préversions exclus), si elle est plus récente que celle-ci.
 pub fn newest(releases: &serde_json::Value, current: &str) -> Option<Update> {
     let cur = parse_version(current)?;
     let mut best: Option<((u32, u32, u32), Update)> = None;
     for r in releases.as_array()? {
-        if r["draft"].as_bool().unwrap_or(true) {
+        // Brouillons et préversions (versions de test) : jamais proposés.
+        if r["draft"].as_bool().unwrap_or(true) || r["prerelease"].as_bool().unwrap_or(false) {
             continue;
         }
         let Some(v) = r["tag_name"].as_str().and_then(parse_version) else { continue };
@@ -164,7 +165,11 @@ pub fn download(u: Update, proxy: EventLoopProxy<UserEvent>) {
             if !signature_ok(UPDATE_KEY, &u.version, &got, &sig) {
                 return Err("signature de la mise à jour invalide : elle n'a pas été installée".into());
             }
-            let path = std::env::temp_dir().join(format!("Lynxi-Setup-{}.exe", u.version));
+            // Dossier neuf, au nom imprévisible : aucun autre programme ne peut y avoir déposé de DLL
+            // que l'installateur chargerait, ni remplacer le fichier à l'avance.
+            let dir = std::env::temp_dir().join(format!("lynxi-update-{}", crate::random_token()));
+            std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+            let path = dir.join(format!("Lynxi-Setup-{}.exe", u.version));
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
             Ok(path)
         };
@@ -205,6 +210,9 @@ mod tests {
             rel("v0.11.0", false, full()),
             rel("v0.9.0", false, full()),
         ]);
+        let mut pre = rel("v0.13.0", false, full());
+        pre["prerelease"] = true.into(); // préversion : ignorée
+        let list = serde_json::Value::Array([vec![pre], list.as_array().unwrap().clone()].concat());
         let u = newest(&list, "0.10.0").unwrap();
         assert_eq!(u.version, "0.11.0");
         assert_eq!(u.setup_url, format!("https://github.com/{REPO}/releases/download/v1/Lynxi-Setup.exe"));

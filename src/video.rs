@@ -681,14 +681,23 @@ struct Proc {
 
 impl Proc {
     fn spawn(mut c: Command) -> Result<Proc, String> {
-        let child = c.spawn().map_err(|e| e.to_string())?;
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut child = c.spawn().map_err(|e| e.to_string())?;
         #[cfg(windows)]
         {
             use std::os::windows::io::AsRawHandle;
             use windows::Win32::Foundation::HANDLE;
             use windows::Win32::System::JobObjects::*;
             let job = unsafe {
-                let job = CreateJobObjectW(None, windows::core::PCWSTR::null()).map_err(|e| e.to_string())?;
+                // Sans groupe de processus, le programme lancé ne serait jamais arrêté : on l'arrête tout de suite.
+                let job = match CreateJobObjectW(None, windows::core::PCWSTR::null()) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(e.to_string());
+                    }
+                };
                 let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
                 info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                 let _ = SetInformationJobObject(
@@ -835,7 +844,7 @@ fn stream_of(f: &Value) -> Option<Stream> {
     let url = s(f, "url");
     let size = num(f, "filesize") as u64;
     let ext = s(f, "ext");
-    if s(f, "protocol") != "https" || !url.starts_with("https://") || size == 0 || !safe_id(ext) || url.len() > 8192 {
+    if s(f, "protocol") != "https" || !url.starts_with("https://") || size == 0 || !media_ext(ext) || url.len() > 8192 {
         return None;
     }
     let ua = f.get("http_headers").and_then(|h| h.get("User-Agent")).and_then(|v| v.as_str()).unwrap_or("Mozilla/5.0");
@@ -899,6 +908,13 @@ fn fmt_size(f: &Value, duration: f64) -> u64 {
     } else {
         (num(f, "tbr") * duration * 125.0) as u64
     }
+}
+
+/// Extension d'un fichier vidéo ou audio. Elle vient de la description envoyée par le site : sans
+/// cette liste, un site pourrait faire enregistrer « video.exe » ou « video.hta » dans Téléchargements.
+fn media_ext(ext: &str) -> bool {
+    const OK: &[&str] = &["mp4", "m4v", "webm", "mkv", "mov", "flv", "3gp", "ts", "m4a", "mp3", "ogg", "oga", "opus", "aac", "flac", "wav"];
+    OK.contains(&ext.to_ascii_lowercase().as_str())
 }
 
 /// Caractères permis dans un sélecteur de formats (les identifiants de yt-dlp).
@@ -1351,7 +1367,7 @@ fn run_accelerated(
             Err(_) => return Ok(None),
         },
     };
-    if choice.streams.is_empty() || choice.streams.len() > 2 || !safe_id(&choice.ext) {
+    if choice.streams.is_empty() || choice.streams.len() > 2 || !media_ext(&choice.ext) {
         return Ok(None);
     }
     let total: u64 = choice.streams.iter().map(|s| s.size).sum();
@@ -1484,6 +1500,19 @@ fn hide(p: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extensions_permises() {
+        for ok in ["mp4", "webm", "MKV", "m4a", "opus"] {
+            assert!(media_ext(ok), "{ok}");
+        }
+        for bad in ["exe", "bat", "hta", "lnk", "scr", "js", "mp4.exe", "", "html"] {
+            assert!(!media_ext(bad), "{bad}");
+        }
+        // Un format à l'extension dangereuse n'est jamais téléchargé directement.
+        let f = serde_json::json!({ "url": "https://v.example/x", "filesize": 10, "ext": "exe", "protocol": "https" });
+        assert!(stream_of(&f).is_none());
+    }
 
     const SUMS: &[u8] = include_bytes!("../tests/data/yt-dlp-SHA2-256SUMS");
     const SIG: &[u8] = include_bytes!("../tests/data/yt-dlp-SHA2-256SUMS.sig");

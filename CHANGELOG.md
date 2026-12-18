@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.15.2]
+
+### Security
+- **Tab titles and video titles could take control of Lynxi.** A web page whose title contained `</script>` could run its own code inside the tab search (Ctrl+Shift+A) or a right-click menu (for example the "Download video" menu with a crafted video title), with the same rights as Lynxi's own interface, including opening files on the computer. Text coming from websites is now always escaped before it is put in Lynxi's menus.
+- Lynxi's interface (tab bar, menus, side panel…) now only accepts commands from its own built-in pages. Before, any page that was not a regular website (for example an extension page) was trusted too.
+- Links or files dragged onto the tab bar, the sidebar or a menu are now ignored: before, a dropped link could replace the tab bar with the dropped page.
+- **Hidden tabs can no longer open pop-ups or new tabs.** With "Floating video" on, Lynxi briefly lets the tab you leave act as if you had clicked it (so its video can go into a small window). A page could use that moment to open ads or other pages. Pages can also no longer replace the floating-video functions.
+- A hidden tab asking for a permission (camera, location, notifications…) is now refused silently. Before, Lynxi switched to that tab, so any background site could jump in front of the page you were reading.
+- Video downloads: a site can no longer make Lynxi save a video as a program (`.exe`, `.hta`…). Only real video and audio file types are accepted.
+- Bookmarks, history and the New tab page only open web links (`http`/`https`): a `javascript:` link can no longer run inside Lynxi's internal pages.
+- Updates: test versions (pre-releases) are never installed, and the installer is now downloaded into a new folder with a random name, so no other program can place files next to it beforehand.
+
+### Fixed
+- Sync: a bookmark or password added or deleted while a sync was running is no longer lost.
+- Passwords: syncing no longer renumbers every saved password, which could make the Passwords page or the security check edit or point to the wrong account until the page was reloaded.
+- The "go to tab" shortcut no longer crashes with tab number 0.
+- Video downloads: if Windows cannot create the process group for yt-dlp or FFmpeg, the program is stopped right away instead of being left running.
+
 ## [0.15.1]
 
 ### Fixed

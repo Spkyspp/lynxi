@@ -199,8 +199,20 @@ pub fn run(store: &Arc<Mutex<Store>>, vault: &Arc<Mutex<Vault>>, dir: &str, pass
     std::fs::write(&tmp, data).map_err(|e| format!("écriture impossible : {e}"))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("écriture impossible : {e}"))?;
 
+    // Le chiffrement prend du temps : un favori ou un mot de passe ajouté (ou supprimé) pendant ce
+    // temps ne doit pas être écrasé. On refusionne donc avec l'état actuel au moment d'appliquer ;
+    // la prochaine synchronisation l'enverra dans le fichier.
+    let mut st = store.lock().unwrap();
+    let mut v = vault.lock().unwrap();
+    let current = Payload {
+        bookmarks: st.bookmarks.clone(),
+        removed_bookmarks: st.removed_bookmarks.clone(),
+        logins: v.logins.clone(),
+        removed_logins: v.removed.clone(),
+        updated: now(),
+    };
+    let merged = merge(&current, &merged);
     {
-        let mut st = store.lock().unwrap();
         let changed = st.bookmarks.len() != merged.bookmarks.len()
             || st.bookmarks.iter().zip(&merged.bookmarks).any(|(a, b)| a.url != b.url || a.title != b.title);
         if changed || st.removed_bookmarks.len() != merged.removed_bookmarks.len() {
@@ -210,7 +222,6 @@ pub fn run(store: &Arc<Mutex<Store>>, vault: &Arc<Mutex<Vault>>, dir: &str, pass
         st.save_settings();
     }
     {
-        let mut v = vault.lock().unwrap();
         let same = v.logins.len() == merged.logins.len()
             && merged.logins.iter().all(|m| v.logins.iter().any(|l| l.origin == m.origin && l.username == m.username && l.password == m.password));
         if !same || v.removed.len() != merged.removed_logins.len() {

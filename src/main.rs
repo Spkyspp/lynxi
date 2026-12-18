@@ -460,7 +460,7 @@ fn keys_js(st: &store::Settings) -> String {
     let map: std::collections::HashMap<&String, &String> =
         st.shortcuts.iter().filter(|(_, a)| SHORTCUTS.iter().any(|s| s.0 == a.as_str())).collect();
     let mut js = format!("window.__rfKeyMap = {};
-{}", serde_json::to_string(&map).unwrap_or_else(|_| "{}".into()), KEYS_JS);
+{}", script_json(&serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())), KEYS_JS);
     if st.gestures {
         let lang = i18n::resolve(&st.language);
         let t = |s: &str| i18n::tr(&lang, s, &[]);
@@ -571,17 +571,19 @@ const POPOUT_JS: &str = r##"(() => {
     return !snapFeed(v);
   };
   const pop = (v) => { v.disablePictureInPicture = false; return v.requestPictureInPicture(); };
-  window.__rfAutoPip = () => {
+  // Fonctions figées : la page ne peut pas les remplacer pour profiter du geste simulé de Lynxi.
+  const fix = (name, fn) => Object.defineProperty(window, name, { value: fn, writable: false, configurable: false });
+  fix("__rfAutoPip", () => {
     if (document.pictureInPictureElement || !document.pictureInPictureEnabled) return;
     const v = [...document.querySelectorAll("video")]
       .filter((v) => !v.paused && !v.ended && v.readyState > 2 && big(v) && real(v))
       .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
     if (v) pop(v).then(() => { auto = true; }).catch(() => {});
-  };
-  window.__rfAutoBack = () => {
+  });
+  fix("__rfAutoBack", () => {
     if (auto && document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
     auto = false;
-  };
+  });
   // Bouton au survol, en haut au centre de la vidéo.
   let host = null, btn = null, target = null, timer = 0, raf = 0;
   const make = () => {
@@ -804,6 +806,10 @@ struct App {
     context: WebContext,
     proxy: EventLoopProxy<UserEvent>,
     shared_proxy: Arc<Mutex<EventLoopProxy<UserEvent>>>,
+    /// Onglets cachés (toutes fenêtres) : ils ne peuvent pas ouvrir de fenêtre ni d'onglet. La vidéo
+    /// flottante leur donne un « geste » simulé en les quittant : sans ce verrou, une page pourrait
+    /// en profiter pour ouvrir des pubs quand on change d'onglet.
+    background_tabs: Arc<Mutex<std::collections::HashSet<u32>>>,
     store: Arc<Mutex<Store>>,
     token: String,
     active: u32,
@@ -1168,8 +1174,15 @@ fn build_host(target: &tao::event_loop::EventLoopWindowTarget<UserEvent>, near: 
 /// Message venant bien de l'interface de Lynxi (barre d'onglets, menus…), chargée depuis du HTML intégré.
 /// Si une de ces vues se retrouvait sur un vrai site (lien glissé dessus, par exemple), ce site ne doit
 /// pas pouvoir piloter le navigateur.
+/// Ces vues sont chargées avec du HTML en mémoire : leur adresse est alors « about:blank » (sans
+/// schéma pour le lecteur d'adresses, hôte « about »). Tout le reste (sites, fichiers, pages
+/// d'extension, javascript:…) est refusé.
 fn from_chrome(req: &wry::http::Request<String>) -> bool {
-    !matches!(req.uri().scheme_str(), Some("http" | "https" | "file" | "ftp" | "ws" | "wss"))
+    chrome_uri(req.uri())
+}
+
+fn chrome_uri(uri: &wry::http::Uri) -> bool {
+    uri.scheme_str().is_none() && uri.host() == Some("about")
 }
 
 /// Barre d'onglets et d'adresse d'une fenêtre (ses messages portent le numéro de la fenêtre).
@@ -1186,6 +1199,8 @@ fn build_toolbar(
         with_engine_options(WebViewBuilder::new_with_web_context(context), engine_args)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
             .with_html(html)
+            // Lien ou fichier glissé dessus : ignoré (la vue ne doit jamais quitter son HTML).
+            .with_drag_drop_handler(|_| true)
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
                 if !from_chrome(&req) { return; }
@@ -1288,6 +1303,7 @@ fn main() -> wry::Result<()> {
         host,
         context,
         shared_proxy: Arc::new(Mutex::new(proxy.clone())),
+        background_tabs: Arc::new(Mutex::new(std::collections::HashSet::new())),
         proxy,
         store,
         token: random_token(),
@@ -1722,6 +1738,8 @@ impl App {
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
+        // Caché tant qu'il n'est pas affiché (voir select).
+        if let Ok(mut b) = self.background_tabs.lock() { b.insert(id); }
         id
     }
 
@@ -1750,6 +1768,7 @@ impl App {
         }
 
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let background = self.background_tabs.clone();
         let register_protocol = if tor_port.is_some() {
             cfg!(windows) || !std::mem::replace(&mut self.tor_protocol, true)
         } else if let Some(c) = container {
@@ -1846,6 +1865,10 @@ impl App {
                 let _ = p3.send_event(UserEvent::Title(id, title));
             })
             .with_new_window_req_handler(move |url, features| {
+                // Onglet caché : refusé (pas de popup ni d'onglet ouvert « dans le dos » de l'utilisateur).
+                if background.lock().map(|b| b.contains(&id)).unwrap_or(false) {
+                    return wry::NewWindowResponse::Deny;
+                }
                 // Une vraie fenêtre popup (window.open avec une taille), comme « Se connecter avec Google » :
                 // elle doit rester liée à la page qui l'ouvre (window.opener), sinon elle reste grise.
                 if features.size.is_some() && (url.starts_with("https://") || url.is_empty() || url == "about:blank") {
@@ -1991,6 +2014,9 @@ impl App {
                 t.suspended = false; // WebView2 réveille l'onglet quand il redevient visible
             } else if t.hidden_since.is_none() {
                 t.hidden_since = Some(Instant::now());
+            }
+            if let Ok(mut b) = self.background_tabs.lock() {
+                if visible { b.remove(&t.id); } else { b.insert(t.id); }
             }
             #[cfg(windows)]
             if let Some(v) = &t.view { win::set_background(v, !visible); }
@@ -2504,6 +2530,8 @@ impl App {
             let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
                 .with_bounds(bounds)
                 .with_html(html)
+                // Lien ou fichier glissé dessus : ignoré (la vue ne doit jamais quitter son HTML).
+                .with_drag_drop_handler(|_| true)
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
                     if !from_chrome(&req) { return; }
@@ -2578,6 +2606,8 @@ impl App {
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(x, y, w, h))
             .with_html(html)
+            // Lien ou fichier glissé dessus : ignoré (la vue ne doit jamais quitter son HTML).
+            .with_drag_drop_handler(|_| true)
             .with_focused(true)
             .with_ipc_handler(move |req| {
                 if !from_chrome(&req) { return; }
@@ -2615,9 +2645,10 @@ impl App {
 
     /// Menu contextuel générique (liste d'éléments décrite en JSON).
     fn open_ctx(&mut self, kind: &str, items: serde_json::Value, x: f64, y: f64) {
+        // Le texte venu des sites est inséré en dernier, et jamais tel quel dans le <script>.
         let html = include_str!("ctxmenu.html")
-            .replace("{{ITEMS}}", &items.to_string())
-            .replace("{{I18N}}", &self.head());
+            .replace("{{I18N}}", &self.head())
+            .replace("{{ITEMS}}", &script_json(&items.to_string()));
         self.open_popup(kind, html, x, y, 280.0, 300.0);
     }
 
@@ -2705,9 +2736,10 @@ impl App {
                 "active": t.id == self.active, "audible": t.audible,
             }))
             .collect();
+        // Titres des pages : écrits par les sites, donc échappés pour le <script>.
         let html = include_str!("tabsearch.html")
-            .replace("{{TABS}}", &json!(tabs).to_string())
-            .replace("{{I18N}}", &self.head());
+            .replace("{{I18N}}", &self.head())
+            .replace("{{TABS}}", &script_json(&json!(tabs).to_string()));
         let x = if self.lang == "ar" {
             let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
             size.width - 380.0
@@ -2845,6 +2877,8 @@ impl App {
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(0.0, TABS_H + NAV_H, STRIP_W, 400.0))
             .with_html(html)
+            // Lien ou fichier glissé dessus : ignoré (la vue ne doit jamais quitter son HTML).
+            .with_drag_drop_handler(|_| true)
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
                 if !from_chrome(&req) { return; }
@@ -3014,6 +3048,8 @@ impl App {
             let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
                 .with_bounds(rect(x, y, 280.0, 80.0))
                 .with_html(html)
+                // Lien ou fichier glissé dessus : ignoré (la vue ne doit jamais quitter son HTML).
+                .with_drag_drop_handler(|_| true)
                 .with_transparent(true)
                 .with_focused(false)
                 .with_ipc_handler(move |req| {
@@ -3178,6 +3214,8 @@ impl App {
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(0.0, TABS_H + NAV_H, SIDEBAR_W, 400.0))
             .with_html(html)
+            // Lien ou fichier glissé dessus : ignoré (la vue ne doit jamais quitter son HTML).
+            .with_drag_drop_handler(|_| true)
             .with_background_color((r, g, b, 255))
             .with_ipc_handler(move |req| {
                 if !from_chrome(&req) { return; }
@@ -4009,7 +4047,7 @@ impl App {
             }
             UserEvent::Refresh => self.sync(),
             UserEvent::Icon(id, icon) => {
-                if id > PANEL_BASE {
+                if id >= PANEL_BASE {
                     // Icône d'un site du panneau : on la garde pour la barre.
                     let mut st = self.store.lock().unwrap();
                     if let Some(p) = st.settings.panels.iter_mut().find(|p| p.id == id - PANEL_BASE) {
@@ -4135,6 +4173,13 @@ impl App {
                 let _ = rid;
             }
             UserEvent::Permission(id, req, origin, kind) => {
+                // Onglet caché : refusé sans rien afficher. Avant, Lynxi basculait sur cet onglet, ce qui
+                // laissait n'importe quel site en arrière-plan s'afficher par-dessus la page en cours.
+                if self.background_tabs.lock().map(|b| b.contains(&id)).unwrap_or(false) {
+                    #[cfg(windows)]
+                    win::answer_permission(req, false);
+                    return false;
+                }
                 let what = match kind.as_str() {
                     "camera" => "ta caméra",
                     "microphone" => "ton micro",
@@ -4160,9 +4205,6 @@ impl App {
                 let private = self.tab(id).map(|t| t.private).unwrap_or(true);
                 self.show_info(text, buttons, None);
                 self.pending_perm = Some((req, origin, kind, private));
-                if id != self.active {
-                    self.select(id);
-                }
             }
             UserEvent::Synced(first, res) => {
                 self.syncing = false;
@@ -4453,8 +4495,10 @@ impl App {
                 }
             }
             _ if name.starts_with("tab") && name.len() == 4 => {
-                let n: usize = name[3..].parse().unwrap_or(1);
-                let i = if n == 9 { self.tabs.len() - 1 } else { (n - 1).min(self.tabs.len() - 1) };
+                // « tab1 » … « tab8 » : n-ième onglet ; « tab9 » : le dernier (« tab0 » ne fait plus planter).
+                let n: usize = name[3..].parse().unwrap_or(1).max(1);
+                let Some(last) = self.tabs.len().checked_sub(1) else { return false };
+                let i = if n == 9 { last } else { (n - 1).min(last) };
                 self.select(self.tabs[i].id);
             }
             "move" => {
@@ -5380,7 +5424,25 @@ fn url_encode(s: &str) -> String {
 
 /// Transforme une chaîne Rust en littéral JavaScript sûr.
 fn js_str(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()).replace('<', "\\u003c")
+    script_json(&serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()))
+}
+
+/// JSON à placer dans un bloc <script> d'une page de l'interface : aucun texte venu d'un site
+/// (titre d'onglet, de vidéo…) ne doit pouvoir fermer la balise (« </script> ») ni y ouvrir
+/// un commentaire HTML. Les séparateurs de ligne Unicode sont aussi échappés.
+fn script_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        match c {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn toolbar_html(head: &str, keys: &str) -> String {
@@ -5406,6 +5468,27 @@ mod tests {
         assert!(!risky_file(r"C:\Users\a\Downloads\photo.jpg"));
         assert!(!risky_file("document.pdf"));
         assert!(!risky_file("sans_extension"));
+    }
+
+    #[test]
+    fn json_dans_un_script() {
+        // Un titre de page ou de vidéo ne peut pas fermer la balise <script> des menus de Lynxi.
+        let tabs = json!([{ "title": "</script><script>ipc.postMessage('openfile:x')</script>\u{2028}&" }]).to_string();
+        let safe = script_json(&tabs);
+        assert!(!safe.contains('<') && !safe.contains('>') && !safe.contains('&') && !safe.contains('\u{2028}'));
+        let back: serde_json::Value = serde_json::from_str(&safe).unwrap();
+        assert_eq!(back, serde_json::from_str::<serde_json::Value>(&tabs).unwrap());
+        assert_eq!(js_str("a<b"), "\"a\\u003cb\"");
+    }
+
+    #[test]
+    fn messages_de_l_interface() {
+        let ok = |u: &str| u.parse::<wry::http::Uri>().map(|u| chrome_uri(&u)).unwrap_or(false);
+        assert!(ok("about:blank"));
+        for bad in ["https://exemple.fr/", "http://lynxi.localhost/settings", "file:///C:/x.html", "javascript:alert(1)",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html", "lynxi://localhost/settings", "data:text/html,x"] {
+            assert!(!ok(bad), "{bad}");
+        }
     }
 
     #[test]
@@ -5449,7 +5532,7 @@ mod tests {
         assert!(!is_search_text("https://github.com/a", g));
         assert!(!is_search_text("github.com/spkyspp", g));
         assert!(!is_search_text("localhost:8080", g));
-        assert_eq!(js_str("a\"b</script>"), "\"a\\\"b\\u003c/script>\"");
+        assert_eq!(js_str("a\"b</script>"), "\"a\\\"b\\u003c/script\\u003e\"");
         assert_eq!(display_url(&internal_url("newtab")), "");
         assert_eq!(display_url(&internal_url("downloads")), "lynxi://downloads");
         // Anciennes adresses (RustFox) encore reconnues.

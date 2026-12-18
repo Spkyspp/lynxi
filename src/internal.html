@@ -198,6 +198,8 @@
 const PAGE = "{{PAGE}}", TOKEN = "{{TOKEN}}";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+// Lien vers un site (favori, historique) : seulement http(s), jamais « javascript: » qui s'exécuterait ici.
+const safeHref = (u) => /^https?:\/\//i.test(String(u ?? "")) ? esc(u) : "#";
 const api = (p) => fetch("/api/" + p, { headers: { "x-token": TOKEN } }).then(r => r.json());
 // Les paramètres partent dans le corps de la requête ; les petits sont aussi recopiés dans l'adresse,
 // car certains moteurs (WebKitGTK) ne transmettent pas le corps aux pages internes.
@@ -265,7 +267,7 @@ async function newtab() {
       <h1 class="logo">Lynx<span>i</span></h1>
       <form id="f"><input id="q" autofocus autocomplete="off" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}"></form>
       <div class="tiles">${d.bookmarks.map(b => `
-        <a class="tile" href="${esc(b.url)}" title="${esc(b.title + "\n" + b.url)}">
+        <a class="tile" href="${safeHref(b.url)}" title="${esc(b.title + "\n" + b.url)}">
           ${b.icon ? `<div class="ic" style="background:var(--c4)"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
           <div class="nm">${esc(!b.title.trim() || /^https?:\/\//i.test(b.title.trim()) ? host(b.url) : b.title)}</div>
         </a>`).join("")}</div>
@@ -299,7 +301,7 @@ async function history() {
       const day = dayLabel(v.time);
       if (day !== last) { html += `<div class="day">${esc(day)}</div>`; last = day; }
       html += `<div class="row"><span class="time">${hhmm(v.time)}</span>
-        <a class="main" href="${esc(v.url)}"><span class="t">${esc(v.title || v.url)}</span><span class="u">${esc(host(v.url))}</span></a>
+        <a class="main" href="${safeHref(v.url)}"><span class="t">${esc(v.title || v.url)}</span><span class="u">${esc(host(v.url))}</span></a>
         <button class="x" data-url="${esc(v.url)}" data-time="${v.time}" title="Supprimer">✕</button></div>`;
     }
     $("#list").innerHTML = html;
@@ -331,7 +333,7 @@ async function bookmarks() {
     $("#list").innerHTML = shown.length ? shown.map(b => `
       <div class="row">
         <div class="ic" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-weight:700;color:var(--c0);background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>
-        <a class="main" href="${esc(b.url)}"><span class="t">${esc(b.title)}</span><span class="u">${esc(b.url)}</span></a>
+        <a class="main" href="${safeHref(b.url)}"><span class="t">${esc(b.title)}</span><span class="u">${esc(b.url)}</span></a>
         <button class="x" data-url="${esc(b.url)}" title="Retirer des favoris">✕</button>
       </div>`).join("") : `<p class="empty">${items.length ? "Aucun résultat" : "Aucun favori pour l'instant. Clique sur ☆ dans la barre d'adresse pour en ajouter."}</p>`;
   };

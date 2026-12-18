@@ -156,10 +156,19 @@ impl Vault {
     }
 
     /// Remplace les identifiants (après une synchronisation).
+    /// Un identifiant déjà connu (même site, même nom) garde son numéro : la page Mots de passe et le
+    /// bilan de sécurité ouverts pendant la synchronisation continuent de viser le bon compte.
     pub fn replace(&mut self, mut logins: Vec<Login>, removed: Vec<Removed>) {
+        let mut known: std::collections::HashMap<(String, String), u64> =
+            self.logins.iter().map(|l| ((l.origin.clone(), l.username.clone()), l.id)).collect();
         for l in &mut logins {
-            l.id = self.next_id;
-            self.next_id += 1;
+            match known.remove(&(l.origin.clone(), l.username.clone())) {
+                Some(id) => l.id = id,
+                None => {
+                    l.id = self.next_id;
+                    self.next_id += 1;
+                }
+            }
         }
         self.logins = logins;
         self.removed = removed;
@@ -328,6 +337,18 @@ mod tests {
         let v2 = Vault::open(dir.clone());
         assert_eq!(v2.logins.len(), 2);
         assert!(v2.export_csv().contains("\"nouveau\""));
+        // Après une synchronisation, un compte déjà connu garde son numéro.
+        let mut v = v2;
+        let id_a = v.find("https://a.fr", "moi").unwrap().id;
+        let mut synced = v.logins.clone();
+        synced.reverse();
+        synced.push(Login { id: 0, origin: "https://c.fr".into(), username: "lui".into(), password: "x".into(), created: 1, used: 1, modified: 1 });
+        v.replace(synced, Vec::new());
+        assert_eq!(v.find("https://a.fr", "moi").unwrap().id, id_a);
+        let mut ids: Vec<u64> = v.logins.iter().map(|l| l.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
