@@ -456,6 +456,10 @@ function dragStep() {
 }
 addEventListener("mousemove", (e) => {
   if (!drag) return;
+  // Bouton relâché sans que la barre le voie (hors de la fenêtre) : l'onglet reste où il est.
+  // (Pas d'annulation sur « blur » : cliquer un onglet donne le focus à sa page, la barre le perd
+  // aussitôt, et le glisser-déposer doit continuer.)
+  if (!(e.buttons & 1)) { endDrag(false); return; }
   if (!drag.moved) {
     if (Math.abs(e.clientX - drag.x) < 6 && Math.abs(e.clientY - drag.y) < 12 && e.clientY < innerHeight) return;
     // Un seul onglet : le tirer déplace la fenêtre.
@@ -488,7 +492,6 @@ function endDrag(drop) {
   render(S); // une mise à jour arrivée pendant le clic n'avait pas été affichée
 }
 addEventListener("mouseup", () => endDrag(true));
-addEventListener("blur", () => { if (drag && drag.moved) endDrag(false); else drag = null; });
 tabsEl.addEventListener("click", (e) => {
   const c = e.target.closest(".cls"); if (c) { const t = c.closest(".tab"); lockWidths(t); send("close:" + t.dataset.id); }
   const a = e.target.closest(".aud"); if (a) send("mute:" + a.closest(".tab").dataset.id);
