@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_HISTORY: usize = 3000;
 const MAX_DOWNLOADS: usize = 200;
@@ -389,6 +391,8 @@ pub struct Store {
     next_download: u32,
     pub privacy: Privacy,
     privacy_dirty: bool,
+    /// Historique modifié mais pas encore enregistré (voir `flush_history`).
+    history_dirty: bool,
     /// Sites pour lesquels l'utilisateur a choisi de continuer en HTTP (jusqu'à la fermeture).
     pub http_ok: HashSet<String>,
     /// Extensions chargées par WebView2 : (identifiant, nom, activée).
@@ -436,11 +440,79 @@ pub fn keep_broken(path: &Path) {
 
 fn save<T: Serialize>(path: &Path, value: &T) {
     if let Ok(json) = serde_json::to_vec(value) {
-        // Écriture atomique : fichier temporaire puis renommage.
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
+        write_atomic(path, &json);
+    }
+}
+
+/// Écriture faite par le fil d'arrière-plan : (fichier, contenu) ou « prévenir quand tout est écrit ».
+enum Write {
+    File(PathBuf, Vec<u8>),
+    Flush(Sender<()>),
+}
+
+/// Fil qui écrit les gros fichiers souvent modifiés (historique, session) sans bloquer la fenêtre :
+/// sur un disque lent ou avec l'antivirus qui analyse chaque fichier, une écriture peut prendre
+/// longtemps. Les écritures sont faites dans l'ordre ; si plusieurs attendent pour le même
+/// fichier, seule la dernière est faite.
+fn writer() -> &'static Mutex<Sender<Write>> {
+    static WRITER: OnceLock<Mutex<Sender<Write>>> = OnceLock::new();
+    WRITER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Write>();
+        std::thread::spawn(move || write_loop(rx));
+        Mutex::new(tx)
+    })
+}
+
+fn write_loop(rx: Receiver<Write>) {
+    while let Ok(first) = rx.recv() {
+        let mut batch = vec![first];
+        batch.extend(rx.try_iter());
+        let mut waiting = Vec::new();
+        for (i, job) in batch.iter().enumerate() {
+            match job {
+                Write::File(path, data) => {
+                    let newer = batch[i + 1..].iter().any(|j| matches!(j, Write::File(p, _) if p == path));
+                    if !newer {
+                        write_atomic(path, data);
+                    }
+                }
+                Write::Flush(done) => waiting.push(done.clone()),
+            }
         }
+        for done in waiting {
+            let _ = done.send(());
+        }
+    }
+}
+
+/// Écriture atomique : fichier temporaire puis renommage.
+fn write_atomic(path: &Path, data: &[u8]) {
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, data).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// Enregistre `value` dans `path` en arrière-plan.
+fn save_later<T: Serialize>(path: &Path, value: &T) {
+    let Ok(json) = serde_json::to_vec(value) else { return };
+    let job = Write::File(path.to_path_buf(), json);
+    // Fil d'écriture indisponible : on écrit tout de suite.
+    let unsent = match writer().lock() {
+        Ok(tx) => tx.send(job).err().map(|e| e.0),
+        Err(_) => Some(job),
+    };
+    if let Some(Write::File(path, json)) = unsent {
+        write_atomic(&path, &json);
+    }
+}
+
+/// Attend que les écritures en arrière-plan soient terminées (à la fermeture de Lynxi).
+pub fn flush_writes() {
+    let (tx, rx) = mpsc::channel();
+    let sent = writer().lock().map(|w| w.send(Write::Flush(tx)).is_ok()).unwrap_or(false);
+    if sent {
+        let _ = rx.recv_timeout(Duration::from_secs(10));
     }
 }
 
@@ -470,6 +542,7 @@ impl Store {
         Store {
             privacy,
             privacy_dirty: false,
+            history_dirty: false,
             http_ok: HashSet::new(),
             ext_loaded: Vec::new(),
             ext_status: String::new(),
@@ -519,8 +592,19 @@ impl Store {
         self.bookmarks_version += 1;
         save(&self.dir.join("bookmarks.json"), &self.bookmarks);
     }
-    pub fn save_history(&self) {
-        save(&self.dir.join("history.json"), &self.history);
+    pub fn save_history(&mut self) {
+        self.history_dirty = false;
+        save_later(&self.dir.join("history.json"), &self.history);
+    }
+    /// Historique modifié et pas encore enregistré ?
+    pub fn history_dirty(&self) -> bool {
+        self.history_dirty
+    }
+    /// Enregistre l'historique s'il a changé depuis la dernière fois.
+    pub fn flush_history(&mut self) {
+        if self.history_dirty {
+            self.save_history();
+        }
     }
     pub fn save_downloads(&self) {
         let list: Vec<&Download> = self.downloads.iter().filter(|d| !d.private).collect();
@@ -531,7 +615,7 @@ impl Store {
         load(&self.dir.join("session.json"))
     }
     pub fn save_session(&self, session: &Session) {
-        save(&self.dir.join("session.json"), session);
+        save_later(&self.dir.join("session.json"), session);
     }
 
     /// Le bloqueur est-il actif pour ce site ?
@@ -711,19 +795,21 @@ impl Store {
                 if !title.is_empty() {
                     last.title = title.into();
                 }
+                self.history_dirty = true;
                 return;
             }
         }
         self.history.insert(0, Visit { url: url.into(), title: title.into(), time: now() });
         self.history.truncate(MAX_HISTORY);
-        self.save_history();
+        // Enregistré un peu plus tard (voir `flush_history`), pas à chaque page.
+        self.history_dirty = true;
     }
 
     pub fn set_visit_title(&mut self, url: &str, title: &str) {
         if let Some(v) = self.history.iter_mut().take(20).find(|v| v.url == url) {
             if v.title != title {
                 v.title = title.into();
-                self.save_history();
+                self.history_dirty = true;
             }
         }
     }
@@ -946,6 +1032,23 @@ mod tests {
         assert!(!path.exists());
         let kept = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().starts_with("bookmarks.json.illisible-"));
         assert!(kept);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ecritures_en_arriere_plan() {
+        let dir = std::env::temp_dir().join(format!("lynxi-test-ecritures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.json");
+        // Plusieurs enregistrements à la suite : le fichier contient le dernier une fois tout écrit.
+        for n in 0..50u32 {
+            save_later(&path, &n);
+        }
+        flush_writes();
+        let last: u32 = load(&path);
+        assert_eq!(last, 49);
+        assert!(!path.with_extension("tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

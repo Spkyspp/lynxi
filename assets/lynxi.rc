@@ -1,7 +1,7 @@
 1 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 0,16,0,0
-PRODUCTVERSION 0,16,0,0
+FILEVERSION 0,16,1,0
+PRODUCTVERSION 0,16,1,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -11,8 +11,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Lynxi"
       VALUE "ProductName", "Lynxi"
-      VALUE "FileVersion", "0.16.0"
-      VALUE "ProductVersion", "0.16.0"
+      VALUE "FileVersion", "0.16.1"
+      VALUE "ProductVersion", "0.16.1"
       VALUE "OriginalFilename", "lynxi.exe"
       VALUE "InternalName", "lynxi"
       VALUE "CompanyName", "Spkyspp"

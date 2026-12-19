@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.16.1]
+
+### Fixed: freezes
+- **Lynxi no longer freezes on pages full of ads.** Every blocked ad, every title change and every bit of download progress used to redraw the whole tab bar right away. On streaming sites (dozens of blocked ads per page) or with a download running, that could keep the window busy for seconds. Updates are now grouped (at most about 40 per second) and only the tabs that actually changed are redrawn.
+- **No more disk writes on every page title change.** Sites that keep changing their title (unread counters, music players, timers…) made Lynxi save the history and the open tabs to disk each time, inside the window. These saves are now grouped (at most once every 2 seconds) and written in the background, so a slow disk or the antivirus can no longer freeze the window. Everything is still saved when Lynxi closes.
+- Tab previews (hover over a tab) are captured with faster encoding.
+
+### Improved: tab bar
+- **Lots of tabs no longer overflow** under the window buttons. Tabs shrink down to their icon (the open tab keeps its × button), then the bar scrolls: use the mouse wheel over the tabs, and a fade shows on the side where tabs are hidden. The open tab always stays visible.
+- **Easier to grab the window:** there is always free space next to the + button to move the window (or double-click to maximize), even with many tabs. With a single tab, dragging the tab moves the window.
+- **Animated tab dragging:** the tab you drag now lifts above the others and follows the mouse, and the other tabs slide aside to make room. When you drop it, it settles into place. The bar also scrolls when you drag a tab to its edge.
+- Opening and closing tabs is animated, and closing several tabs in a row with the × button (or middle click) keeps the tabs the same size until the mouse leaves the bar, so the next × is right under the mouse.
+- Tab icons no longer flicker when a page changes its title or finishes loading.
+
+### Fixed
+- The tab you click is highlighted right away, not only when you release the mouse button.
+- The maximize / restore button now updates when the window is maximized or restored another way (double-click on the bar, Windows+↑, dragging to the top of the screen).
+- Narrow tabs now hide their title again when the window is resized (before, only after the next tab change).
+- Ctrl+F now puts the cursor in the find bar the first time it opens.
+
 ## [0.16.0]
 
 ### Ad blocker: much stronger on streaming and download sites

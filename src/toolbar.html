@@ -47,9 +47,21 @@
   .aud.muted { color: var(--miss, #e66); }
   .tab.pinned .aud { position: absolute; right: 0; top: 1px; width: 14px; height: 14px; }
   .tab.pinned .aud svg { width: 10px; height: 10px; }
-  #tabs { display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 32px; }
-  .tab { position: relative; flex: 0 1 220px; min-width: 44px; height: 32px; display: flex; align-items: center; gap: 8px;
-         padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; color: var(--muted); cursor: default; }
+  /* Beaucoup d'onglets : ils rétrécissent jusqu'à l'icône seule, puis la barre défile (molette)
+     au lieu de passer sous les boutons de la fenêtre. Un dégradé montre qu'il y en a d'autres. */
+  #tabs { position: relative; display: flex; flex: 0 1 auto; min-width: 0; gap: 2px; height: 32px;
+          overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  #tabs::-webkit-scrollbar { display: none; }
+  #tabs.fl { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); }
+  #tabs.fr { -webkit-mask-image: linear-gradient(270deg, transparent, #000 28px); }
+  #tabs.fl.fr { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+  .tab { position: relative; flex: 0 1 220px; min-width: 34px; height: 32px; display: flex; align-items: center; gap: 8px;
+         padding: 0 6px 0 10px; border-radius: 6px 6px 0 0; color: var(--muted); cursor: default;
+         container-type: inline-size; contain-intrinsic-inline-size: 204px; }
+  /* Fermeture de plusieurs onglets à la suite : les largeurs restent fixes tant que la souris est
+     sur la barre, pour que le bouton × de l'onglet suivant arrive sous la souris. */
+  #tabs.locked .tab:not(.pinned) { flex: 0 0 var(--lockw); }
+  .tab.gone { pointer-events: none; }
   .tab:hover { background: var(--c0h); color: var(--fg); }
   .tab.active { background: var(--tab); color: var(--fg); }
   .tab.private::after { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 2px; background: var(--priv); border-radius: 2px; }
@@ -71,15 +83,26 @@
   .tab .cls { width: 22px; height: 22px; }
   .tab .cls svg { width: 12px; height: 12px; }
   .tab:not(.active):not(:hover) .cls { visibility: hidden; }
-  .tab.narrow .ttl, .tab.narrow:not(.active) .cls { display: none; }
-  .tab.dragging { opacity: .5; }
+  /* Onglet étroit : plus de titre ; très étroit : seulement l'icône (ou le × pour l'onglet affiché). */
+  @container (max-width: 90px) {
+    .ttl, .tab:not(.active) .cls { display: none; }
+  }
+  @container (max-width: 58px) {
+    .tab:not(.pinned) .aud { display: none; }
+    .tab.active:not(.pinned) .ico { display: none; }
+    .ico, .cls { margin: 0 auto; }
+  }
+  /* Onglet tiré : il passe au-dessus des autres et suit la souris. */
+  .tab.dragging { z-index: 5; background: var(--tab); color: var(--fg); cursor: default;
+                  box-shadow: 0 0 0 1px var(--hover), 0 6px 16px rgba(0, 0, 0, .35); }
   /* Onglet de conteneur : trait de sa couleur en bas. */
   .tab.ctr { box-shadow: inset 0 -3px 0 -1px var(--ctr); }
   #bar #ctrpill { width: auto; padding: 0 9px; gap: 6px; display: flex; align-items: center; border-radius: 12px; background: var(--c3); font-size: 12px; font-weight: 600; color: var(--fg); }
   #ctrpill i { width: 8px; height: 8px; border-radius: 50%; background: var(--ctr); }
   .tab.detaching { opacity: .25; outline: 2px dashed var(--acc); outline-offset: -2px; }
   #newtab { width: 30px; height: 30px; margin-bottom: 1px; }
-  #spacer { flex: 1; height: 100%; }
+  /* Zone libre pour attraper la fenêtre : toujours au moins 56 px, même avec beaucoup d'onglets. */
+  #spacer { flex: 1 0 56px; height: 100%; }
 
   /* ----- Navigation ----- */
   #nav { height: 44px; background: var(--tab); display: flex; align-items: center; gap: 4px; padding: 0 8px; }
@@ -302,7 +325,7 @@ function doneEditing() { editing = false; url.value = S.url || ""; url.blur(); }
 // ----- Recherche dans la page -----
 const ft = $("ftext");
 let ftTimer;
-function openFind() { ft.focus(); ft.select(); if (ft.value) send("findtext:" + ft.value); }
+function openFind() { document.body.classList.add("find"); ft.focus(); ft.select(); if (ft.value) send("findtext:" + ft.value); }
 ft.addEventListener("input", () => { clearTimeout(ftTimer); ftTimer = setTimeout(() => send("findtext:" + ft.value), 150); });
 ft.addEventListener("keydown", (e) => {
   if (e.key === "Enter") send((e.shiftKey ? "findprev:" : "findnext:") + ft.value);
@@ -319,15 +342,24 @@ function findResult(found) {
 
 // ----- Onglets (clic, clic molette, glisser-déposer) -----
 const tabsEl = $("tabs");
+const isRtl = () => getComputedStyle(tabsEl).direction === "rtl";
+const liveTabs = () => [...tabsEl.children].filter(c => !c.classList.contains("gone"));
 let drag = null;
+// Fermeture au bouton × ou au clic molette : les largeurs restent fixes jusqu'à ce que la souris quitte la barre.
+function lockWidths(t) {
+  if (!t || t.classList.contains("pinned") || tabsEl.classList.contains("locked")) return;
+  tabsEl.style.setProperty("--lockw", t.offsetWidth + "px");
+  tabsEl.classList.add("locked");
+}
+tabsEl.addEventListener("mouseleave", () => tabsEl.classList.remove("locked"));
 tabsEl.addEventListener("mousedown", (e) => {
   const g = e.target.closest(".gchip");
   if (g && e.button === 0) { send("groupcollapse:" + g.dataset.g); return; }
-  const t = e.target.closest(".tab"); if (!t) return;
-  if (e.button === 1) { e.preventDefault(); send("close:" + t.dataset.id); return; }
+  const t = e.target.closest(".tab"); if (!t || t.classList.contains("gone")) return;
+  if (e.button === 1) { e.preventDefault(); lockWidths(t); send("close:" + t.dataset.id); return; }
   if (e.button !== 0 || e.target.closest(".cls") || e.target.closest(".aud")) return;
   send("select:" + t.dataset.id);
-  drag = { id: t.dataset.id, x: e.clientX, el: t, moved: false };
+  drag = { id: t.dataset.id, x: e.clientX, y: e.clientY, el: t, moved: false, out: false, shift: 0, grab: 0, lastX: e.clientX, raf: 0 };
 });
 // ----- Aperçu des onglets au survol -----
 let hoverT = 0, hoverId = null, hoverShown = false;
@@ -346,7 +378,28 @@ function hoverOver(e, side) {
 tabsEl.addEventListener("mouseover", (e) => { if (e.target.closest(".tab")) hoverOver(e, false); });
 tabsEl.addEventListener("mouseleave", endHover);
 tabsEl.addEventListener("mousedown", endHover, true);
-tabsEl.addEventListener("wheel", endHover, { passive: true });
+// Molette sur les onglets : fait défiler la barre quand ils ne tiennent pas tous.
+tabsEl.addEventListener("wheel", (e) => {
+  endHover();
+  if (tabsEl.scrollWidth <= tabsEl.clientWidth + 1) return;
+  e.preventDefault();
+  const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  tabsEl.scrollBy({ left: isRtl() ? -d : d });
+}, { passive: false });
+tabsEl.addEventListener("scroll", edgeFade, { passive: true });
+addEventListener("resize", () => { edgeFade(); revealActive(false); });
+// Dégradé à gauche ou à droite quand des onglets sont cachés de ce côté.
+function edgeFade() {
+  const max = tabsEl.scrollWidth - tabsEl.clientWidth, pos = Math.abs(tabsEl.scrollLeft);
+  const start = max > 1 && pos > 1, end = max > 1 && pos < max - 1;
+  const rtl = isRtl();
+  tabsEl.classList.toggle("fl", rtl ? end : start);
+  tabsEl.classList.toggle("fr", rtl ? start : end);
+}
+function revealActive(smooth) {
+  const a = tabsEl.querySelector(".tab.active");
+  if (a && tabsEl.scrollWidth > tabsEl.clientWidth + 1) a.scrollIntoView({ block: "nearest", inline: "nearest", behavior: smooth ? "smooth" : "auto" });
+}
 tabsEl.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   const g = e.target.closest(".gchip");
@@ -355,30 +408,89 @@ tabsEl.addEventListener("contextmenu", (e) => {
   if (t) send(`tabctx:${t.dataset.id},${Math.round(e.clientX)},${Math.round(e.clientY)}`);
 });
 addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
+
+// Glisser-déposer : l'onglet tiré passe au-dessus des autres et suit la souris ; les autres
+// glissent pour lui faire de la place.
+const EASE = "cubic-bezier(.2, .8, .3, 1)";
+// Fait glisser un élément de son ancienne position (à l'écran) vers sa nouvelle place.
+function slideFrom(el, oldLeft) {
+  const dx = oldLeft - el.offsetLeft;
+  el.getAnimations().forEach(a => a.cancel());
+  if (Math.abs(dx) > 0.5) el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 180, easing: EASE });
+}
+// Position actuelle à l'écran (animation en cours comprise), relative à la barre.
+function shownLeft(el) {
+  const m = getComputedStyle(el).transform;
+  return el.offsetLeft + (m && m !== "none" ? new DOMMatrix(m).m41 : 0);
+}
+function placeDragged() {
+  const el = drag.el, box = tabsEl.getBoundingClientRect();
+  const natural = box.left + el.offsetLeft - tabsEl.scrollLeft;
+  let left = drag.lastX - drag.grab;
+  if (!drag.out) left = Math.max(box.left, Math.min(box.right - el.offsetWidth, left));
+  drag.shift = left - natural;
+  el.style.transform = `translateX(${drag.shift}px)`;
+  return left;
+}
+function dragStep() {
+  if (!drag || !drag.moved) return;
+  drag.raf = 0;
+  const box = tabsEl.getBoundingClientRect();
+  // Près d'un bord de la barre : elle défile pour atteindre les onglets cachés.
+  if (!drag.out && tabsEl.scrollWidth > tabsEl.clientWidth + 1) {
+    const v = drag.lastX < box.left + 30 ? -8 : drag.lastX > box.right - 30 ? 8 : 0;
+    if (v) { tabsEl.scrollLeft += v; drag.raf = requestAnimationFrame(dragStep); }
+  }
+  const left = placeDragged();
+  if (drag.out) return;
+  // Nouvelle place : avant le premier voisin dont le milieu est après le milieu de l'onglet tiré.
+  const center = left - box.left + tabsEl.scrollLeft + drag.el.offsetWidth / 2;
+  const others = liveTabs().filter(c => c !== drag.el && !c.classList.contains("hidden"));
+  const rtl = isRtl();
+  const before = others.find(c => rtl ? center > c.offsetLeft + c.offsetWidth / 2 : center < c.offsetLeft + c.offsetWidth / 2) || null;
+  if (before === drag.el.nextElementSibling || (!before && !drag.el.nextElementSibling)) return;
+  const old = new Map(others.map(c => [c, shownLeft(c)]));
+  tabsEl.insertBefore(drag.el, before);
+  for (const [c, l] of old) slideFrom(c, l);
+  placeDragged();
+}
 addEventListener("mousemove", (e) => {
   if (!drag) return;
-  if (!drag.moved && Math.abs(e.clientX - drag.x) < 6 && e.clientY < innerHeight) return;
-  drag.moved = true; drag.el.classList.add("dragging");
-  // Onglet tiré bien en dessous de la barre : il partira dans une nouvelle fenêtre au relâchement.
-  drag.out = (e.clientY > innerHeight + 40 || e.clientY < -40) && tabsEl.querySelectorAll(".tab").length > 1;
-  drag.el.classList.toggle("detaching", drag.out);
-  if (drag.out) return;
-  const others = [...tabsEl.children].filter(c => c !== drag.el && !c.classList.contains("hidden"));
-  const before = others.find(c => e.clientX < c.getBoundingClientRect().left + c.offsetWidth / 2);
-  tabsEl.insertBefore(drag.el, before || null);
-});
-addEventListener("mouseup", () => {
-  if (drag && drag.moved) {
-    if (drag.out) send("movewindow:" + drag.id);
-    else send("move:" + drag.id + "," + [...tabsEl.querySelectorAll(".tab")].indexOf(drag.el));
+  if (!drag.moved) {
+    if (Math.abs(e.clientX - drag.x) < 6 && Math.abs(e.clientY - drag.y) < 12 && e.clientY < innerHeight) return;
+    // Un seul onglet : le tirer déplace la fenêtre.
+    if (liveTabs().filter(c => c.classList.contains("tab")).length < 2) { drag = null; send("drag"); return; }
+    drag.moved = true;
+    drag.el.getAnimations().forEach(a => a.cancel());
+    drag.grab = drag.x - drag.el.getBoundingClientRect().left;
+    drag.el.classList.add("dragging");
   }
-  const had = drag;
-  if (drag) drag.el.classList.remove("dragging", "detaching");
-  drag = null;
-  if (had) render(S); // une mise à jour arrivée pendant le clic n'avait pas été affichée
+  drag.lastX = e.clientX;
+  // Onglet tiré bien en dessous de la barre : il partira dans une nouvelle fenêtre au relâchement.
+  drag.out = (e.clientY > innerHeight + 40 || e.clientY < -40) && tabsEl.querySelectorAll(".tab:not(.gone)").length > 1;
+  drag.el.classList.toggle("detaching", drag.out);
+  if (!drag.raf) dragStep();
 });
+function endDrag(drop) {
+  const d = drag; drag = null;
+  if (!d) return;
+  cancelAnimationFrame(d.raf);
+  if (d.moved) {
+    if (drop && d.out) send("movewindow:" + d.id);
+    else if (drop) send("move:" + d.id + "," + [...tabsEl.querySelectorAll(".tab:not(.gone)")].indexOf(d.el));
+    // L'onglet se pose à sa place en douceur.
+    const el = d.el;
+    el.classList.remove("detaching");
+    el.style.transform = "";
+    const settle = el.animate([{ transform: `translateX(${d.shift}px)` }, { transform: "none" }], { duration: 160, easing: EASE });
+    settle.onfinish = settle.oncancel = () => el.classList.remove("dragging");
+  }
+  render(S); // une mise à jour arrivée pendant le clic n'avait pas été affichée
+}
+addEventListener("mouseup", () => endDrag(true));
+addEventListener("blur", () => { if (drag && drag.moved) endDrag(false); else drag = null; });
 tabsEl.addEventListener("click", (e) => {
-  const c = e.target.closest(".cls"); if (c) send("close:" + c.closest(".tab").dataset.id);
+  const c = e.target.closest(".cls"); if (c) { const t = c.closest(".tab"); lockWidths(t); send("close:" + t.dataset.id); }
   const a = e.target.closest(".aud"); if (a) send("mute:" + a.closest(".tab").dataset.id);
 });
 tabsEl.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
@@ -407,11 +519,82 @@ function tabHtml(t, s, g, hidden) {
   const aud = t.muted ? `<button class="aud muted" title="${esc(T("Réactiver le son"))}">${ICON_MUTED}</button>`
             : t.audible ? `<button class="aud" title="${esc(T("Couper le son"))}">${ICON_AUDIO}</button>` : "";
   const st = [g && `--g:${esc(g.color)}`, t.ctr && `--ctr:${esc(t.ctr.color)}`].filter(Boolean).join(";");
-  return `<div class="${cls}${t.ctr ? " ctr" : ""}" data-id="${t.id}" ${st ? `style="${st}"` : ""} ${t.ctr ? `title="${esc(t.ctr.name)}"` : ""}>
+  return `<div class="${cls}${t.ctr ? " ctr" : ""}" data-id="${t.id}" data-k="t${t.id}" ${st ? `style="${st}"` : ""} ${t.ctr ? `title="${esc(t.ctr.name)}"` : ""}>
       <span class="ico">${ico}</span>
       <span class="ttl" dir="auto">${esc(t.title)}</span>${aud}
       <button class="cls" title="Fermer l'onglet (Ctrl+W)">${ICON_CLOSE}</button>
     </div>`;
+}
+// Mise à jour des onglets sans tout reconstruire : seuls les onglets qui ont changé sont
+// retouchés (les icônes ne clignotent plus), et les ouvertures, fermetures et déplacements sont animés.
+const make = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+function patch(el, html) {
+  const f = make(html), dragging = el.classList.contains("dragging");
+  for (const a of [...el.attributes]) if (!f.hasAttribute(a.name)) el.removeAttribute(a.name);
+  for (const a of [...f.attributes]) if (el.getAttribute(a.name) !== a.value) el.setAttribute(a.name, a.value);
+  if (dragging) el.classList.add("dragging");
+  const now = [...el.childNodes], next = [...f.childNodes];
+  if (now.length !== next.length) { el.replaceChildren(...next); return; }
+  next.forEach((n, i) => { if (!now[i].isEqualNode(n)) el.replaceChild(n, now[i]); });
+}
+const chipHtml = (g) => `<div class="gchip ${g.name ? "" : "empty"} ${g.collapsed ? "collapsed" : ""}" data-g="${g.id}" data-k="g${g.id}" style="--g:${esc(g.color)}" title="${esc(g.name || T("Groupe sans nom"))}"><span dir="auto">${esc(g.name)}</span></div>`;
+let tabsShown = false, lastActive = null;
+function renderTabs(s) {
+  const groups = Object.fromEntries((s.groups || []).map(g => [g.id, g]));
+  const items = [];
+  let prev = null;
+  for (const t of s.tabs) {
+    const g = t.group != null ? groups[t.group] : null;
+    if (g && t.group !== prev) items.push(["g" + g.id, chipHtml(g)]);
+    prev = t.group;
+    items.push(["t" + t.id, tabHtml(t, s, g, g && g.collapsed && t.id !== s.active)]);
+  }
+  const animate = tabsShown && !document.hidden;
+  const old = new Map(liveTabs().map(el => [el.dataset.k, el]));
+  const want = new Set(items.map(i => i[0]));
+  const sameSet = items.length === old.size && items.every(([k]) => old.has(k));
+  // Même onglets dans un autre ordre (déplacés par un menu, épinglés…) : ils glissent vers leur place.
+  const moved = sameSet && [...old.keys()].join() !== items.map(i => i[0]).join();
+  const before = moved && animate ? new Map([...old.values()].map(el => [el, shownLeft(el)])) : null;
+  // Onglets fermés : ils se replient sur place avant de disparaître.
+  for (const [k, el] of old) {
+    if (want.has(k)) continue;
+    old.delete(k);
+    if (!animate || !el.classList.contains("tab")) { el.remove(); continue; }
+    el.classList.add("gone");
+    el.removeAttribute("data-id"); el.removeAttribute("data-k");
+    const w = el.offsetWidth;
+    el.getAnimations().forEach(a => a.cancel());
+    el.animate([{ maxWidth: w + "px", minWidth: "0px", opacity: 1 },
+                { maxWidth: "0px", minWidth: "0px", paddingLeft: "0px", paddingRight: "0px", opacity: 0 }],
+               { duration: 150, easing: "ease-out", fill: "forwards" }).onfinish = () => el.remove();
+  }
+  const entering = [];
+  let cursor = tabsEl.firstElementChild;
+  for (const [k, html] of items) {
+    let el = old.get(k);
+    if (el) { if (el._html !== html) patch(el, html); }
+    else { el = make(html); entering.push(el); }
+    el._html = html;
+    while (cursor && cursor.classList.contains("gone")) cursor = cursor.nextElementSibling;
+    if (cursor === el) cursor = cursor.nextElementSibling;
+    else tabsEl.insertBefore(el, cursor);
+  }
+  if (before) for (const [el, l] of before) if (el.offsetLeft !== l || el.getAnimations().length) slideFrom(el, l);
+  // Nouveaux onglets : ils s'ouvrent en s'élargissant.
+  if (animate) for (const el of entering) {
+    if (!el.classList.contains("tab")) continue;
+    const w = el.offsetWidth;
+    el.animate([{ maxWidth: "0px", minWidth: "0px", paddingLeft: "0px", paddingRight: "0px", opacity: 0 },
+                { maxWidth: w + "px", minWidth: "0px", opacity: 1 }], { duration: 160, easing: EASE });
+  }
+  if (s.active !== lastActive || entering.length) {
+    revealActive(tabsShown);
+    if (entering.length && animate) setTimeout(() => { revealActive(true); edgeFade(); }, 170);
+  }
+  lastActive = s.active;
+  if (s.tabs.length) tabsShown = true;
+  edgeFade();
 }
 let tabCount = null;
 function render(s) {
@@ -442,20 +625,7 @@ function render(s) {
   document.body.classList.toggle("vertical", !!s.vertical);
   $("wmax").innerHTML = s.maximized ? ICON_RESTORE : ICON_MAX;
   $("wmax").title = s.maximized ? T("Restaurer") : T("Agrandir");
-  if (!drag && !s.vertical) {
-    const groups = Object.fromEntries((s.groups || []).map(g => [g.id, g]));
-    let html = "", prev = null;
-    for (const t of s.tabs) {
-      const g = t.group != null ? groups[t.group] : null;
-      if (g && t.group !== prev)
-        html += `<div class="gchip ${g.name ? "" : "empty"} ${g.collapsed ? "collapsed" : ""}" data-g="${g.id}" style="--g:${esc(g.color)}" title="${esc(g.name || T("Groupe sans nom"))}"><span dir="auto">${esc(g.name)}</span></div>`;
-      prev = t.group;
-      const hidden = g && g.collapsed && t.id !== s.active;
-      html += tabHtml(t, s, g, hidden);
-    }
-    tabsEl.innerHTML = html;
-    requestAnimationFrame(() => { for (const t of tabsEl.querySelectorAll(".tab:not(.pinned)")) t.classList.toggle("narrow", t.offsetWidth < 90); });
-  }
+  if ((!drag || !drag.moved) && !s.vertical) renderTabs(s);
   if (!editing) { url.value = s.url; if (document.activeElement === url) url.select(); }
   $("reload").innerHTML = s.loading ? ICON_STOP : ICON_RELOAD;
   $("reload").title = s.loading ? "Arrêter le chargement" : "Actualiser (F5)";

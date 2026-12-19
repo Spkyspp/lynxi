@@ -55,6 +55,10 @@ const STRIP_W: f64 = 46.0;
 const PANEL_BASE: u32 = 1_000_000;
 /// Bordure invisible qui permet de redimensionner la fenêtre (sans cadre Windows).
 const BORDER: f64 = 4.0;
+/// Intervalle minimal entre deux envois d'état à la barre d'outils.
+const SYNC_INTERVAL: Duration = Duration::from_millis(25);
+/// Intervalle minimal entre deux enregistrements de la session et de l'historique.
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 /// Couleurs des groupes d'onglets (comme Chrome).
 pub const GROUP_COLORS: &[(&str, &str)] = &[
     ("grey", "#8e8c86"), ("blue", "#4d8ff7"), ("red", "#ee5a52"), ("yellow", "#f5b400"), ("green", "#3fb56b"),
@@ -393,6 +397,7 @@ struct Win {
     info_seq: u64,
     pending_pw: Option<(String, String, String)>,
     bar_sent: std::cell::Cell<u64>,
+    sync_dirty: std::cell::Cell<bool>,
 }
 
 impl Win {
@@ -404,6 +409,7 @@ impl Win {
             groups: Vec::new(), next_group: 1, split: None, sidebar: None, resize_dir: None, suggest_view: None,
             suggestions: Vec::new(), remote: Vec::new(), suggest_sel: None, suggest_typed: String::new(), suggest_gen: 0,
             bar: (160.0, 700.0), info: None, info_seq: 0, pending_pw: None, bar_sent: std::cell::Cell::new(0),
+            sync_dirty: std::cell::Cell::new(false),
         }
     }
 }
@@ -413,7 +419,7 @@ macro_rules! swap_window_fields {
         swap_window_fields!(@ $app, $w; key, tabs, toolbar, host, active, find_open, fullscreen, page_fullscreen, strip,
             panel_views, panel_open, hover, hover_tab, hover_pos, pending_perm, popup, popup_closed, groups, next_group,
             split, sidebar, resize_dir, suggest_view, suggestions, remote, suggest_sel, suggest_typed, suggest_gen, bar,
-            info, info_seq, pending_pw, bar_sent)
+            info, info_seq, pending_pw, bar_sent, sync_dirty)
     };
     (@ $app:expr, $w:expr; $($f:ident),*) => { $(std::mem::swap(&mut $app.$f, &mut $w.$f);)* };
 }
@@ -889,6 +895,13 @@ struct App {
     /// Identifiants en attente d'une réponse « Enregistrer ? » : (origine, utilisateur, mot de passe).
     pending_pw: Option<(String, String, String)>,
     bar_sent: std::cell::Cell<u64>,
+    /// La barre d'outils de cette fenêtre attend un nouvel état (envoyé au plus ~40 fois par seconde).
+    sync_dirty: std::cell::Cell<bool>,
+    /// Dernier envoi d'état aux barres d'outils.
+    last_flush: Instant,
+    /// Session à enregistrer (regroupé : au plus une écriture toutes les 2 s).
+    session_dirty: std::cell::Cell<bool>,
+    last_session_save: Instant,
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
@@ -1360,6 +1373,10 @@ fn main() -> wry::Result<()> {
         vault,
         pending_pw: None,
         bar_sent: std::cell::Cell::new(0),
+        sync_dirty: std::cell::Cell::new(false),
+        last_flush: Instant::now(),
+        session_dirty: std::cell::Cell::new(false),
+        last_session_save: Instant::now(),
     };
     app.layout();
 
@@ -1482,7 +1499,6 @@ fn main() -> wry::Result<()> {
                 app.start_sync(false);
             }
         }
-        *control_flow = ControlFlow::WaitUntil(app.next_tick);
         let exit = match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => false,
             Event::WindowEvent { window_id, event, .. } => app.window_event(window_id, event),
@@ -1493,12 +1509,43 @@ fn main() -> wry::Result<()> {
         for req in std::mem::take(&mut app.win_reqs) {
             app.open_window(target, req);
         }
+        // Travail regroupé : état des barres d'outils, enregistrement de la session et de l'historique.
+        let mut wake = app.next_tick;
+        let now = Instant::now();
+        if app.sync_dirty.get() || app.others.iter().any(|w| w.sync_dirty.get()) {
+            let due = app.last_flush + SYNC_INTERVAL;
+            if now >= due {
+                app.last_flush = now;
+                app.for_all_windows(|a| a.flush_sync());
+            } else {
+                wake = wake.min(due);
+            }
+        }
+        if app.session_dirty.get() {
+            let due = app.last_session_save + SAVE_INTERVAL;
+            if now >= due {
+                app.save_session_now();
+                app.store.lock().unwrap().flush_history();
+            } else {
+                wake = wake.min(due);
+            }
+        } else if app.store.lock().unwrap().history_dirty() {
+            // L'historique suit le même rythme que la session.
+            let due = app.last_session_save + SAVE_INTERVAL;
+            if now >= due {
+                app.last_session_save = now;
+                app.store.lock().unwrap().flush_history();
+            } else {
+                wake = wake.min(due);
+            }
+        }
+        *control_flow = ControlFlow::WaitUntil(wake);
         if exit {
             // Téléchargements accélérés : mis en pause, ils reprendront au prochain démarrage.
             accel::pause_all();
             video::pause_all();
             app.tor = None; // arrête Tor
-            app.save_session();
+            app.save_session_now();
             let mut st = app.store.lock().unwrap();
             st.save_history();
             st.save_privacy();
@@ -1508,6 +1555,8 @@ fn main() -> wry::Result<()> {
             }
             let sync_dir = st.settings.sync_dir.clone();
             drop(st);
+            // La session et l'historique sont écrits en arrière-plan : on attend qu'ils soient sur le disque.
+            store::flush_writes();
             if !sync_dir.is_empty() && !app.syncing {
                 if let Some(pass) = sync::load_pass(&data_dir().join("profil")) {
                     let _ = sync::run(&app.store, &app.vault, &sync_dir, &pass);
@@ -2165,8 +2214,18 @@ impl App {
         self.open_ctx("profmenu", json!(items), x - 250.0, y);
     }
 
-    /// Envoie l'état complet à la barre d'outils.
+    /// Demande l'envoi de l'état complet à la barre d'outils. L'envoi est regroupé à la fin de
+    /// l'événement (et au plus ~40 fois par seconde) : une page qui charge des dizaines de pubs
+    /// bloquées, ou un téléchargement qui avance, ne redessine plus la barre à chaque fois.
     fn sync(&self) {
+        self.sync_dirty.set(true);
+    }
+
+    /// Envoie l'état à la barre d'outils (et aux onglets verticaux) si elle l'attend.
+    fn flush_sync(&self) {
+        if !self.sync_dirty.replace(false) {
+            return;
+        }
         let state = self.state_json();
         let _ = self.toolbar.evaluate_script(&format!("render({state})"));
         if let Some(s) = &self.sidebar {
@@ -2434,7 +2493,15 @@ impl App {
     }
 
     /// Enregistre les onglets ouverts (hors onglets privés) pour la prochaine fois.
+    /// Demande l'enregistrement de la session (fait au plus toutes les 2 s, et à la fermeture) :
+    /// un site qui change de titre sans arrêt n'écrit plus sur le disque à chaque fois.
     fn save_session(&self) {
+        self.session_dirty.set(true);
+    }
+
+    fn save_session_now(&mut self) {
+        self.session_dirty.set(false);
+        self.last_session_save = Instant::now();
         // Une fenêtre : ses onglets (sauf privés), l'onglet affiché et ses groupes.
         fn window(tabs: &[Tab], active: u32, groups: &[store::Group]) -> store::SessionWindow {
             let mut w = store::SessionWindow { groups: groups.to_vec(), ..Default::default() };
@@ -3500,6 +3567,9 @@ impl App {
                         a.close_popup();
                         a.close_suggest();
                         a.layout();
+                        // Agrandie ou restaurée (double-clic, Windows+↑, ancrage…) : le bouton et les
+                        // bandes de redimensionnement du haut doivent suivre.
+                        a.sync();
                     }
                     WindowEvent::Focused(false) => {
                         a.close_popup();
@@ -5592,6 +5662,11 @@ mod tests {
         s.finish_download(id, "done", None);
         s.settings.engine = "qwant".into();
         s.save_settings();
+        // L'historique est enregistré plus tard, en arrière-plan (comme le fait la boucle principale).
+        assert!(s.history_dirty());
+        s.flush_history();
+        assert!(!s.history_dirty());
+        store::flush_writes();
         let s2 = Store::open(dir.clone());
         assert!(s2.is_bookmarked("https://a.fr"));
         assert_eq!(s2.history.len(), 2);

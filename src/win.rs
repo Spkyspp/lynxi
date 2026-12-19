@@ -1023,7 +1023,8 @@ pub fn thumbnail(view: &wry::WebView, tab: u32, width: f64, height: f64, proxy: 
     let wv = view.webview();
     // Pas de « clip » avec « scale » : WebView2 garde ce zoom et la page reste rétrécie dans un coin.
     let _ = (width, height);
-    let params = serde_json::json!({ "format": "jpeg", "quality": 35, "fromSurface": true, "captureBeyondViewport": false });
+    // « optimizeForSpeed » : encodage JPEG rapide (la capture ne ralentit pas la page affichée).
+    let params = serde_json::json!({ "format": "jpeg", "quality": 35, "fromSurface": true, "captureBeyondViewport": false, "optimizeForSpeed": true });
     unsafe {
         let _ = wv.CallDevToolsProtocolMethod(
             &windows_core::HSTRING::from("Page.captureScreenshot"),
