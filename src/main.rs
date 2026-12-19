@@ -1213,6 +1213,7 @@ fn build_toolbar(
 
 fn main() -> wry::Result<()> {
     profiles::init_from_args();
+    adblock::warm_up();
     let startup_urls = instance::startup_urls();
     // Ce profil est déjà ouvert : on lui passe les liens (ou une nouvelle fenêtre) et on s'arrête là.
     if !profiles::lock(&data_dir()) {
@@ -1871,7 +1872,11 @@ impl App {
                 }
                 // Une vraie fenêtre popup (window.open avec une taille), comme « Se connecter avec Google » :
                 // elle doit rester liée à la page qui l'ouvre (window.opener), sinon elle reste grise.
-                if features.size.is_some() && (url.starts_with("https://") || url.is_empty() || url == "about:blank") {
+                // Vers une régie de pub, elle passe par le contrôle des nouveaux onglets (bloquée ou non).
+                if features.size.is_some()
+                    && (url.starts_with("https://") || url.is_empty() || url == "about:blank")
+                    && !adblock::is_blocked(&adblock::host_of(&url))
+                {
                     return wry::NewWindowResponse::Allow;
                 }
                 let _ = p4.send_event(UserEvent::NewTab(id, url));
@@ -2092,6 +2097,7 @@ impl App {
             self.split = None;
         }
         let tab = self.tabs.remove(i);
+        adblock::reset_count(id);
         if Self::main_profile(&tab) && tab.url.starts_with("http") {
             self.schedule_sweep();
         }
@@ -2583,9 +2589,12 @@ impl App {
     fn open_target(&mut self, target: &str) {
         self.close_suggest();
         let _ = self.toolbar.evaluate_script("doneEditing()");
-        if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
-            let _ = v.load_url(target);
-            let _ = v.focus();
+        if let Some(t) = self.current() {
+            adblock::expect_navigation(t.id);
+            if let Some(v) = &t.view {
+                let _ = v.load_url(target);
+                let _ = v.focus();
+            }
         }
     }
 
@@ -3835,6 +3844,7 @@ impl App {
             return;
         }
         if let Some(t) = self.current() {
+            adblock::expect_navigation(t.id);
             if let Some(v) = &t.view { let _ = v.load_url(&target); }
             if let Some(v) = &t.view { let _ = v.focus(); }
         }
@@ -4018,6 +4028,33 @@ impl App {
                     || url.is_empty() || lower == "about:blank";
                 if !allowed {
                     return false;
+                }
+                // Bloqueur : une page ne peut pas ouvrir de pub dans un nouvel onglet (pop-unders des sites
+                // de streaming), ni d'onglet vide (elle n'en reçoit jamais la référence : il resterait vide).
+                let page_host = if opener >= PANEL_BASE {
+                    let pid = opener - PANEL_BASE;
+                    self.store.lock().unwrap().settings.panels.iter().find(|p| p.id == pid).map(|p| adblock::host_of(&p.url))
+                } else {
+                    self.tab(opener).filter(|t| t.url.starts_with("http")).map(|t| adblock::host_of(&t.url))
+                };
+                if let Some(page_host) = page_host.filter(|h| self.store.lock().unwrap().adblock_on(h)) {
+                    let target_host = adblock::host_of(&url);
+                    let blank = url.is_empty() || lower == "about:blank";
+                    if blank || adblock::blocks_page(&target_host, &page_host) {
+                        if !blank {
+                            self.store.lock().unwrap().record_block(&target_host);
+                        }
+                        if opener < PANEL_BASE {
+                            let n = adblock::count_block(opener);
+                            if let Some(t) = self.tab_mut(opener) {
+                                t.blocked = n;
+                            }
+                            if opener == self.active {
+                                self.sync();
+                            }
+                        }
+                        return false;
+                    }
                 }
                 let private = self.tab(opener).map(|t| t.private).unwrap_or(false);
                 // Lien ouvert depuis un onglet « autre pays » : le nouvel onglet passe aussi par Tor
@@ -4527,9 +4564,9 @@ impl App {
                     }
                 }
             }
-            "back" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.evaluate_script("history.back()"); } } }
-            "forward" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.evaluate_script("history.forward()"); } } }
-            "reload" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.reload(); } } }
+            "back" => { if let Some(t) = self.current() { adblock::expect_navigation(t.id); if let Some(v) = &t.view { let _ = v.evaluate_script("history.back()"); } } }
+            "forward" => { if let Some(t) = self.current() { adblock::expect_navigation(t.id); if let Some(v) = &t.view { let _ = v.evaluate_script("history.forward()"); } } }
+            "reload" => { if let Some(t) = self.current() { adblock::expect_navigation(t.id); if let Some(v) = &t.view { let _ = v.reload(); } } }
             "stop" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.evaluate_script("window.stop()"); } } }
             "home" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.load_url(&internal_url("newtab")); } } }
             "go" => self.navigate(arg),
@@ -5251,6 +5288,7 @@ impl App {
                 let Some(t) = self.current() else { return };
                 let same_mode = if dl.tor { t.country.is_some() } else { !dl.private || t.private };
                 if same_mode {
+                    adblock::expect_navigation(t.id);
                     if let Some(v) = &t.view { let _ = v.load_url(&dl.url); }
                 } else if dl.private && !dl.tor {
                     self.open_tab(Some(dl.url.clone()), true, Some(self.active));

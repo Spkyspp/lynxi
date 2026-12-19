@@ -5,6 +5,8 @@ This product includes software developed by third parties:
 - Mozilla PDF.js (Apache-2.0)
 - Mozilla Readability (Apache-2.0)
 - StevenBlack/hosts block list (MIT)
+- 1Hosts Lite block list (MPL-2.0), https://github.com/badmojr/1Hosts, merged into assets/blocklist.txt.z
+  (source: https://raw.githubusercontent.com/badmojr/1Hosts/master/Lite/domains.txt)
 - flag-icons by Panayiotis Lipiridis (MIT), country flags in assets/flags
 - Tor, The Tor Project (BSD-3-Clause), shipped with the Windows installer
 - Microsoft WebView2Loader.dll, redistributed from the Microsoft WebView2 SDK

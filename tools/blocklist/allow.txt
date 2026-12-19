@@ -1,0 +1,20 @@
+# Domaines jamais bloqués, même s'ils apparaissent dans une des listes
+# (sites et services dont le blocage casse des pages ordinaires).
+accounts.google.com
+ajax.googleapis.com
+apis.google.com
+challenges.cloudflare.com
+cdnjs.cloudflare.com
+cdn.jsdelivr.net
+code.jquery.com
+fonts.googleapis.com
+fonts.gstatic.com
+hcaptcha.com
+js.stripe.com
+www.gstatic.com
+www.recaptcha.net
+www.youtube.com
+www.youtube-nocookie.com
+i.ytimg.com
+login.microsoftonline.com
+unpkg.com

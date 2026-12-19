@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0]
+
+### Ad blocker: much stronger on streaming and download sites
+- **About 136,000 blocked domains instead of 47,000.** The list now combines an up-to-date StevenBlack list with 1Hosts Lite, plus the ad networks behind the NSFW ads, pop-unders and fake "click Allow" notifications of streaming and download sites (ExoClick, TrafficStars, TrafficJunky, JuicyAds, Adsterra, PopAds, PopCash, Monetag/PropellerAds, Clickadu, HilltopAds, Galaksion, RollerAds…). Everyday sites and services (Google sign-in, captchas, payment pages, CDNs, YouTube…) are checked by tests and never blocked.
+- **Pop-unders are blocked.** A page can no longer open an ad in a new tab or window when you click somewhere on it. Empty tabs opened by a page (which always stayed blank in Lynxi) are no longer opened either.
+- **Forced redirects to ads are blocked.** When a page tries to send the tab to an ad site by itself (the "tab-under" trick: the video opens in a new tab while your tab turns into an ad), the tab stays where it is. Addresses you type, bookmarks, Back/Forward and Reload are never blocked, and affiliate or newsletter links you click still work.
+- Every blocked pop-up or redirect counts on the shield in the address bar. If a link on a site no longer opens, click the shield to turn the blocker off for that site.
+- The block list loads in the background at start-up, so the first page doesn't wait for it.
+
+### Checked
+- Security and bug review: no known vulnerability in Lynxi's dependencies (RustSec database), Clippy and all tests pass on Windows and Linux.
+
 ## [0.15.2]
 
 ### Security

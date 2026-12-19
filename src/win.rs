@@ -667,7 +667,6 @@ fn setup_adblock(
     use crate::adblock;
     let wv = view.webview();
     let env = view.environment();
-    let blocked = Rc::new(Cell::new(0u32));
     let main_nav = Rc::new(RefCell::new(String::new()));
     let gpc = store.lock().unwrap().settings.gpc;
     unsafe {
@@ -688,15 +687,38 @@ fn setup_adblock(
 
         // Nouvelle page : on remet le compteur à zéro et on retient son adresse
         // (une page que l'utilisateur ouvre lui-même n'est jamais bloquée).
-        let (b, nav, p) = (blocked.clone(), main_nav.clone(), proxy.clone());
+        // Une page qui envoie l'onglet vers une pub (redirection forcée, « tab-under » des sites de
+        // streaming) est arrêtée, sauf si c'est Lynxi qui a demandé la navigation.
+        let (nav, p, st) = (main_nav.clone(), proxy.clone(), store.clone());
+        let from_lynxi = Cell::new(false);
         let mut t0 = 0i64;
         wv.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    *nav.borrow_mut() = pwstr(|u| args.Uri(u));
-                    b.set(0);
-                    let _ = p.send_event(UserEvent::Blocked(tab, 0));
+            &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                let uri = pwstr(|u| args.Uri(u));
+                let mut redirected = BOOL::default();
+                let _ = args.IsRedirected(&mut redirected);
+                // Une redirection du serveur garde l'origine de la navigation qu'elle prolonge.
+                if !redirected.as_bool() {
+                    from_lynxi.set(adblock::take_expected(tab));
                 }
+                let page = pwstr(|u| sender.Source(u));
+                if !from_lynxi.get() && uri.starts_with("http") && page.starts_with("http") {
+                    let (host, top_host) = (adblock::host_of(&uri), adblock::host_of(&page));
+                    if adblock::blocks_page(&host, &top_host) {
+                        let mut s = st.lock().unwrap();
+                        if s.adblock_on(&top_host) {
+                            s.record_block(&host);
+                            drop(s);
+                            args.SetCancel(true)?;
+                            let _ = p.send_event(UserEvent::Blocked(tab, adblock::count_block(tab)));
+                            return Ok(());
+                        }
+                    }
+                }
+                *nav.borrow_mut() = uri;
+                adblock::reset_count(tab);
+                let _ = p.send_event(UserEvent::Blocked(tab, 0));
                 Ok(())
             })),
             &mut t0,
@@ -737,8 +759,7 @@ fn setup_adblock(
                 }
                 let resp = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
                 args.SetResponse(&resp)?;
-                blocked.set(blocked.get() + 1);
-                let _ = proxy.send_event(UserEvent::Blocked(tab, blocked.get()));
+                let _ = proxy.send_event(UserEvent::Blocked(tab, adblock::count_block(tab)));
                 Ok(())
             })),
             &mut t1,
