@@ -599,6 +599,17 @@ pub fn set_muted(view: &wry::WebView, muted: bool) {
     }
 }
 
+/// « Enregistrer la page sous » de WebView2 (Ctrl+S) : page complète, HTML seul ou MHTML.
+/// Renvoie false si cette version de WebView2 ne le permet pas.
+pub fn save_page(view: &wry::WebView) -> bool {
+    unsafe {
+        match view.webview().cast::<ICoreWebView2_25>() {
+            Ok(w) => w.ShowSaveAsUI(&ShowSaveAsUICompletedHandler::create(Box::new(|_, _| Ok(())))).is_ok(),
+            Err(_) => false,
+        }
+    }
+}
+
 /// Onglet caché : WebView2 réduit sa mémoire. Onglet visible : mémoire normale.
 pub fn set_background(view: &wry::WebView, background: bool) {
     let level = if background { wry::MemoryUsageLevel::Low } else { wry::MemoryUsageLevel::Normal };
@@ -746,8 +757,25 @@ fn setup_adblock(
                     return Ok(());
                 }
                 let host = adblock::host_of(&uri);
-                let top_host = adblock::host_of(&pwstr(|u| sender.Source(u)));
-                if adblock::same_site(&host, &top_host) || !adblock::is_blocked(&host) {
+                let source = pwstr(|u| sender.Source(u));
+                let top_host = adblock::host_of(&source);
+                // Listes de filtres (EasyList, uBlock…) d'abord : une exception « @@ » laisse passer,
+                // une règle bloque, même sur le site lui-même (« /ads/banner.js »).
+                let kind = match ctx {
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "sub_frame",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xmlhttprequest",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+                    _ => "other",
+                };
+                let block = match crate::filters::check(&uri, &source, kind) {
+                    Some(b) => b,
+                    None => !adblock::same_site(&host, &top_host) && adblock::is_blocked(&host),
+                };
+                if !block {
                     return Ok(());
                 }
                 {

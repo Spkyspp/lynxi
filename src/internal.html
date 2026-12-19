@@ -68,6 +68,10 @@
 
   /* Mots de passe */
   .row.pw .pwv { font-family: ui-monospace, Consolas, monospace; color: var(--muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notes textarea { width: 100%; min-height: calc(100vh - 120px); box-sizing: border-box; resize: none; font: 14px/1.6 system-ui, "Segoe UI", sans-serif; padding: 14px; border-radius: 10px; background: var(--c2); color: inherit; border: 1px solid var(--c5); outline: none; }
+  .row.pw .otp { display: flex; align-items: center; gap: 6px; width: auto; padding: 0 8px; }
+  .row.pw .otpv { font-family: ui-monospace, Consolas, monospace; color: var(--acc); font-size: 13px; letter-spacing: .04em; }
+  .row.pw .otpt { width: 12px; height: 12px; border-radius: 50%; flex: none; background: conic-gradient(var(--acc) calc(var(--left, 1) * 360deg), var(--c4) 0); }
   .sm { padding: 5px 7px; background: transparent; color: var(--muted); display: inline-grid; place-items: center; }
   .sm svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .sm:hover { background: var(--line); color: var(--fg); }
@@ -123,7 +127,7 @@
   .ctrrow [type=color] { width: 34px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
   .ctrrow [type=text] { flex: 1; height: 30px; background: var(--c2); color: inherit; border: 1px solid var(--c5); border-radius: 6px; padding: 0 10px; font: inherit; }
   .ctrrow .del { width: 30px; height: 30px; padding: 0; }
-  #mods { width: 100%; min-height: 90px; margin-top: 8px; background: var(--c2); color: inherit; border: 1px solid var(--c5); border-radius: 8px; padding: 8px 10px; font: 12.5px "Cascadia Code", Consolas, monospace; resize: vertical; }
+  #mods, #ufilters { width: 100%; min-height: 90px; margin-top: 8px; background: var(--c2); color: inherit; border: 1px solid var(--c5); border-radius: 8px; padding: 8px 10px; font: 12.5px "Cascadia Code", Consolas, monospace; resize: vertical; }
   code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; background: var(--c3); padding: 1px 5px; border-radius: 4px; }
   .pv-black i { background: #0b0b0c; } .pv-black i + i { background: #141416; }
   .pv-night i { background: #1c1b22; } .pv-night i + i { background: #2b2a33; }
@@ -290,8 +294,22 @@ async function history() {
       <div class="head"><h2>Historique</h2><button class="danger" id="clear">Effacer tout l'historique</button></div>
       <input class="search" id="filter" placeholder="Rechercher dans l'historique">
       <div id="list"></div>
+      <div id="fts"></div>
     </div>`;
   let items = await api("history");
+  // Recherche dans le texte des pages (si l'option est activée dans les Paramètres).
+  let ftsTimer = 0;
+  const fts = () => {
+    clearTimeout(ftsTimer);
+    const q = $("#filter").value.trim();
+    if (q.length < 3) { $("#fts").innerHTML = ""; return; }
+    ftsTimer = setTimeout(async () => {
+      const rows = await api("pagesearch?q=" + encodeURIComponent(q));
+      if (q !== $("#filter").value.trim()) return;
+      $("#fts").innerHTML = rows.length ? `<div class="day">${esc(T("Dans le texte des pages"))}</div>` + rows.map(r => `<div class="row"><span class="time">${esc(dayLabel(r.time))}</span>
+        <a class="main" href="${safeHref(r.url)}"><span class="t">${esc(r.title || r.url)}</span><span class="u">${esc(r.snip).replace(/\[\[/g, "<mark>").replace(/\]\]/g, "</mark>")}</span></a></div>`).join("") : "";
+    }, 250);
+  };
   const render = () => {
     const f = $("#filter").value.toLowerCase();
     const shown = items.filter(v => !f || v.title.toLowerCase().includes(f) || v.url.toLowerCase().includes(f));
@@ -306,7 +324,7 @@ async function history() {
     }
     $("#list").innerHTML = html;
   };
-  $("#filter").oninput = render;
+  $("#filter").oninput = () => { render(); fts(); };
   $("#list").onclick = async (e) => {
     const b = e.target.closest(".x"); if (!b) return;
     await act({ cmd: "delete-visit", url: b.dataset.url, time: +b.dataset.time });
@@ -470,6 +488,7 @@ async function passwords() {
       <div class="row pw" data-id="${l.id}">
         <div class="ic" style="width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-weight:700;color:#1d1d1b;flex:none;background:hsl(${hue(host(l.origin))} 85% 68%)">${esc(host(l.origin).charAt(0).toUpperCase())}</div>
         <div class="main"><span class="t">${esc(host(l.origin))}${badges(l.id)}</span><span class="u">${esc(l.username || "—")}</span></div>
+        ${l.totp ? `<button class="sm otp" data-a="otp" title="${esc(T("Copier le code de validation (2FA)"))}"><code class="otpv" data-otp="${l.id}">${esc(codes[l.id] ? codes[l.id][0].replace(/(\d{3})(?=\d)/, "$1 ") : "······")}</code><i class="otpt" data-otpt="${l.id}"></i></button>` : ""}
         <code class="pwv">${shown.has(l.id) ? esc(l.password) : "••••••••"}</code>
         <button class="sm" data-a="show" title="${esc(T(shown.has(l.id) ? "Masquer" : "Afficher"))}">${shown.has(l.id) ? ICO.eyeoff : ICO.eye}</button>
         <button class="sm" data-a="cu" title="${esc(T("Copier l'identifiant"))}">${ICO.user}</button>
@@ -482,13 +501,26 @@ async function passwords() {
       `<div class="row"><span class="main"><span class="t">${esc(host(o))}</span></span><button class="sm" data-never="${esc(o)}" title="${esc(T("Supprimer"))}">✕</button></div>`).join("") : "";
   };
   const reload = async () => { data = await api("passwords"); render(); };
+  // Codes 2FA : calculés par Lynxi, rafraîchis chaque seconde tant que la page est affichée.
+  let codes = {};
+  const tick = async () => {
+    if (data.logins.some(l => l.totp) && !document.hidden) {
+      codes = await api("totp");
+      for (const el of document.querySelectorAll("[data-otp]")) { const c = codes[el.dataset.otp]; if (c) el.textContent = c[0].replace(/(\d{3})(?=\d)/, "$1 "); }
+      for (const el of document.querySelectorAll("[data-otpt]")) { const c = codes[el.dataset.otpt]; if (c) el.style.setProperty("--left", c[1] / 30); }
+    }
+    setTimeout(tick, 1000);
+  };
+  tick();
   const toast = (msg) => { const p = document.createElement("p"); p.className = "toast"; p.textContent = msg; document.body.appendChild(p); setTimeout(() => p.remove(), 2500); };
   const edit = (l) => {
     const e = $("#edit"); e.classList.remove("hidden");
     e.innerHTML = `<h3>${esc(T(l ? "Modifier l'identifiant" : "Nouvel identifiant"))}</h3>
       <div class="form"><label>${esc(T("Site"))}<input id="e-o" value="${esc(l ? l.origin : "")}" placeholder="https://example.com"></label>
       <label>${esc(T("Identifiant"))}<input id="e-u" value="${esc(l ? l.username : "")}"></label>
-      <label>${esc(T("Mot de passe"))}<input id="e-p" type="password" value="${esc(l ? l.password : "")}"></label></div>
+      <label>${esc(T("Mot de passe"))}<input id="e-p" type="password" value="${esc(l ? l.password : "")}"></label>
+      <label>${esc(T("Clé de validation en deux étapes (facultatif)"))}<input id="e-t" value="${esc(l ? l.totp || "" : "")}" placeholder="JBSW Y3DP EHPK 3PXP" spellcheck="false" autocomplete="off"></label></div>
+      <p class="hint">${esc(T("La clé affichée par le site quand tu actives la validation en deux étapes (« Je ne peux pas scanner le code »). Lynxi calcule alors les codes à 6 chiffres et les remplit pour toi."))}</p>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="e-gen">${esc(T("Générer"))}</button><button id="e-c">${esc(T("Annuler"))}</button><button id="e-s" class="primary">${esc(T("Enregistrer"))}</button></div>`;
     $("#e-c").onclick = () => e.classList.add("hidden");
     $("#e-gen").onclick = () => {
@@ -497,8 +529,8 @@ async function passwords() {
       $("#e-p").value = [...r].map(x => chars[x % chars.length]).join(""); $("#e-p").type = "text";
     };
     $("#e-s").onclick = async () => {
-      const res = await act({ cmd: "pw-update", id: l ? l.id : 0, origin: $("#e-o").value.trim(), username: $("#e-u").value, password: $("#e-p").value }).then(r => r.json());
-      if (!res.ok) { toast(T("Adresse du site invalide")); return; }
+      const res = await act({ cmd: "pw-update", id: l ? l.id : 0, origin: $("#e-o").value.trim(), username: $("#e-u").value, password: $("#e-p").value, totp: $("#e-t").value.trim() }).then(r => r.json());
+      if (!res.ok) { toast(T("Adresse du site ou clé 2FA invalide")); return; }
       e.classList.add("hidden"); reload();
     };
     $("#e-o").focus();
@@ -525,6 +557,7 @@ async function passwords() {
     if (b.dataset.a === "show") { shown.has(id) ? shown.delete(id) : shown.add(id); render(); }
     if (b.dataset.a === "cu") { await navigator.clipboard.writeText(l.username); toast(T("Copié")); }
     if (b.dataset.a === "cp") { await navigator.clipboard.writeText(l.password); toast(T("Copié")); }
+    if (b.dataset.a === "otp" && codes[id]) { await navigator.clipboard.writeText(codes[id][0]); toast(T("Copié")); }
     if (b.dataset.a === "edit") edit(l);
     if (b.dataset.a === "del") { await act({ cmd: "pw-delete", id }); reload(); }
   });
@@ -591,6 +624,8 @@ async function settings() {
           <select id="uifont">${d.fonts.map(([v, l, f]) => `<option value="${v}" ${v === st.ui_font ? "selected" : ""} style="font-family:${esc(f)}">${esc(T(l))}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Sons de l'interface</b><p>Petits sons quand tu cliques, tapes, ouvres ou fermes un onglet (comme Opera GX).</p></div>
           <div class="cpk"><input type="range" id="uivol" min="5" max="100" step="5" value="${st.ui_volume}" ${st.ui_sounds ? "" : "disabled"}><label class="switch"><input type="checkbox" id="uisnd" ${st.ui_sounds ? "checked" : ""}><span></span></label></div></div>
+        <div class="opt"><div><b>${esc(T("Filtre d'écran"))}</b><p>${esc(T("Appliqué à toutes les pages : lumière plus chaude le soir, niveaux de gris pour moins de distraction, ou contraste renforcé."))}</p></div>
+          <select id="screenf">${[["", "Aucun"], ["warm", "Lumière chaude"], ["gray", "Niveaux de gris"], ["contrast", "Contraste renforcé"]].map(([v, l]) => `<option value="${v}" ${v === st.screen_filter ? "selected" : ""}>${esc(T(l))}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Mods (CSS personnalisé)</b><p>Du CSS appliqué à tous les sites, pour changer leur apparence. Exemple : <code>body { filter: hue-rotate(90deg) }</code></p>
           <textarea id="mods" spellcheck="false" placeholder="/* ${esc(T("Ton CSS ici"))} */">${esc(st.custom_css)}</textarea></div>
           <button id="modsave">Appliquer</button></div>
@@ -616,6 +651,10 @@ async function settings() {
           <select id="sleep">${sleepOpts.map(([v, l]) => `<option value="${v}" ${v === st.sleep_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Décharger les onglets inactifs</b><p>Un onglet que tu n'as pas regardé depuis longtemps est complètement fermé en arrière-plan (0 Mo). Il se recharge quand tu cliques dessus.</p></div>
           <select id="discard">${[[0, "Jamais"], [30, "Après 30 minutes"], [60, "Après 1 heure"], [180, "Après 3 heures"], [720, "Après 12 heures"]].map(([v, l]) => `<option value="${v}" ${v === st.discard_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>${esc(T("Ranger les onglets oubliés"))}</b><p>${esc(T("Un onglet que tu n'as pas ouvert depuis longtemps est fermé et rangé dans la recherche d'onglets (Ctrl+Maj+A), d'où tu peux le rouvrir. Les onglets épinglés et ceux qui jouent du son restent ouverts."))}</p></div>
+          <select id="archive">${[[0, "Jamais"], [12, "Après 12 heures"], [24, "Après 1 jour"], [72, "Après 3 jours"], [168, "Après 1 semaine"]].map(([v, l]) => `<option value="${v}" ${v === st.archive_hours ? "selected" : ""}>${esc(T(l))}</option>`).join("")}</select></div>
+        <div class="opt"><div><b>${esc(T("Économie de batterie"))}</b><p>${esc(T("Sur batterie, les onglets que tu ne regardes pas s'endorment au bout de 2 minutes pour économiser l'énergie."))}</p></div>
+          ${sw("battery_saver")}</div>
         <div class="opt"><div><b>Gestionnaire des tâches</b><p>Mémoire utilisée par chaque onglet, extension et processus.</p></div>
           <a href="${location.origin}/tasks"><button>Ouvrir</button></a></div>
         <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxi.</p></div>
@@ -644,6 +683,13 @@ async function settings() {
         <h3>Bloqueur de pubs et de traqueurs</h3>
         <div class="opt"><div><b>Bloquer les pubs et les traqueurs</b><p>Environ 136 000 domaines de pub, de pistage et de logiciels malveillants, y compris les régies des sites de streaming (pop-unders, bannières envahissantes). Les onglets de pub ouverts dans ton dos et les redirections forcées sont bloqués. Sur YouTube, les pubs vidéo sont sautées automatiquement.</p></div>
           ${sw("adblock")}</div>
+        <div class="opt"><div><b>${esc(T("Listes de filtres"))}</b><p>${esc(T("Les mêmes listes qu'uBlock Origin et Brave. Elles bloquent aussi les pubs servies par le site lui-même et masquent les emplacements vides. Mises à jour chaque jour."))}</p>
+          <p id="flinfo"></p>
+          <div id="flists" style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${d.filters.lists.filter(([id]) => id !== "regional" || d.filters.regional).map(([id, name]) => `<label class="chk"><input type="checkbox" data-fl="${id}" ${st.filter_lists.includes(id) ? "checked" : ""}> <span>${esc(T(name))}${id === "regional" ? " (" + esc(d.filters.regional) + ")" : ""}</span></label>`).join("")}</div></div>
+          <button id="flupdate">${esc(T("Mettre à jour"))}</button></div>
+        <div class="opt"><div><b>${esc(T("Mes filtres"))}</b><p>${esc(T("Une règle par ligne, comme dans uBlock Origin (par exemple ||pub.exemple.com^ ou exemple.com##.bandeau). « Masquer un élément » (menu ⋮ → Outils de la page) ajoute ses règles ici."))}</p>
+          <textarea id="ufilters" spellcheck="false" rows="4" placeholder="exemple.com##.bandeau-pub">${esc(st.user_filters)}</textarea></div>
+          <button id="ufsave">${esc(T("Appliquer"))}</button></div>
         <div class="opt"><div><b>Sites où le bloqueur est désactivé</b><p id="allow">${st.adblock_allow.length ? "" : "Aucun. Clique sur le bouclier dans la barre d'adresse pour le désactiver sur un site."}</p></div></div>
       </section>
 
@@ -696,6 +742,8 @@ async function settings() {
           ${sw("webrtc_protect")}</div>
         <div class="opt"><div><b>Refuser les bandeaux de cookies</b><p>Clique automatiquement sur « Tout refuser » dans les bandeaux de consentement.</p></div>
           ${sw("cookie_banners")}</div>
+        <div class="opt"><div><b>${esc(T("Liens propres"))}</b><p>${esc(T("Retire des adresses les codes de pistage (utm_source, fbclid, gclid…) et saute les pages de redirection de Google, Facebook ou YouTube."))}</p></div>
+          ${sw("clean_links")}</div>
         <div class="opt"><div><b>Global Privacy Control</b><p>Demande aux sites de ne pas vendre ni partager tes données (signal GPC et Do Not Track).</p></div>
           ${sw("gpc")}</div>
         <div class="opt"><div><b>Protection contre l'empreinte</b><p>Les sites ne peuvent plus te reconnaître grâce aux détails de ton PC (dessin, son, carte graphique) : Lynxi les brouille légèrement, différemment sur chaque site.</p></div>
@@ -720,6 +768,8 @@ async function settings() {
         <h3>Autorisations des sites</h3>
         <div class="opt"><div><b>Caméra, micro, position, notifications…</b><p>Lynxi te demande à chaque fois qu'un site veut y accéder, et retient ta réponse.</p>
           <div id="perms" style="margin-top:8px"></div></div></div>
+        <div class="opt"><div><b>${esc(T("Lecture automatique des vidéos"))}</b><p>${esc(T("Ce que peut faire une vidéo avant que tu cliques dans la page. Prend effet au prochain démarrage."))}</p></div>
+          <select id="autoplay">${[["mute", "Seulement sans le son"], ["block", "Bloquer"], ["allow", "Autoriser"]].map(([v, l]) => `<option value="${v}" ${v === st.autoplay ? "selected" : ""}>${esc(T(l))}</option>`).join("")}</select></div>
       </section>
 
       <section class="card">
@@ -733,6 +783,8 @@ async function settings() {
           </div>
           <p>Utilise la même phrase secrète sur tous tes PC. Elle ne peut pas être récupérée si tu l'oublies.</p>`}</div>
           ${st.sync_dir ? `<div style="display:flex;flex-direction:column;gap:8px;flex:none"><button class="primary" id="syncnow">Synchroniser</button><button id="syncoff">Désactiver</button></div>` : `<button class="primary" id="syncon">Activer</button>`}</div>
+        <div class="opt"><div><b>${esc(T("Synchroniser aussi le reste"))}</b><p>${esc(T("Historique, liste de lecture, notes, et tes onglets ouverts visibles sur tes autres PC (menu d'un onglet → Envoyer à mon autre PC)."))}</p></div>
+          ${sw("sync_more")}</div>
       </section>
 
       <section class="card">
@@ -747,6 +799,8 @@ async function settings() {
         <h3>Historique et données</h3>
         <div class="opt"><div><b>Historique et favoris</b><p>${esc(T("{0} pages dans l'historique, {1} favoris.", d.counts.history, d.counts.bookmarks))}</p></div>
           <a href="${location.origin}/history"><button>Gérer l'historique</button></a></div>
+        <div class="opt"><div><b>${esc(T("Chercher dans le texte des pages visitées"))}</b><p>${esc(T("Lynxi garde le texte des pages que tu lis (jamais en navigation privée) pour que la recherche de l'historique trouve une page par un mot qu'elle contenait. Tout reste sur ce PC."))}</p></div>
+          ${sw("history_fts")}</div>
         <div class="opt"><div><b>Cookies et données des sites</b><p>Te déconnecte de tous les sites et vide le cache.</p></div>
           <button class="danger" id="clear">Effacer les données</button></div>
       </section>
@@ -828,6 +882,19 @@ async function settings() {
   $("#sleep").onchange = (e) => act({ cmd: "set-sleep", value: +e.target.value }).then(saved);
   for (const el of document.querySelectorAll("input[data-key]"))
     el.onchange = (e) => act({ cmd: "set-bool", key: e.target.dataset.key, value: e.target.checked }).then(() => e.target.dataset.key === "cookie_autodelete" ? settings() : saved());
+  // Listes de filtres
+  const flInfo = (f) => {
+    const when = f.updated ? new Date(f.updated * 1000).toLocaleString(LANG, { dateStyle: "medium", timeStyle: "short" }) : "";
+    $("#flinfo").textContent = f.status === "download" ? T("Téléchargement des listes…") : f.status === "build" ? T("Préparation des listes…")
+      : f.rules ? T("{0} règles chargées.", f.rules.toLocaleString(LANG)) + (when ? " " + T("Mises à jour : {0}", when) : "") : "";
+    if (f.status.startsWith("error:")) $("#flinfo").textContent += " " + T("Certaines listes n'ont pas pu être téléchargées.");
+  };
+  flInfo(d.filters);
+  const flPoll = async (n) => { const f = (await api("settings")).filters; flInfo(f); if (n > 0 && (f.status === "download" || f.status === "build" || !f.rules)) setTimeout(() => flPoll(n - 1), 1500); };
+  for (const el of document.querySelectorAll("[data-fl]"))
+    el.onchange = () => act({ cmd: "set-filter-list", id: el.dataset.fl, on: el.checked }).then(() => { saved(); setTimeout(() => flPoll(20), 500); });
+  $("#flupdate").onclick = () => act({ cmd: "filters-update" }).then(() => { $("#flinfo").textContent = T("Téléchargement des listes…"); setTimeout(() => flPoll(40), 1000); });
+  $("#ufsave").onclick = () => act({ cmd: "set-user-filters", value: $("#ufilters").value }).then(() => { saved(); setTimeout(() => flPoll(10), 500); });
   const allow = $("#allow");
   for (const h of st.adblock_allow) {
     const b = document.createElement("button");
@@ -836,6 +903,10 @@ async function settings() {
     allow.appendChild(b);
   }
   $("#scheme").onchange = (e) => act({ cmd: "set-scheme", value: e.target.value }).then(saved);
+  const choice = (key) => (e) => act({ cmd: "set-choice", key, value: String(e.target.value) }).then(saved);
+  $("#autoplay").onchange = choice("autoplay");
+  $("#screenf").onchange = choice("screen_filter");
+  $("#archive").onchange = choice("archive_hours");
   // Synchronisation
   if ($("#syncon")) $("#syncon").onclick = async () => {
     const dir = $("#syncdir").value.trim(), pass = $("#syncpass").value;
@@ -909,6 +980,7 @@ async function privacy() {
         <div class="stat"><b>${n(d.blocked)}</b><span>pubs et traqueurs bloqués</span></div>
         <div class="stat"><b>${n(d.upgrades)}</b><span>pages passées en HTTPS</span></div>
         <div class="stat"><b>${n(d.banners)}</b><span>bandeaux de cookies refusés</span></div>
+        <div class="stat"><b>${n(d.cleaned)}</b><span>liens nettoyés</span></div>
       </div>
       <section class="card">
         <h3>Protections actives</h3>
@@ -1153,8 +1225,31 @@ async function reading() {
   if ($("#clearread")) $("#clearread").onclick = () => act({ cmd: "reading-clear-read" }).then(reading);
 }
 
+// ---------- Notes (panneau latéral) ----------
+async function notes() {
+  document.title = T("Notes");
+  const d = await api("notes");
+  $("#app").innerHTML = `
+    <div class="page narrow-ok notes">
+      <div class="head"><h2>${esc(T("Notes"))}</h2><span class="hint" id="nst"></span></div>
+      <textarea id="note" spellcheck="true" placeholder="${esc(T("Écris ici : idées, liens, liste de courses… Tout est enregistré automatiquement (et synchronisé avec tes autres PC si la synchronisation est activée)."))}">${esc(d.text)}</textarea>
+    </div>`;
+  let timer = 0, last = d.text;
+  const save = async () => {
+    timer = 0;
+    const text = $("#note").value;
+    if (text === last) return;
+    last = text;
+    await act({ cmd: "notes-save", text });
+    $("#nst").textContent = T("Enregistré");
+  };
+  $("#note").oninput = () => { $("#nst").textContent = ""; clearTimeout(timer); timer = setTimeout(save, 600); };
+  addEventListener("blur", save);
+  $("#note").focus();
+}
+
 window.refresh = () => { if (PAGE === "country") country(); else if (PAGE === "extensions") extensions(); else if (PAGE === "settings") settings(); else if (PAGE === "reading") reading(); };
-({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading, profiles, country })[PAGE]();
+({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading, profiles, country, notes })[PAGE]();
 </script>
 </body>
 </html>

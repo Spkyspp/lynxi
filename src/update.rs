@@ -33,7 +33,7 @@ pub struct Update {
     pub page: String,
 }
 
-fn agent(timeout: u64) -> ureq::Agent {
+pub fn agent(timeout: u64) -> ureq::Agent {
     let cfg = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout)))
         .user_agent(concat!("Lynxi/", env!("CARGO_PKG_VERSION")));

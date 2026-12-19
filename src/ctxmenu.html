@@ -56,7 +56,11 @@
     d.innerHTML = (it.dot ? `<span class="dot" style="background:${esc(it.dot)}"></span>` : "") +
       (it.img !== undefined ? (it.img ? `<img src="${esc(it.img)}" style="width:16px;height:16px;border-radius:3px;object-fit:cover">` : `<span class="dot" style="background:var(--c4);border-radius:3px;width:16px;height:16px"></span>`) : "") +
       `<span class="lb" dir="auto">${esc(it.label)}</span>` + (it.sc ? `<span class="sc">${esc(it.sc)}</span>` : "");
-    d.onclick = () => { send(it.cmd); close(); };
+    d.onclick = async () => {
+      // Texte à copier (lien propre…) : copié ici, pendant le clic, avant de fermer le menu.
+      if (it.copy) { try { await navigator.clipboard.writeText(it.copy); } catch (e) {} }
+      send(it.cmd); close();
+    };
     root.appendChild(d);
   }
   if (root.lastElementChild && root.lastElementChild.tagName === "HR") root.lastElementChild.remove();

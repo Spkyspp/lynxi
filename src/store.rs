@@ -143,6 +143,28 @@ pub struct Settings {
     pub wallpaper_ver: u64,
     /// CSS personnalisé appliqué à tous les sites (« mods »).
     pub custom_css: String,
+
+    // ----- 0.17 -----
+    /// Liens propres : retirer les paramètres de pistage (utm_*, fbclid…) et sauter les redirections.
+    pub clean_links: bool,
+    /// Lecture automatique des vidéos : "allow", "mute" (sans son seulement) ou "block".
+    pub autoplay: String,
+    /// Listes de filtres du bloqueur activées (voir filters::LISTS).
+    pub filter_lists: Vec<String>,
+    /// Filtres écrits par l'utilisateur (syntaxe Adblock Plus / uBlock), dont « Masquer cet élément ».
+    pub user_filters: String,
+    /// Sites toujours ouverts en mode lecture.
+    pub reader_sites: Vec<String>,
+    /// Ranger les onglets inactifs après ce nombre d'heures (0 = jamais).
+    pub archive_hours: u32,
+    /// Filtre d'écran : "", "warm", "gray" ou "contrast".
+    pub screen_filter: String,
+    /// Économie de batterie : sur batterie, les onglets s'endorment plus vite.
+    pub battery_saver: bool,
+    /// Recherche dans le texte des pages visitées (index local).
+    pub history_fts: bool,
+    /// Synchroniser aussi l'historique, la liste de lecture, les notes et les onglets ouverts.
+    pub sync_more: bool,
 }
 
 /// Site gardé dans le panneau latéral (Discord, Spotify…).
@@ -177,6 +199,8 @@ pub struct Privacy {
     pub upgrades: u64,
     /// Bandeaux de cookies refusés.
     pub banners: u64,
+    /// Liens nettoyés (paramètres de pistage retirés, redirections sautées).
+    pub cleaned: u64,
 }
 
 impl Default for Settings {
@@ -258,6 +282,16 @@ impl Default for Settings {
             wallpaper_dim: 30,
             wallpaper_ver: 0,
             custom_css: String::new(),
+            clean_links: true,
+            autoplay: "mute".into(),
+            filter_lists: ["easylist", "easyprivacy", "ublock", "regional"].iter().map(|s| s.to_string()).collect(),
+            user_filters: String::new(),
+            reader_sites: Vec::new(),
+            archive_hours: 0,
+            screen_filter: String::new(),
+            battery_saver: true,
+            history_fts: false,
+            sync_more: true,
         }
     }
 }
@@ -293,6 +327,12 @@ pub struct SessionTab {
     pub group: Option<u32>,
     #[serde(default)]
     pub container: Option<u32>,
+    /// Nom choisi par l'utilisateur (vide : titre de la page).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub custom_title: String,
+    /// Dernière fois que l'onglet a été regardé (date Unix).
+    #[serde(default)]
+    pub seen: u64,
 }
 
 /// Conteneur : nom et couleur (le numéro donne son dossier de données).
@@ -411,6 +451,41 @@ pub struct Store {
     pub pdf_key: String,
     /// État de Tor (onglets « autre pays »).
     pub tor_status: serde_json::Value,
+    /// Onglets à envoyer à l'autre PC à la prochaine synchronisation : (adresse, titre).
+    pub outbox: Vec<(String, String)>,
+    /// Onglets rangés automatiquement (rouvrables depuis la recherche d'onglets).
+    pub archived: Vec<ArchivedTab>,
+    /// Notes du panneau latéral.
+    pub notes: Notes,
+    /// Synchronisation étendue : pages retirées de l'historique et de la liste de lecture (adresse, date),
+    /// et date du dernier « Effacer tout l'historique ».
+    pub removed_visits: Vec<(String, u64)>,
+    pub removed_reading: Vec<(String, u64)>,
+    pub history_cleared: u64,
+    /// Onglets ouverts dans toutes les fenêtres (pour les montrer sur les autres PC) : (adresse, titre).
+    pub open_tabs: Vec<(String, String)>,
+    /// Onglets reçus d'un autre PC, à ouvrir : (adresse, titre).
+    pub inbox: Vec<(String, String)>,
+    /// Onglets ouverts sur les autres PC : (nom du PC, onglets).
+    pub remote_tabs: Vec<(String, Vec<(String, String)>)>,
+}
+
+/// Onglet rangé automatiquement.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ArchivedTab {
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon: String,
+    pub time: u64,
+}
+
+/// Bloc-notes du panneau latéral (un seul texte, synchronisé avec les autres PC).
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Notes {
+    pub text: String,
+    pub time: u64,
 }
 
 pub fn now() -> u64 {
@@ -551,6 +626,15 @@ impl Store {
             sync_status: String::new(),
             reading: load(&dir.join("reading.json")),
             tor_status: serde_json::Value::Null,
+            outbox: load(&dir.join("outbox.json")),
+            archived: load(&dir.join("archived.json")),
+            notes: load(&dir.join("notes.json")),
+            removed_visits: load(&dir.join("visits-removed.json")),
+            removed_reading: load(&dir.join("reading-removed.json")),
+            history_cleared: std::fs::read_to_string(dir.join("history-cleared")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0),
+            open_tabs: Vec::new(),
+            inbox: Vec::new(),
+            remote_tabs: Vec::new(),
             pdf_key: {
                 let mut b = [0u8; 16];
                 let _ = getrandom::getrandom(&mut b);
@@ -564,6 +648,32 @@ impl Store {
             bookmarks_version: 1,
             dir,
         }
+    }
+
+    pub fn save_outbox(&self) {
+        save(&self.dir.join("outbox.json"), &self.outbox);
+    }
+
+    pub fn save_notes(&self) {
+        save_later(&self.dir.join("notes.json"), &self.notes);
+    }
+
+    /// Range un onglet (les 200 derniers sont gardés).
+    pub fn archive_tab(&mut self, url: &str, title: &str, icon: &str) {
+        self.archived.retain(|a| a.url != url);
+        let icon = if icon.len() < 4096 { icon.to_string() } else { String::new() };
+        self.archived.insert(0, ArchivedTab { url: url.to_string(), title: title.to_string(), icon, time: now() });
+        self.archived.truncate(200);
+        save_later(&self.dir.join("archived.json"), &self.archived);
+    }
+
+    /// Retire un onglet rangé (rouvert ou supprimé) ; renvoie son adresse.
+    pub fn unarchive(&mut self, index: usize) -> Option<ArchivedTab> {
+        (index < self.archived.len()).then(|| {
+            let a = self.archived.remove(index);
+            save_later(&self.dir.join("archived.json"), &self.archived);
+            a
+        })
     }
 
     pub fn save_settings(&self) {
@@ -684,6 +794,7 @@ impl Store {
     pub fn toggle_reading(&mut self, url: &str, title: &str, icon: &str) -> bool {
         let added = if self.in_reading(url) {
             self.reading.retain(|r| r.url != url);
+            self.note_reading_removed(vec![url.to_string()]);
             false
         } else {
             let icon = if icon.len() < 2048 { icon.to_string() } else { String::new() };
@@ -701,10 +812,13 @@ impl Store {
     }
     pub fn remove_reading(&mut self, url: &str) {
         self.reading.retain(|r| r.url != url);
+        self.note_reading_removed(vec![url.to_string()]);
         self.save_reading();
     }
     pub fn clear_read(&mut self) {
+        let gone: Vec<String> = self.reading.iter().filter(|r| r.read).map(|r| r.url.clone()).collect();
         self.reading.retain(|r| !r.read);
+        self.note_reading_removed(gone);
         self.save_reading();
     }
     fn save_reading(&self) {
@@ -816,12 +930,60 @@ impl Store {
 
     pub fn delete_visit(&mut self, url: &str, time: u64) {
         self.history.retain(|v| !(v.url == url && v.time == time));
+        self.removed_visits.push((url.to_string(), time));
+        if self.removed_visits.len() > 2000 {
+            self.removed_visits.drain(..self.removed_visits.len() - 2000);
+        }
+        save_later(&self.dir.join("visits-removed.json"), &self.removed_visits);
         self.save_history();
     }
 
     pub fn clear_history(&mut self) {
         self.history.clear();
         self.save_history();
+    }
+
+    /// « Effacer tout l'historique » demandé par l'utilisateur : aussi sur les autres PC synchronisés.
+    pub fn clear_history_everywhere(&mut self) {
+        self.clear_history();
+        self.history_cleared = now();
+        self.removed_visits.clear();
+        save_later(&self.dir.join("visits-removed.json"), &self.removed_visits);
+        let _ = std::fs::write(self.dir.join("history-cleared"), self.history_cleared.to_string());
+    }
+
+    /// Remplace l'historique (après une synchronisation).
+    pub fn replace_history(&mut self, history: Vec<Visit>, removed: Vec<(String, u64)>, cleared: u64) {
+        self.history = history;
+        self.history.truncate(MAX_HISTORY);
+        self.history_dirty = true;
+        if self.removed_visits != removed {
+            self.removed_visits = removed;
+            save_later(&self.dir.join("visits-removed.json"), &self.removed_visits);
+        }
+        if cleared > self.history_cleared {
+            self.history_cleared = cleared;
+            let _ = std::fs::write(self.dir.join("history-cleared"), cleared.to_string());
+        }
+    }
+
+    /// Remplace la liste de lecture (après une synchronisation).
+    pub fn replace_reading(&mut self, reading: Vec<ReadingItem>, removed: Vec<(String, u64)>) {
+        self.reading = reading;
+        self.save_reading();
+        if self.removed_reading != removed {
+            self.removed_reading = removed;
+            save_later(&self.dir.join("reading-removed.json"), &self.removed_reading);
+        }
+    }
+
+    fn note_reading_removed(&mut self, urls: Vec<String>) {
+        let t = now();
+        self.removed_reading.extend(urls.into_iter().map(|u| (u, t)));
+        if self.removed_reading.len() > 1000 {
+            self.removed_reading.drain(..self.removed_reading.len() - 1000);
+        }
+        save_later(&self.dir.join("reading-removed.json"), &self.removed_reading);
     }
 
     // ----- Vie privée -----
@@ -846,6 +1008,10 @@ impl Store {
     }
     pub fn record_banner(&mut self) {
         self.privacy.banners += 1;
+        self.privacy_dirty = true;
+    }
+    pub fn record_clean(&mut self) {
+        self.privacy.cleaned += 1;
         self.privacy_dirty = true;
     }
     pub fn save_privacy(&mut self) {

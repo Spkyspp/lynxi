@@ -6,9 +6,12 @@
 
 mod accel;
 mod adblock;
+mod cleanurl;
 mod crash;
 mod errors;
 mod extensions;
+mod filters;
+mod fts;
 mod i18n;
 mod importer;
 mod instance;
@@ -21,6 +24,7 @@ mod store;
 mod suggest;
 mod sync;
 mod theme;
+mod totp;
 mod tor;
 mod update;
 mod video;
@@ -53,6 +57,8 @@ const SIDEBAR_W: f64 = 250.0;
 const STRIP_W: f64 = 46.0;
 /// Identifiant réservé aux vues du panneau latéral (ajouté à l'identifiant du site).
 const PANEL_BASE: u32 = 1_000_000;
+/// Panneau latéral : numéro réservé au bloc-notes (0 est la liste de lecture).
+const NOTES_PANEL: u32 = 999_999;
 /// Bordure invisible qui permet de redimensionner la fenêtre (sans cadre Windows).
 const BORDER: f64 = 4.0;
 /// Intervalle minimal entre deux envois d'état à la barre d'outils.
@@ -127,6 +133,13 @@ const KEYS_JS: &str = r#"(() => {
     if (!c) return;
     e.preventDefault(); e.stopPropagation(); send(c);
   }, true);
+  // Ctrl+S et F2 : seulement si la page ne s'en sert pas elle-même (éditeurs en ligne, tableurs…).
+  addEventListener("keydown", (e) => {
+    if (window.__rfCapture || e.defaultPrevented) return;
+    const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+    const c = ctrl && !e.shiftKey && !e.altKey && k === "s" ? "savepage" : !ctrl && !e.shiftKey && !e.altKey && k === "f2" ? "palette" : null;
+    if (c) { e.preventDefault(); send(c); }
+  });
   addEventListener("wheel", (e) => {
     if (e.ctrlKey) { e.preventDefault(); send(e.deltaY < 0 ? "zoomin" : "zoomout"); }
   }, { passive: false, capture: true });
@@ -233,6 +246,18 @@ const PW_JS: &str = r##"(() => {
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.type === "password") capture(e.target); }, true);
 
+  // ----- Code de validation en deux étapes (2FA) : rempli après un vrai geste sur le champ du code. -----
+  const otpField = (el) => el instanceof HTMLInputElement && visible(el) && !el.readOnly && /^(text|tel|number|)$/.test(el.type)
+    && (/one-time-code/i.test(el.autocomplete) || /otp|totp|2fa|mfa|one.?time|verification.?code|security.?code|auth.*code|code.?de.?(v[ée]rification|s[ée]curit[ée])|^code$/i
+      .test([el.name, el.id, el.placeholder, el.getAttribute("aria-label") || ""].join(" ")));
+  let otpAsked = false;
+  const onOtp = (e) => { if (otpAsked || !e.isTrusted || !otpField(e.target) || e.target.value) return; otpAsked = true; send("pw:otp:" + KEY); };
+  document.addEventListener("pointerdown", onOtp, true);
+  document.addEventListener("keyup", onOtp, true);
+  Object.defineProperty(window, "__rfOtp", { value: (code) => {
+    const f = [...document.querySelectorAll("input")].find((i) => otpField(i) && !i.value); if (f) setValue(f, code);
+  }, writable: false, configurable: false });
+
   // ----- Mot de passe sécurisé suggéré quand on crée un compte (ou change de mot de passe). -----
   const L = __PWLABELS__;
   if (!L) return;
@@ -294,13 +319,14 @@ const PW_JS: &str = r##"(() => {
 const PAGE_KEYS: &[&str] = &[
     "new", "newwindow", "newprivate", "close", "nexttab", "prevtab", "focusurl", "find", "star", "history", "downloads",
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
-    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner", "tasks", "translate", "readlater", "readinglist", "videodl", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
+    "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner", "tasks", "translate", "readlater", "readinglist", "videodl", "savepage", "palette", "qrcode", "hideelement", "readaloud", "panic", "pagetools", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
 
 /// Commandes de PAGE_KEYS qui ouvrent quelque chose (onglet, fenêtre, boîte de dialogue) : limitées en nombre.
 const HEAVY_KEYS: &[&str] = &[
     "new", "newwindow", "newprivate", "reopen", "print", "devtools", "screenshot", "history", "downloads", "bookmarks",
     "tasks", "translate", "readlater", "readinglist", "fullscreen", "tabsearch", "star", "reader", "videodl",
+    "savepage", "palette", "qrcode", "hideelement", "readaloud", "panic", "pagetools",
 ];
 
 /// Messages envoyés à la boucle d'événements principale.
@@ -349,6 +375,11 @@ pub enum UserEvent {
     #[allow(dead_code)]
     AccelProbe(u32, Option<accel::Request>), // le serveur accepte (ou non) plusieurs connexions pour ce téléchargement
     Video(u32, video::Msg),      // téléchargement de vidéo : (onglet d'où vient la demande, nouvelle)
+    Clean(u32, String),          // lien propre : (onglet, adresse sans pistage à ouvrir à la place)
+    Cosmetic(u32, String),       // une page demande les règles esthétiques du bloqueur (JSON)
+    Picked(u32, String),         // « Masquer cet élément » : sélecteur CSS choisi
+    Media(u32, String),          // lecteur de la page : titre, artiste, image, lecture ou pause (JSON)
+    Filters,                     // les listes de filtres ont été rechargées
 }
 
 /// Fenêtre à créer (traité dans la boucle d'événements, qui seule peut créer des fenêtres).
@@ -452,6 +483,13 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
     ("pip", "Image dans l'image", "Ctrl+Maj+P"),
     ("videodl", "Télécharger la vidéo", ""),
     ("screenshot", "Capture d'écran", "Ctrl+Maj+S"),
+    ("savepage", "Enregistrer la page", "Ctrl+S"),
+    ("qrcode", "Code QR de la page", ""),
+    ("pagetools", "Outils de la page", ""),
+    ("hideelement", "Masquer un élément de la page", ""),
+    ("readaloud", "Lire à voix haute", ""),
+    ("palette", "Palette de commandes", "F2"),
+    ("panic", "Bouton panique (couper le son et réduire)", ""),
     ("fullscreen", "Plein écran", "F11"),
     ("zoomin", "Zoom avant", "Ctrl++"),
     ("zoomout", "Zoom arrière", "Ctrl+-"),
@@ -467,6 +505,10 @@ fn keys_js(st: &store::Settings) -> String {
         st.shortcuts.iter().filter(|(_, a)| SHORTCUTS.iter().any(|s| s.0 == a.as_str())).collect();
     let mut js = format!("window.__rfKeyMap = {};
 {}", script_json(&serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())), KEYS_JS);
+    // Lecture automatique bloquée : dans tous les cadres (les lecteurs intégrés aussi).
+    if st.autoplay == "block" {
+        js.push_str(AUTOPLAY_JS);
+    }
     if st.gestures {
         let lang = i18n::resolve(&st.language);
         let t = |s: &str| i18n::tr(&lang, s, &[]);
@@ -758,6 +800,12 @@ struct Tab {
     country: Option<String>,
     /// Conteneur (cookies et connexions séparés) : son numéro.
     container: Option<u32>,
+    /// Nom choisi par l'utilisateur (vide : titre de la page).
+    custom_title: String,
+    /// Dernière fois que l'utilisateur a regardé l'onglet (date Unix, pour le rangement automatique).
+    last_seen: u64,
+    /// Ce que joue la page (titre, artiste, image, lecture en cours ?), pour le contrôle du son.
+    media: Option<serde_json::Value>,
 }
 
 /// Fenêtre + conteneur où sont placées les webviews.
@@ -831,6 +879,10 @@ struct App {
     keys_js: String,
     /// Nombre de passages du minuteur (toutes les 30 s).
     ticks: u64,
+    /// Onglet où « Masquer cet élément » attend un clic.
+    picking: Option<u32>,
+    /// Bouton panique actif (son coupé partout).
+    panic: bool,
     /// Synchronisation en cours.
     syncing: bool,
     /// Profil ouvert (nom, couleur, nombre de profils).
@@ -945,6 +997,10 @@ fn engine_args(st: &store::Settings) -> String {
     if st.force_dark {
         enable.push("WebContentsForceDark".into());
     }
+    // Lecture automatique : sans son (ou bloquée) tant que l'utilisateur n'a pas cliqué dans la page.
+    if st.autoplay != "allow" {
+        args.push_str(" --autoplay-policy=document-user-activation-required");
+    }
     args.push_str(&format!(" --disable-features={}", disable.join(",")));
     if !enable.is_empty() {
         args.push_str(&format!(" --enable-features={}", enable.join(",")));
@@ -1003,6 +1059,22 @@ fn privacy_js(st: &store::Settings) -> String {
         });
         js.push_str(&FINGERPRINT_JS.replace("__SEED__", &seed.to_string()));
     }
+    // Bloqueur : emplacements de pub masqués (filtres « ## » des listes).
+    if st.adblock {
+        js.push_str(filters::COSMETIC_JS);
+    }
+    // Contrôle du son : ce que joue la page (titre, artiste, pochette).
+    js.push_str(MEDIA_JS);
+    // Filtre d'écran : lumière chaude le soir, niveaux de gris, contraste renforcé.
+    let filter = match st.screen_filter.as_str() {
+        "warm" => "backdrop-filter:sepia(.35) saturate(.9);background:rgba(255,140,40,.10)",
+        "gray" => "backdrop-filter:grayscale(1)",
+        "contrast" => "backdrop-filter:contrast(1.3) saturate(1.1)",
+        _ => "",
+    };
+    if !filter.is_empty() {
+        js.push_str(&SCREEN_JS.replace("__CSS__", filter));
+    }
     // « Mods » : CSS personnalisé appliqué à tous les sites.
     if !st.custom_css.trim().is_empty() {
         js.push_str(&format!(
@@ -1012,6 +1084,117 @@ fn privacy_js(st: &store::Settings) -> String {
     }
     js
 }
+
+/// Contrôle du son : retient les commandes du lecteur de la page (navigator.mediaSession) et
+/// signale à Lynxi ce qui joue. Lynxi appelle __lxMedia("toggle" | "next" | "prev").
+const MEDIA_JS: &str = r#"(() => {
+  if (window.top !== window || window.__lxMedia || !location.protocol.startsWith("http")) return;
+  const ms = navigator.mediaSession, handlers = {};
+  if (ms && ms.setActionHandler) {
+    const orig = ms.setActionHandler.bind(ms);
+    try { ms.setActionHandler = (a, h) => { handlers[a] = h; return orig(a, h); }; } catch (e) {}
+  }
+  const all = () => [...document.querySelectorAll("video,audio")].filter(m => m.readyState > 0);
+  const main = () => all().find(m => !m.paused) || all().sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
+  let last = "";
+  const report = () => {
+    const m = main(), md = ms && ms.metadata, art = md && md.artwork && md.artwork.length ? md.artwork[md.artwork.length - 1].src : "";
+    if (!m && !md) return;
+    const s = JSON.stringify({ t: (md && md.title) || document.title, a: (md && md.artist) || "", img: art || "",
+      p: !!m && !m.paused, n: !!handlers.nexttrack, b: !!handlers.previoustrack });
+    if (s !== last) { last = s; window.ipc.postMessage("media:" + s); }
+  };
+  addEventListener("play", () => setTimeout(report, 300), true);
+  addEventListener("pause", () => setTimeout(report, 150), true);
+  addEventListener("loadedmetadata", () => setTimeout(report, 600), true);
+  Object.defineProperty(window, "__lxMedia", { value: (c) => {
+    try {
+      if (c === "next" && handlers.nexttrack) handlers.nexttrack({ action: "nexttrack" });
+      else if (c === "prev" && handlers.previoustrack) handlers.previoustrack({ action: "previoustrack" });
+      else if (c === "pause") { for (const m of all()) if (!m.paused) m.pause(); }
+      else if (c === "toggle") {
+        const m = main();
+        if (m && m.paused) { handlers.play ? handlers.play({ action: "play" }) : m.play(); }
+        else if (m) { handlers.pause ? handlers.pause({ action: "pause" }) : m.pause(); }
+      }
+    } catch (e) {}
+    setTimeout(report, 400);
+  }});
+})();
+"#;
+
+/// « Masquer un élément » : surligne l'élément sous la souris ; un clic le masque et envoie
+/// son sélecteur CSS à Lynxi (qui en fait une règle « site##sélecteur »).
+const PICKER_JS: &str = r##"(() => {
+  if (window.__lxPick) return; window.__lxPick = 1;
+  const box = document.createElement("div"), tip = document.createElement("div");
+  box.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;background:rgba(0,170,255,.22);outline:2px solid #0af;border-radius:2px";
+  tip.style.cssText = "position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483647;background:#1d1d1f;color:#fff;font:13px system-ui,Segoe UI,sans-serif;padding:8px 14px;border-radius:8px;pointer-events:none;box-shadow:0 4px 18px rgba(0,0,0,.3)";
+  tip.textContent = __HINT__;
+  document.documentElement.append(box, tip);
+  let cur = null;
+  const ok = (s) => /^[A-Za-z_][\w-]*$/.test(s) && s.length < 40;
+  const selector = (el) => {
+    const parts = [];
+    while (el && el.nodeType === 1 && el !== document.documentElement && el !== document.body && parts.length < 5) {
+      if (el.id && ok(el.id) && !/\d{3}/.test(el.id)) { parts.unshift("#" + el.id); break; }
+      let p = el.tagName.toLowerCase();
+      const cls = [...el.classList].filter(ok).slice(0, 2);
+      if (cls.length) p += "." + cls.join(".");
+      const parent = el.parentElement;
+      if (parent && [...parent.children].filter((c) => c.matches(p)).length > 1)
+        p += ":nth-of-type(" + ([...parent.children].filter((c) => c.tagName === el.tagName).indexOf(el) + 1) + ")";
+      parts.unshift(p);
+      el = el.parentElement;
+    }
+    return parts.join(" > ");
+  };
+  const move = (e) => {
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (!el || el === box || el === tip || el === document.documentElement || el === document.body) return;
+    cur = el; const r = el.getBoundingClientRect();
+    Object.assign(box.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+  };
+  const block = (e) => { e.preventDefault(); e.stopPropagation(); };
+  const stop = () => {
+    removeEventListener("mousemove", move, true); removeEventListener("click", click, true); removeEventListener("keydown", key, true);
+    for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup"]) removeEventListener(t, block, true);
+    box.remove(); tip.remove(); window.__lxPick = 0;
+  };
+  const click = (e) => {
+    block(e); if (!cur) return;
+    const s = selector(cur); cur.style.setProperty("display", "none", "important"); stop();
+    window.ipc.postMessage("pick:" + s);
+  };
+  const key = (e) => { if (e.key === "Escape") { block(e); stop(); window.ipc.postMessage("pick:"); } };
+  addEventListener("mousemove", move, true); addEventListener("click", click, true); addEventListener("keydown", key, true);
+  for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup"]) addEventListener(t, block, true);
+})();
+"##;
+
+/// Lecture automatique bloquée : une vidéo ne démarre pas toute seule tant que l'utilisateur
+/// n'a pas cliqué ou tapé dans la page (même règle que Firefox « Bloquer audio et vidéo »).
+const AUTOPLAY_JS: &str = r#"(() => {
+  if (window.__lxAutoplay) return; window.__lxAutoplay = 1;
+  const active = () => navigator.userActivation ? navigator.userActivation.hasBeenActive : false;
+  addEventListener("play", (e) => { const m = e.target; if (m instanceof HTMLMediaElement && !active()) m.pause(); }, true);
+})();
+"#;
+
+/// Filtre d'écran : un calque qui laisse passer les clics, posé sur toute la page.
+const SCREEN_JS: &str = r#"(() => {
+  if (window.top !== window || window.__lxScreen) return; window.__lxScreen = 1;
+  const add = () => {
+    if (document.getElementById("lx-screen")) return;
+    const d = document.createElement("div"); d.id = "lx-screen";
+    d.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;__CSS__";
+    document.documentElement.appendChild(d);
+  };
+  if (document.documentElement) add();
+  addEventListener("DOMContentLoaded", add);
+  setInterval(add, 3000);
+})();
+"#;
 
 /// Brouille l'empreinte du navigateur : un bruit invisible et stable pour un même site pendant
 /// la session (canvas, audio), carte graphique et matériel présentés comme ceux d'un PC courant.
@@ -1330,6 +1513,8 @@ fn main() -> wry::Result<()> {
         privacy_js: privacy_script,
         keys_js: keys_script.clone(),
         ticks: 0,
+        picking: None,
+        panic: false,
         syncing: false,
         profile_state: App::read_profile_state(),
         tor: None,
@@ -1425,6 +1610,8 @@ fn main() -> wry::Result<()> {
                 tab.pinned = t.pinned;
                 tab.group = t.group;
                 tab.container = t.container;
+                tab.custom_title = t.custom_title.clone();
+                if t.seen > 0 { tab.last_seen = t.seen; }
             }
         }
         app.groups.retain(|g| session.tabs.iter().any(|t| t.group == Some(g.id)));
@@ -1453,6 +1640,8 @@ fn main() -> wry::Result<()> {
             update::check(p, false);
         });
     }
+    // Listes de filtres du bloqueur : moteur compilé rechargé, listes mises à jour si besoin.
+    app.start_filters(false);
     // Lynxi s'est fermé à cause d'une erreur la dernière fois : proposer de la signaler.
     if app.crash_report.is_some() {
         let p = app.proxy.clone();
@@ -1497,6 +1686,10 @@ fn main() -> wry::Result<()> {
             }
             if app.ticks.is_multiple_of(20) && !app.store.lock().unwrap().settings.sync_dir.is_empty() {
                 app.start_sync(false);
+            }
+            // Listes de filtres : vérifiées toutes les 2 heures, téléchargées si elles ont plus d'un jour.
+            if app.ticks.is_multiple_of(240) {
+                app.start_filters(false);
             }
         }
         let exit = match event {
@@ -1552,6 +1745,7 @@ fn main() -> wry::Result<()> {
             if st.settings.clear_on_exit {
                 st.clear_history();
                 st.clear_finished_downloads();
+                fts::delete_files();
             }
             let sync_dir = st.settings.sync_dir.clone();
             drop(st);
@@ -1785,6 +1979,7 @@ impl App {
             hidden_since: Some(Instant::now()), suspended: false, pinned: false, group: None, muted: false, audible: false, pip: false, upgraded: None, thumb: String::new(), country: None,
             // Un onglet ouvert depuis un onglet de conteneur reste dans ce conteneur.
             container: if private { None } else { after.and_then(|a| self.tab(a)).and_then(|t| t.container) },
+            custom_title: String::new(), last_seen: store::now(), media: None,
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
@@ -1854,6 +2049,14 @@ impl App {
                 let (st, px) = (self.store.clone(), self.proxy.clone());
                 let tor = tor_port.is_some();
                 move |url| {
+                    // Liens propres : sans paramètres de pistage, sans page de redirection, sans AMP.
+                    if url.contains('?') || url.contains("/amp/") {
+                        let clean = st.lock().unwrap().settings.clean_links;
+                        if let Some(c) = clean.then(|| cleanurl::clean(&url).or_else(|| cleanurl::de_amp(&url))).flatten() {
+                            let _ = px.send_event(UserEvent::Clean(id, c));
+                            return false;
+                        }
+                    }
                     // Mode HTTPS uniquement : http:// devient https:// (sauf adresses locales et exceptions).
                     if let Some(rest) = url.strip_prefix("http://") {
                         if !is_local_host(&url) {
@@ -1897,6 +2100,18 @@ impl App {
                 } else if let Some(k) = body.strip_prefix("key:") {
                     if PAGE_KEYS.contains(&k) {
                         let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
+                    }
+                } else if let Some(c) = body.strip_prefix("cos:") {
+                    if c.len() < 200_000 {
+                        let _ = p1.send_event(UserEvent::Cosmetic(id, c.to_string()));
+                    }
+                } else if let Some(sel) = body.strip_prefix("pick:") {
+                    if sel.len() < 500 {
+                        let _ = p1.send_event(UserEvent::Picked(id, sel.to_string()));
+                    }
+                } else if let Some(m) = body.strip_prefix("media:") {
+                    if m.len() < 20_000 {
+                        let _ = p1.send_event(UserEvent::Media(id, m.to_string()));
                     }
                 } else if let Some(pw) = body.strip_prefix("pw:") {
                     let _ = p1.send_event(UserEvent::Password(id, pw.to_string()));
@@ -2063,6 +2278,9 @@ impl App {
                 }
             }
             if let Some(v) = &t.view { let _ = v.set_visible(visible); }
+            if visible || t.hidden_since.is_none() {
+                t.last_seen = store::now();
+            }
             if visible {
                 t.hidden_since = None;
                 t.suspended = false; // WebView2 réveille l'onglet quand il redevient visible
@@ -2243,7 +2461,9 @@ impl App {
             .tabs
             .iter()
             .map(|t| {
-                let title = if !t.title.trim().is_empty() {
+                let title = if !t.custom_title.is_empty() {
+                    t.custom_title.clone()
+                } else if !t.title.trim().is_empty() {
                     t.title.clone()
                 } else if internal_page(&t.url) == Some("newtab") || t.url.is_empty() {
                     "Nouvel onglet".into()
@@ -2291,6 +2511,8 @@ impl App {
                 "color": GROUP_COLORS.iter().find(|c| c.0 == g.color).map(|c| c.1).unwrap_or("#8e8c86"),
             })).collect::<Vec<_>>(),
             "vertical": st.settings.vertical_tabs,
+            // Contrôle du son : un onglet joue (son ou lecteur en marche).
+            "media": self.tabs.iter().any(|t| t.audible || t.media.as_ref().map(|m| m["p"].as_bool() == Some(true)).unwrap_or(false)),
             "exts": st.ext_loaded.iter().filter(|e| e.2).count(),
             "profile": profile,
             "maximized": self.host.window.is_maximized(),
@@ -2436,6 +2658,23 @@ impl App {
             }
             return;
         }
+        // Code 2FA : celui du compte de ce site (ou du même domaine) qui a une clé de validation.
+        if let Some(key) = msg.strip_prefix("otp:") {
+            if key != pw_key() || !origin.starts_with("https://") {
+                return;
+            }
+            let base = adblock::base_domain(&adblock::host_of(&origin)).to_string();
+            let code = {
+                let v = self.vault.lock().unwrap();
+                let mut list: Vec<_> = v.logins.iter().filter(|l| !l.totp.is_empty() && adblock::base_domain(&adblock::host_of(&l.origin)) == base).collect();
+                list.sort_by_key(|l| (l.origin != origin, std::cmp::Reverse(l.used)));
+                list.first().and_then(|l| totp::now(&l.totp)).map(|c| c.0)
+            };
+            if let (Some(code), Some(Some(v))) = (code, self.tab(id).map(|t| t.view.as_ref())) {
+                let _ = v.evaluate_script(&format!("window.__rfOtp && __rfOtp({})", js_str(&code)));
+            }
+            return;
+        }
         let Some(json) = msg.strip_prefix("save:") else { return };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return };
         let user = v["u"].as_str().unwrap_or("").trim().to_string();
@@ -2463,7 +2702,13 @@ impl App {
 
     /// Ouvre ou ferme le mode lecture sur l'onglet actif.
     fn toggle_reader(&mut self) {
-        let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) else { return };
+        self.run_reader(self.active, "toggle");
+    }
+
+    /// Mode lecture dans l'onglet `id` : "toggle" (ouvrir ou fermer), "speak" (ouvrir et lire à
+    /// voix haute) ou "auto" (site toujours en mode lecture : ouvrir sans message si impossible).
+    fn run_reader(&mut self, id: u32, mode: &str) {
+        let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) else { return };
         let (rt, size, accent) = {
             let st = self.store.lock().unwrap();
             let rt = if st.settings.reader_theme.is_empty() {
@@ -2479,7 +2724,9 @@ impl App {
                 "light": self.tr("Clair", &[]), "sepia": self.tr("Sépia", &[]), "dark": self.tr("Sombre", &[]),
                 "smaller": self.tr("Texte plus petit", &[]), "bigger": self.tr("Texte plus grand", &[]),
                 "close": self.tr("Fermer (Échap)", &[]), "minutes": self.tr("{0} min de lecture", &[]),
-            }
+                "speak": self.tr("Lire à voix haute", &[]), "stop": self.tr("Arrêter la lecture", &[]),
+            },
+            "speak": mode == "speak", "auto": mode == "auto",
         });
         let js = format!("{READABILITY_JS}\n;{READER_JS}({opts})");
         let p = self.proxy.clone();
@@ -2495,6 +2742,54 @@ impl App {
     /// Enregistre les onglets ouverts (hors onglets privés) pour la prochaine fois.
     /// Demande l'enregistrement de la session (fait au plus toutes les 2 s, et à la fermeture) :
     /// un site qui change de titre sans arrêt n'écrit plus sur le disque à chaque fois.
+    /// Garde le texte de la page dans l'index de recherche de l'historique (profil principal seulement).
+    fn index_page(&self, id: u32, url: &str) {
+        let Some(t) = self.tab(id) else { return };
+        if !Self::main_profile(t) {
+            return;
+        }
+        let Some(v) = &t.view else { return };
+        let url = url.to_string();
+        let _ = v.evaluate_script_with_callback(fts::TEXT_JS, move |r| {
+            let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
+            fts::add(&url, v["t"].as_str().unwrap_or(""), v["b"].as_str().unwrap_or(""));
+        });
+    }
+
+    /// Bouton panique pour cette fenêtre : tout se tait et la fenêtre est réduite (`on`), ou le son revient.
+    fn panic_window(&mut self, on: bool) {
+        for t in &self.tabs {
+            let Some(v) = &t.view else { continue };
+            #[cfg(windows)]
+            win::set_muted(v, on || t.muted);
+            if on {
+                let _ = v.evaluate_script("window.__lxMedia && window.__lxMedia('pause')");
+            }
+        }
+        if on {
+            self.close_popup();
+            self.host.window.set_minimized(true);
+        }
+    }
+
+    /// Charge (ou recharge) les listes de filtres du bloqueur en arrière-plan.
+    /// `force` : retélécharger les listes même si elles ont moins d'un jour.
+    fn start_filters(&self, force: bool) {
+        let (on, lists, user) = {
+            let st = self.store.lock().unwrap();
+            (st.settings.adblock, st.settings.filter_lists.clone(), st.settings.user_filters.clone())
+        };
+        if !on || (lists.is_empty() && user.trim().is_empty()) {
+            filters::clear();
+            return;
+        }
+        let (lang, p) = (self.lang.clone(), self.proxy.clone());
+        std::thread::spawn(move || {
+            filters::refresh(lists, user, lang, force);
+            let _ = p.send_event(UserEvent::Filters);
+        });
+    }
+
     fn save_session(&self) {
         self.session_dirty.set(true);
     }
@@ -2509,7 +2804,7 @@ impl App {
                 if t.id == active {
                     w.active = w.tabs.len();
                 }
-                w.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group, container: t.container });
+                w.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group, container: t.container, custom_title: t.custom_title.clone(), seen: t.last_seen });
             }
             w
         }
@@ -2749,8 +3044,13 @@ impl App {
             json!({ "label": tr("Dupliquer"), "cmd": format!("dup:{id}") }),
             json!({ "label": tr(if pinned { "Détacher" } else { "Épingler" }), "cmd": format!("pin:{id}") }),
             json!({ "label": tr(if muted { "Réactiver le son" } else { "Couper le son" }), "cmd": format!("mute:{id}") }),
-            json!({ "sep": true }),
+            json!({ "label": tr("Renommer l'onglet…"), "cmd": format!("renametab:{}", args.join(",")) }),
         ];
+        let sync_on = { let st = self.store.lock().unwrap(); !st.settings.sync_dir.is_empty() && st.settings.sync_more };
+        if sync_on && !t.private && t.url.starts_with("http") {
+            items.push(json!({ "label": tr("Envoyer à mon autre PC"), "cmd": format!("sendtab:{id}") }));
+        }
+        items.push(json!({ "sep": true }));
         if !pinned {
             items.push(json!({ "label": tr("Ajouter à un nouveau groupe"), "cmd": format!("newgroup:{id}") }));
             for g in self.groups.iter().filter(|g| Some(g.id) != group) {
@@ -2802,27 +3102,197 @@ impl App {
     }
 
     /// Recherche parmi les onglets ouverts (bouton ⌄, Ctrl+Maj+A).
-    fn tab_search(&mut self) {
-        let tabs: Vec<_> = self
+    /// Entrées des onglets ouverts et rangés, pour la recherche d'onglets et la palette de commandes.
+    fn tab_entries(&self) -> Vec<serde_json::Value> {
+        let open = self.tr("Onglets ouverts", &[]);
+        let mut items: Vec<_> = self
             .tabs
             .iter()
             .map(|t| json!({
-                "id": t.id, "title": if t.title.is_empty() { display_url(&t.url) } else { t.title.clone() },
-                "url": display_url(&t.url), "icon": if t.private { String::new() } else { t.icon.clone() },
-                "active": t.id == self.active, "audible": t.audible,
+                "s": open, "t": self.tab_label(t), "u": display_url(&t.url),
+                "icon": if t.private { String::new() } else { t.icon.clone() },
+                "on": t.id == self.active, "audible": t.audible, "cmd": format!("select:{}", t.id), "x": format!("close:{}", t.id),
             }))
             .collect();
+        let archived = self.tr("Onglets rangés", &[]);
+        let st = self.store.lock().unwrap();
+        for (pc, tabs) in &st.remote_tabs {
+            let section = self.tr("Ouverts sur {0}", &[pc]);
+            items.extend(tabs.iter().map(|(url, title)| json!({
+                "s": section, "t": if title.is_empty() { url.clone() } else { title.clone() }, "u": display_url(url),
+                "cmd": format!("opentab:{url}"), "few": true,
+            })));
+        }
+        items.extend(st.archived.iter().map(|a| json!({
+            "s": archived, "t": if a.title.is_empty() { a.url.clone() } else { a.title.clone() }, "u": display_url(&a.url),
+            "icon": a.icon, "cmd": format!("unarchive:{}", a.url), "x": format!("archivedel:{}", a.url), "few": true,
+        })));
+        items
+    }
+
+    /// Titre affiché d'un onglet : le nom choisi, sinon celui de la page.
+    fn tab_label(&self, t: &Tab) -> String {
+        if !t.custom_title.is_empty() {
+            t.custom_title.clone()
+        } else if t.title.is_empty() {
+            display_url(&t.url)
+        } else {
+            t.title.clone()
+        }
+    }
+
+    fn search_popup(&mut self, kind: &str, placeholder: &str, items: Vec<serde_json::Value>) {
         // Titres des pages : écrits par les sites, donc échappés pour le <script>.
         let html = include_str!("tabsearch.html")
             .replace("{{I18N}}", &self.head())
-            .replace("{{TABS}}", &script_json(&json!(tabs).to_string()));
-        let x = if self.lang == "ar" {
-            let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
-            size.width - 380.0
-        } else {
-            self.border() + 6.0
+            .replace("{{PLACEHOLDER}}", &self.tr(placeholder, &[]))
+            .replace("{{ITEMS}}", &script_json(&json!(items).to_string()));
+        let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+        if kind == "palette" {
+            let w = 520.0_f64.min(size.width - 20.0);
+            self.open_popup(kind, html, (size.width - w) / 2.0, TABS_H + 8.0, w, 480.0);
+            return;
+        }
+        let x = if self.lang == "ar" { size.width - 380.0 } else { self.border() + 6.0 };
+        self.open_popup(kind, html, x, TABS_H, 370.0, 460.0);
+    }
+
+    fn tab_search(&mut self) {
+        let items = self.tab_entries();
+        self.search_popup("tabsearch", "Rechercher dans les onglets", items);
+    }
+
+    /// Palette de commandes (F2) : toutes les actions, les onglets ouverts et rangés.
+    fn palette(&mut self) {
+        let custom: std::collections::HashMap<String, String> = {
+            let st = self.store.lock().unwrap();
+            st.settings.shortcuts.iter().map(|(c, a)| (a.clone(), c.clone())).collect()
         };
-        self.open_popup("tabsearch", html, x, TABS_H, 370.0, 460.0);
+        let pretty = |c: &str| {
+            c.split('+')
+                .map(|p| match p { "ctrl" => "Ctrl".to_string(), "alt" => "Alt".into(), "shift" => self.tr("Maj", &[]), p => p.to_uppercase() })
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        let section = self.tr("Commandes", &[]);
+        let mut items: Vec<serde_json::Value> = SHORTCUTS
+            .iter()
+            .filter(|(a, ..)| *a != "palette")
+            .map(|(a, label, def)| {
+                let sc = custom.get(*a).map(|c| pretty(c)).unwrap_or_else(|| self.tr(def, &[]));
+                json!({ "s": section, "t": self.tr(label, &[]), "k": label, "sc": sc, "cmd": a, "glyph": "›" })
+            })
+            .collect();
+        for (cmd, label) in [
+            ("settings", "Paramètres"), ("privacy", "Rapport de confidentialité"), ("passwords", "Mots de passe"),
+            ("extensions", "Extensions"), ("profiles", "Profils"), ("countrytab", "Onglet dans un autre pays"),
+            ("containertab", "Onglet dans un conteneur"), ("verticaltabs", "Onglets verticaux"), ("panelbar", "Panneau latéral"),
+            ("readersite", "Toujours ouvrir ce site en mode lecture"), ("screenshotfull", "Capturer la page entière"),
+        ] {
+            items.push(json!({ "s": section, "t": self.tr(label, &[]), "k": label, "cmd": cmd, "glyph": "›" }));
+        }
+        items.extend(self.tab_entries());
+        self.search_popup("palette", "Tape une commande ou le nom d'un onglet", items);
+    }
+
+    /// Menu « Outils de la page » (menu ⋮) : ce qu'on fait avec la page affichée.
+    fn page_tools_menu(&mut self) {
+        let Some(t) = self.current() else { return };
+        let (id, url) = (t.id, t.url.clone());
+        let web = url.starts_with("http") && internal_page(&url).is_none();
+        let host = adblock::host_of(&url);
+        let (reader_site, sync_on) = {
+            let st = self.store.lock().unwrap();
+            (st.settings.reader_sites.contains(&host), !st.settings.sync_dir.is_empty() && st.settings.sync_more)
+        };
+        let tr = |s: &str| i18n::tr(&self.lang, s, &[]);
+        let mut items = vec![json!({ "label": tr("Enregistrer la page"), "cmd": "savepage", "sc": "Ctrl+S" })];
+        if web {
+            let clean = cleanurl::clean(&url).unwrap_or_else(|| url.clone());
+            items.push(json!({ "label": tr("Code QR de la page"), "cmd": "qrcode" }));
+            items.push(json!({ "label": tr("Copier le lien propre"), "cmd": "copied", "copy": clean }));
+            items.push(json!({ "label": tr("Masquer un élément de la page"), "cmd": "hideelement" }));
+            items.push(json!({ "sep": true }));
+            items.push(json!({ "label": tr("Lire à voix haute"), "cmd": "readaloud" }));
+            let mark = if reader_site { " ✓" } else { "" };
+            items.push(json!({ "label": format!("{}{mark}", tr("Toujours ouvrir ce site en mode lecture")), "cmd": "readersite" }));
+            if sync_on && !self.tab(id).map(|t| t.private).unwrap_or(true) {
+                items.push(json!({ "label": tr("Envoyer à mon autre PC"), "cmd": format!("sendtab:{id}") }));
+            }
+        }
+        let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+        let x = self.menu_x(size.width);
+        self.open_ctx("pagetools", json!(items), x, TABS_H + NAV_H - 4.0);
+    }
+
+    /// Code QR de l'adresse de la page (lien propre), pour l'ouvrir sur un téléphone.
+    fn qr_popup(&mut self) {
+        let Some(url) = self.current().map(|t| t.url.clone()) else { return };
+        if !url.starts_with("http") || internal_page(&url).is_some() {
+            return;
+        }
+        let url = cleanurl::clean(&url).unwrap_or(url);
+        let Ok(code) = qrcode::QrCode::new(url.as_bytes()) else { return };
+        let svg = code.render::<qrcode::render::svg::Color>().min_dimensions(232, 232).dark_color(qrcode::render::svg::Color("#000")).light_color(qrcode::render::svg::Color("#fff")).build();
+        let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+        let html = format!(
+            r#"<!DOCTYPE html><html><head><meta charset="utf-8"><script>{head}</script><style>
+* {{ box-sizing: border-box; margin: 0; }} html, body {{ overflow: hidden; background: var(--c1); }}
+body {{ color: var(--fg); font: 13px system-ui, "Segoe UI", sans-serif; border: 1px solid var(--c5); padding: 14px; text-align: center; user-select: none; }}
+.qr {{ background: #fff; border-radius: 10px; padding: 8px; display: inline-block; line-height: 0; }} .qr svg {{ width: 232px; height: 232px; }}
+.u {{ margin-top: 10px; color: var(--muted); font-size: 11.5px; word-break: break-all; max-height: 3.2em; overflow: hidden; user-select: text; }}
+.h {{ margin-top: 8px; }}
+</style></head><body><div class="qr">{svg}</div><p class="h">{hint}</p><p class="u">{url}</p>
+<script>const send = (m) => window.ipc.postMessage(m); let c = false; const close = () => {{ if (!c) {{ c = true; send("popupclose"); }} }};
+addEventListener("keydown", (e) => {{ if (e.key === "Escape") close(); }}); addEventListener("blur", close);
+addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.getBoundingClientRect().height)); window.focus(); }});</script></body></html>"#,
+            head = self.head(),
+            hint = esc(&self.tr("Scanne ce code avec ton téléphone pour ouvrir la page.", &[])),
+            url = esc(&url),
+        );
+        let size = self.host.window.inner_size().to_logical::<f64>(self.host.window.scale_factor());
+        let x = self.menu_x(size.width) + MENU_W - 280.0;
+        self.open_popup("qr", html, x, TABS_H + NAV_H - 4.0, 280.0, 340.0);
+    }
+
+    /// Contrôle du son : ce qui joue dans les onglets de la fenêtre, avec lecture/pause et morceau suivant.
+    fn media_menu(&mut self, arg: &str) {
+        let args: Vec<&str> = std::iter::once("0").chain(arg.split(',')).collect();
+        let tr = |s: &str| i18n::tr(&self.lang, s, &[]);
+        let mut items = Vec::new();
+        for t in &self.tabs {
+            let Some(m) = &t.media else {
+                if t.audible {
+                    items.push(json!({ "label": format!("🔊 {}", self.tab_label(t)), "cmd": format!("select:{}", t.id), "img": t.icon }));
+                    items.push(json!({ "label": tr(if t.muted { "Réactiver le son" } else { "Couper le son" }), "cmd": format!("mute:{}", t.id) }));
+                    items.push(json!({ "sep": true }));
+                }
+                continue;
+            };
+            if !(t.audible || m["p"].as_bool() == Some(true)) {
+                continue;
+            }
+            let title = m["t"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| self.tab_label(t));
+            let artist = m["a"].as_str().unwrap_or("");
+            let label = if artist.is_empty() { title } else { format!("{title} — {artist}") };
+            let img = m["img"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| t.icon.clone());
+            items.push(json!({ "label": label, "cmd": format!("select:{}", t.id), "img": img }));
+            let playing = m["p"].as_bool() == Some(true);
+            items.push(json!({ "label": format!("{}  {}", if playing { "⏸" } else { "▶" }, tr(if playing { "Pause" } else { "Lecture" })), "cmd": format!("mediacmd:{},toggle", t.id) }));
+            if m["n"].as_bool() == Some(true) {
+                items.push(json!({ "label": format!("⏭  {}", tr("Morceau suivant")), "cmd": format!("mediacmd:{},next", t.id) }));
+            }
+            if m["b"].as_bool() == Some(true) {
+                items.push(json!({ "label": format!("⏮  {}", tr("Morceau précédent")), "cmd": format!("mediacmd:{},prev", t.id) }));
+            }
+            items.push(json!({ "label": format!("{}  {}", if t.muted { "🔈" } else { "🔇" }, tr(if t.muted { "Réactiver le son" } else { "Couper le son" })), "cmd": format!("mute:{}", t.id) }));
+            items.push(json!({ "sep": true }));
+        }
+        if items.is_empty() {
+            items.push(json!({ "label": tr("Rien ne joue en ce moment"), "cmd": "popupclose" }));
+        }
+        let (x, y) = self.popup_pos(&args);
+        self.open_ctx("media", json!(items), x - 260.0, y);
     }
 
     /// État de Tor pour la page « autre pays ».
@@ -2979,6 +3449,8 @@ impl App {
         } else {
             let url = if pid == 0 {
                 Some(internal_url("reading"))
+            } else if pid == NOTES_PANEL {
+                Some(internal_url("notes"))
             } else {
                 self.store.lock().unwrap().settings.panels.iter().find(|p| p.id == pid).map(|p| p.url.clone())
             };
@@ -3175,7 +3647,16 @@ impl App {
             return;
         }
         self.syncing = true;
-        self.store.lock().unwrap().sync_status = "running".into();
+        // Onglets ouverts dans toutes les fenêtres : visibles sur les autres PC (synchronisation étendue).
+        let tabs: Vec<(String, String)> = self.tabs.iter().chain(self.others.iter().flat_map(|w| w.tabs.iter()))
+            .filter(|t| Self::main_profile(t) && t.url.starts_with("http"))
+            .map(|t| (t.url.clone(), t.title.clone()))
+            .take(100)
+            .collect();
+        let mut st = self.store.lock().unwrap();
+        st.open_tabs = tabs;
+        st.sync_status = "running".into();
+        drop(st);
         let (store, vault, p) = (self.store.clone(), self.vault.clone(), self.proxy.clone());
         std::thread::spawn(move || {
             let res = sync::run(&store, &vault, &dir, &pass);
@@ -3309,7 +3790,13 @@ impl App {
             "tabctx" => self.tab_menu(&args),
             "groupctx" => self.group_menu(&args),
             "tabsearch" => self.tab_search(),
-            "popupclose" | "menuclose" => self.close_popup(),
+            "popupclose" => self.close_popup(),
+            // Le menu ⋮ se ferme après un choix ; s'il a ouvert un autre menu (Outils de la page…), celui-ci reste.
+            "menuclose" => {
+                if self.popup.as_ref().map(|p| p.kind == "menu").unwrap_or(false) {
+                    self.close_popup();
+                }
+            }
             "popupsize" | "menusize" => {
                 if let (Some(p), Ok(h)) = (&self.popup, arg.parse::<f64>()) {
                     // Fenêtre trop petite : le menu s'arrête au bas de la fenêtre et défile.
@@ -3336,6 +3823,45 @@ impl App {
                     if let Some(t) = self.tab_mut(new) { t.group = group; }
                     self.normalize_tabs();
                     self.sync();
+                }
+            }
+            "renametab" => {
+                let Some(t) = self.tab(id) else { return Some(false) };
+                let value = if t.custom_title.is_empty() { t.title.clone() } else { t.custom_title.clone() };
+                let items = json!([{ "input": { "value": value, "cmd": format!("settitle:{id}"),
+                                                "placeholder": self.tr("Nom de l'onglet (vide : titre de la page)", &[]) } }]);
+                let (x, y) = self.popup_pos(&args);
+                self.open_ctx("renametab", items, x, y);
+            }
+            "settitle" => {
+                let text: String = arg.split_once(',').map(|x| x.1).unwrap_or("").trim().chars().take(60).collect();
+                if let Some(t) = self.tab_mut(id) {
+                    t.custom_title = text;
+                }
+                self.save_session();
+                self.update_title();
+                self.sync();
+            }
+            "mediacmd" => {
+                let c = args.get(1).copied().unwrap_or("toggle");
+                if ["toggle", "next", "prev", "pause"].contains(&c) {
+                    if let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) {
+                        let _ = v.evaluate_script(&format!("window.__lxMedia && window.__lxMedia({c:?})"));
+                    }
+                }
+            }
+            "sendtab" => {
+                let Some(t) = self.tab(id) else { return Some(false) };
+                if t.url.starts_with("http") && !t.private {
+                    let (url, title) = (t.url.clone(), t.title.clone());
+                    {
+                        let mut st = self.store.lock().unwrap();
+                        st.outbox.push((url, title));
+                        st.save_outbox();
+                    }
+                    self.start_sync(false);
+                    let text = self.tr("Onglet envoyé : il s'ouvrira sur ton autre PC à sa prochaine synchronisation.", &[]);
+                    self.show_info(text, vec![], Some(5));
                 }
             }
             "pin" => {
@@ -3558,6 +4084,11 @@ impl App {
                     self.close_suggest();
                     self.swap_win(i);
                 }
+                // Retour sur Lynxi après le bouton panique : le son revient.
+                if self.panic {
+                    self.panic = false;
+                    self.for_all_windows(|w| w.panic_window(false));
+                }
                 false
             }
             WindowEvent::CloseRequested => self.close_window(target),
@@ -3632,7 +4163,8 @@ impl App {
         let tab = match &ev {
             E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
             | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
-            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) => Some(*id),
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _)
+            | E::Cosmetic(id, _) | E::Picked(id, _) | E::Media(id, _) => Some(*id),
             _ => None,
         };
         if let Some(id) = tab {
@@ -3663,6 +4195,13 @@ impl App {
                 self.for_all_windows(|a| {
                     a.handle(ev.clone());
                 });
+                false
+            }
+            // Bouton panique : son coupé et fenêtres réduites ; un deuxième appui (ou le retour sur Lynxi) remet le son.
+            E::Action(ref a) if a.starts_with("panic:") => {
+                self.panic = !self.panic;
+                let on = self.panic;
+                self.for_all_windows(|w| w.panic_window(on));
                 false
             }
             E::Action(ref a) if ["refresh", "language", "keys", "profilechanged"].contains(&a.split(':').next().unwrap_or("")) => {
@@ -3763,6 +4302,8 @@ impl App {
                         tab.pinned = t.pinned;
                         tab.group = t.group;
                         tab.container = t.container;
+                        tab.custom_title = t.custom_title.clone();
+                        if t.seen > 0 { tab.last_seen = t.seen; }
                     }
                 }
                 self.groups.retain(|g| sw.tabs.iter().any(|t| t.group == Some(g.id)));
@@ -3851,7 +4392,33 @@ impl App {
                 }
             }
         }
-        let minutes = self.store.lock().unwrap().settings.sleep_minutes;
+        // Rangement des onglets oubliés : fermés et gardés dans la recherche d'onglets.
+        let hours = self.store.lock().unwrap().settings.archive_hours;
+        if hours > 0 {
+            let now = store::now();
+            let split = self.split;
+            let old: Vec<u32> = self.tabs.iter().filter(|t| {
+                !t.pinned && !t.audible && !t.pip && !t.private && t.id != self.active && t.url.starts_with("http")
+                    && !split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false)
+                    && now.saturating_sub(t.last_seen) >= hours as u64 * 3600
+            }).map(|t| t.id).collect();
+            for id in old {
+                if self.tabs.len() <= 1 {
+                    break;
+                }
+                if let Some(t) = self.tab(id) {
+                    let title = if t.custom_title.is_empty() { t.title.clone() } else { t.custom_title.clone() };
+                    self.store.lock().unwrap().archive_tab(&t.url, &title, &t.icon);
+                }
+                self.close_tab(id);
+            }
+        }
+        // Économie de batterie : sur batterie, mise en veille au bout de 2 minutes.
+        let (minutes, saver) = {
+            let st = self.store.lock().unwrap();
+            (st.settings.sleep_minutes, st.settings.battery_saver)
+        };
+        let minutes = if saver && on_battery() { if minutes == 0 { 2 } else { minutes.min(2) } } else { minutes };
         if minutes == 0 {
             return;
         }
@@ -4072,6 +4639,20 @@ impl App {
                     if id == self.active {
                         self.capture_thumb(id);
                     }
+                    // Site toujours en mode lecture.
+                    let reader = url.starts_with("http") && {
+                        let host = adblock::host_of(&url);
+                        self.store.lock().unwrap().settings.reader_sites.contains(&host)
+                    };
+                    if reader {
+                        self.run_reader(id, "auto");
+                    }
+                    // Recherche dans le texte des pages : le texte de la page est gardé dans l'index local.
+                    if record && self.store.lock().unwrap().settings.history_fts {
+                        self.index_page(id, &url);
+                    }
+                } else if let Some(t) = self.tab_mut(id) {
+                    t.media = None;
                 }
                 if id == self.active {
                     self.update_title();
@@ -4204,7 +4785,7 @@ impl App {
                 }
             },
             UserEvent::Reader(r) => {
-                if r.contains("none") {
+                if r.contains("none") && !r.contains("auto") {
                     let text = self.tr("Le mode lecture n'est pas disponible sur cette page.", &[]);
                     self.show_info(text, vec![], Some(5));
                 }
@@ -4330,6 +4911,18 @@ impl App {
                 self.bar_sent.set(0);
                 self.sync();
                 self.refresh_pages("settings");
+                // Onglets envoyés depuis un autre PC.
+                let inbox = std::mem::take(&mut self.store.lock().unwrap().inbox);
+                if !inbox.is_empty() {
+                    let n = inbox.len().to_string();
+                    for (url, _) in inbox {
+                        self.add_tab(url, String::new(), false, None);
+                    }
+                    self.save_session();
+                    self.sync();
+                    let text = self.tr("{0} onglet(s) reçu(s) de ton autre PC.", &[&n]);
+                    self.show_info(text, vec![], Some(6));
+                }
             }
             UserEvent::ExtInstalled(id, res) => {
                 match res {
@@ -4417,6 +5010,71 @@ impl App {
                 if let Some(t) = self.tab_mut(id) { t.audible = on; }
                 self.sync();
             }
+            UserEvent::Clean(id, url) => {
+                self.store.lock().unwrap().record_clean();
+                if id >= PANEL_BASE {
+                    if let Some(v) = self.panel_views.get(&(id - PANEL_BASE)) { let _ = v.load_url(&url); }
+                    return false;
+                }
+                if let Some(t) = self.tab_mut(id) {
+                    t.url = url.clone();
+                    if let Some(v) = &t.view { let _ = v.load_url(&url); }
+                }
+                if id == self.active { self.sync(); }
+            }
+            UserEvent::Cosmetic(id, body) => {
+                let Some(view) = self.tab(id).and_then(|t| t.view.as_ref()) else { return false };
+                let Ok(req) = serde_json::from_str::<serde_json::Value>(&body) else { return false };
+                let url = req["u"].as_str().unwrap_or("");
+                // L'adresse annoncée par la page doit être celle de l'onglet (même site).
+                let tab_url = self.tab(id).map(|t| t.url.clone()).unwrap_or_default();
+                let host = adblock::host_of(url);
+                if host.is_empty() || !adblock::same_site(&host, &adblock::host_of(&tab_url)) || !self.store.lock().unwrap().adblock_on(&host) {
+                    return false;
+                }
+                let list = |k: &str| -> Vec<String> {
+                    req[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).filter(|s| s.len() < 200).take(2000).map(String::from).collect()).unwrap_or_default()
+                };
+                let sel = filters::cosmetic(url, &list("c"), &list("i"), req["f"].as_bool() == Some(true));
+                if !sel.is_empty() {
+                    let _ = view.evaluate_script(&format!("window.__lxCos && window.__lxCos({})", script_json(&serde_json::to_string(&filters::css(&sel)).unwrap_or_default())));
+                }
+            }
+            UserEvent::Picked(id, sel) => {
+                // Accepté seulement si l'utilisateur a lancé « Masquer cet élément » dans cet onglet.
+                if self.picking.take() != Some(id) {
+                    return false;
+                }
+                let url = self.tab(id).map(|t| t.url.clone()).unwrap_or_default();
+                let Some(rule) = filters::hide_rule(&adblock::host_of(&url), &sel) else { return false };
+                {
+                    let mut st = self.store.lock().unwrap();
+                    if !st.settings.user_filters.lines().any(|l| l.trim() == rule) {
+                        if !st.settings.user_filters.is_empty() && !st.settings.user_filters.ends_with('\n') {
+                            st.settings.user_filters.push('\n');
+                        }
+                        st.settings.user_filters.push_str(&rule);
+                        st.settings.user_filters.push('\n');
+                        st.save_settings();
+                    }
+                }
+                self.start_filters(false);
+                let text = self.tr("Élément masqué. Tu peux retirer la règle dans Paramètres → Bloqueur → Mes filtres.", &[]);
+                self.show_info(text, vec![], Some(6));
+            }
+            UserEvent::Media(id, info) => {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&info) else { return false };
+                let clip = |k: &str, n: usize| v[k].as_str().unwrap_or("").chars().take(n).collect::<String>();
+                let img = clip("img", 2000);
+                let img = if img.starts_with("https://") || img.starts_with("data:image/") { img } else { String::new() };
+                let media = json!({ "t": clip("t", 200), "a": clip("a", 200), "img": img, "p": v["p"].as_bool() == Some(true),
+                                    "n": v["n"].as_bool() == Some(true), "b": v["b"].as_bool() == Some(true) });
+                if let Some(t) = self.tab_mut(id) {
+                    t.media = Some(media);
+                }
+                self.sync();
+            }
+            UserEvent::Filters => {}
         }
         false
     }
@@ -4853,6 +5511,65 @@ impl App {
                 }
             }
             "settings" => self.open_internal("settings"),
+            "pagetools" => self.page_tools_menu(),
+            "savepage" => {
+                #[cfg(windows)]
+                let ok = self.current().and_then(|t| t.view.as_ref()).map(win::save_page).unwrap_or(false);
+                #[cfg(not(windows))]
+                let ok = false;
+                if !ok {
+                    let text = self.tr("Enregistrer la page n'est pas disponible avec cette version de WebView2. Mets Windows à jour, ou utilise Imprimer → Enregistrer au format PDF.", &[]);
+                    self.show_info(text, vec![], Some(8));
+                }
+            }
+            "qrcode" => self.qr_popup(),
+            "copied" => {
+                let text = self.tr("Lien propre copié.", &[]);
+                self.show_info(text, vec![], Some(3));
+            }
+            "hideelement" => {
+                let Some(t) = self.current() else { return false };
+                if !t.url.starts_with("http") { return false; }
+                let id = t.id;
+                if let Some(v) = &t.view {
+                    let hint = self.tr("Clique sur l'élément à masquer (Échap pour annuler)", &[]);
+                    let _ = v.evaluate_script(&PICKER_JS.replace("__HINT__", &js_str(&hint)));
+                    let _ = v.focus();
+                }
+                self.picking = Some(id);
+            }
+            "readaloud" => self.run_reader(self.active, "speak"),
+            "readersite" => {
+                let Some(url) = self.current().map(|t| t.url.clone()) else { return false };
+                let host = adblock::host_of(&url);
+                if host.is_empty() { return false; }
+                let on = {
+                    let mut st = self.store.lock().unwrap();
+                    let list = &mut st.settings.reader_sites;
+                    let on = !list.contains(&host);
+                    if on { list.push(host.clone()); } else { list.retain(|h| *h != host); }
+                    st.save_settings();
+                    on
+                };
+                if on {
+                    self.run_reader(self.active, "auto");
+                }
+                let text = if on { self.tr("{0} s'ouvrira toujours en mode lecture.", &[&host]) } else { self.tr("{0} ne s'ouvrira plus en mode lecture.", &[&host]) };
+                self.show_info(text, vec![], Some(4));
+            }
+            "panic" => { let _ = self.proxy.send_event(UserEvent::Action("panic:0".into())); }
+            "palette" => self.palette(),
+            "mediamenu" => self.media_menu(arg),
+            "unarchive" | "archivedel" => {
+                let a = {
+                    let mut st = self.store.lock().unwrap();
+                    let i = st.archived.iter().position(|a| a.url == arg);
+                    i.and_then(|i| st.unarchive(i))
+                };
+                if let (Some(a), "unarchive") = (a, name) {
+                    self.open_tab(Some(a.url), false, Some(self.active));
+                }
+            }
             "print" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.print(); } } }
             "devtools" => { if let Some(t) = self.current() { if let Some(v) = &t.view { v.open_devtools(); } } }
             "quit" => {
@@ -5126,6 +5843,10 @@ impl App {
             }
             "updatecheck" => {
                 update::check(self.proxy.clone(), true);
+                return;
+            }
+            "filters" => {
+                self.start_filters(id == 1);
                 return;
             }
             "crashgithub" => {
@@ -5436,6 +6157,18 @@ fn dirs_download() -> Option<std::path::PathBuf> {
 
 /// Dossier des données : %LOCALAPPDATA%\Lynxi sous Windows, ~/.local/share/lynxi ailleurs.
 /// Dossier des données du profil ouvert.
+/// Le PC fonctionne-t-il sur batterie (portable débranché) ?
+fn on_battery() -> bool {
+    #[cfg(windows)]
+    {
+        let mut st = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
+        if unsafe { windows::Win32::System::Power::GetSystemPowerStatus(&mut st) }.is_ok() {
+            return st.ACLineStatus == 0;
+        }
+    }
+    false
+}
+
 fn data_dir() -> std::path::PathBuf {
     let dir = profiles::dir_of(&base_dir(), profiles::current());
     let _ = std::fs::create_dir_all(&dir);

@@ -25,35 +25,48 @@
   .x:hover { background: var(--c5); color: var(--fg); }
   .on { color: var(--acc); }
   .empty { color: var(--muted); padding: 16px 8px; text-align: center; }
+  .ph.gl { background: none; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
+  .sc { color: var(--muted); font-size: 11.5px; flex: none; }
 </style>
 </head>
 <body>
-<input id="q" placeholder="Rechercher dans les onglets" autocomplete="off" spellcheck="false">
-<h4>Onglets ouverts</h4>
+<input id="q" placeholder="{{PLACEHOLDER}}" autocomplete="off" spellcheck="false">
 <div id="list"></div>
 <script>
-  let TABS = {{TABS}};
+  // Entrées : { s: rubrique, t: titre, u: sous-titre, icon, cmd, x: commande de fermeture, on, audible, sc: raccourci }.
+  let ITEMS = {{ITEMS}};
   const send = (m) => window.ipc.postMessage(m);
   let closing = false;
   const close = () => { if (!closing) { closing = true; send("popupclose"); } };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const q = document.getElementById("q"), list = document.getElementById("list");
   let shown = [], sel = 0;
+  // Sans texte : les rubriques limitées (onglets rangés : les 8 derniers).
   function draw() {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-    shown = TABS.filter((t) => words.every((w) => (t.title + " " + t.url).toLowerCase().includes(w)));
+    const count = {};
+    shown = ITEMS.filter((t) => {
+      if (!words.every((w) => (t.t + " " + (t.u || "") + " " + (t.k || "")).toLowerCase().includes(w))) return false;
+      count[t.s] = (count[t.s] || 0) + 1;
+      return words.length || !t.few || count[t.s] <= 8;
+    });
     sel = Math.min(sel, Math.max(0, shown.length - 1));
-    list.innerHTML = shown.length ? shown.map((t, i) => `<div class="it${i === sel ? " kb" : ""}" data-i="${i}">
-      ${t.icon ? `<img src="${esc(t.icon)}" onerror="this.outerHTML='<span class=ph></span>'">` : '<span class="ph"></span>'}
-      <div class="tx"><div class="tt${t.active ? " on" : ""}" dir="auto">${t.audible ? "🔊 " : ""}${esc(t.title)}</div><div class="uu">${esc(t.url)}</div></div>
-      <span class="x" data-close="${t.id}">✕</span></div>`).join("")
-      : `<div class="empty">${T("Aucun onglet trouvé")}</div>`;
+    let html = "", last = null;
+    shown.forEach((t, i) => {
+      if (t.s !== last) { html += `<h4>${esc(t.s)}</h4>`; last = t.s; }
+      html += `<div class="it${i === sel ? " kb" : ""}" data-i="${i}">
+        ${t.icon ? `<img src="${esc(t.icon)}" onerror="this.outerHTML='<span class=ph></span>'">` : t.glyph ? `<span class="ph gl">${esc(t.glyph)}</span>` : '<span class="ph"></span>'}
+        <div class="tx"><div class="tt${t.on ? " on" : ""}" dir="auto">${t.audible ? "🔊 " : ""}${esc(t.t)}</div>${t.u ? `<div class="uu">${esc(t.u)}</div>` : ""}</div>
+        ${t.sc ? `<span class="sc">${esc(t.sc)}</span>` : ""}${t.x ? `<span class="x" data-x="${i}">✕</span>` : ""}</div>`;
+    });
+    list.innerHTML = html || `<div class="empty">${esc(T("Aucun résultat"))}</div>`;
   }
+  const pick = (t) => { send(t.cmd); close(); };
   list.addEventListener("click", (e) => {
-    const x = e.target.closest("[data-close]");
-    if (x) { const id = +x.dataset.close; send("close:" + id); TABS = TABS.filter((t) => t.id !== id); draw(); q.focus(); return; }
+    const x = e.target.closest("[data-x]");
+    if (x) { const t = shown[+x.dataset.x]; send(t.x); ITEMS = ITEMS.filter((i) => i !== t); draw(); q.focus(); return; }
     const it = e.target.closest(".it"); if (!it) return;
-    send("select:" + shown[+it.dataset.i].id); close();
+    pick(shown[+it.dataset.i]);
   });
   q.addEventListener("input", () => { sel = 0; draw(); });
   addEventListener("keydown", (e) => {
@@ -63,7 +76,7 @@
       sel = (sel + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length; draw();
       list.querySelector(".kb")?.scrollIntoView({ block: "nearest" });
     }
-    if (e.key === "Enter" && shown[sel]) { send("select:" + shown[sel].id); close(); }
+    if (e.key === "Enter" && shown[sel]) pick(shown[sel]);
   });
   addEventListener("blur", close);
   draw();

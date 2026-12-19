@@ -1,6 +1,6 @@
 [package]
 name = "lynxi"
-version = "0.16.1"
+version = "0.17.0"
 edition = "2021"
 description = "Lightweight, privacy-focused web browser for Windows, written in Rust"
 license = "Apache-2.0"
@@ -8,6 +8,9 @@ repository = "https://github.com/Spkyspp/lynxi"
 homepage = "https://github.com/Spkyspp/lynxi"
 
 [dependencies]
+# Bloqueur par listes de filtres (EasyList, uBlock Origin…), le moteur de Brave (MPL-2.0).
+adblock = { version = "0.13.9", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 base64 = "0.23.1"
 miniz_oxide = "0.9.1"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
@@ -31,7 +34,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [target."cfg(windows)".dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_SystemInformation", "Win32_Globalization", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_UI_Shell", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_Storage_FileSystem"] }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_SystemInformation", "Win32_Globalization", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_UI_Shell", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_Storage_FileSystem", "Win32_System_Power"] }
 windows-core = "0.62"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 

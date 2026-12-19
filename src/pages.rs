@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "lynxi";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles", "country"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles", "country", "notes"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://lynxi.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -145,6 +145,15 @@ pub fn handler(
             if !ok {
                 return respond(403, "text/plain", b"interdit".to_vec());
             }
+            // Recherche dans le texte des pages visitées (index local, voir fts.rs).
+            if api == "pagesearch" {
+                if !store.lock().unwrap().settings.history_fts {
+                    return json_resp(json!([]));
+                }
+                let q = req.uri().query().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("q="))).map(percent_decode).unwrap_or_default();
+                let rows: Vec<_> = crate::fts::search(&q, 30).into_iter().map(|(url, title, snip, time)| json!({ "url": url, "title": title, "snip": snip, "time": time })).collect();
+                return json_resp(json!(rows));
+            }
             let mut st = store.lock().unwrap();
             return match api {
                 "newtab" => {
@@ -160,6 +169,7 @@ pub fn handler(
                 }
                 "history" => json_resp(json!(st.history)),
                 "tasks" => json_resp(st.tasks.clone()),
+                "notes" => json_resp(json!({ "text": st.notes.text })),
                 "reading" => json_resp(json!(st.reading)),
                 "tor" => {
                     let e = ENGINES.iter().find(|e| e.id == st.settings.engine).unwrap_or(&ENGINES[0]);
@@ -192,7 +202,7 @@ pub fn handler(
                     let doh = crate::DOH.iter().find(|d| d.0 == s.doh).map(|d| d.1).unwrap_or("");
                     json_resp(json!({
                         "since": st.privacy.since, "blocked": st.privacy.blocked, "upgrades": st.privacy.upgrades,
-                        "banners": st.privacy.banners, "hosts": hosts,
+                        "banners": st.privacy.banners, "cleaned": st.privacy.cleaned, "hosts": hosts,
                         "protections": [
                             ["Bloqueur de pubs et de traqueurs", s.adblock],
                             [format!("Protection contre le pistage : {}", match s.tracking.as_str() { "balanced" => "Équilibrée", "basic" => "De base", "off" => "Désactivée", _ => "Stricte" }), s.tracking != "off"],
@@ -201,12 +211,22 @@ pub fn handler(
                             [format!("DNS sécurisé : {doh}"), s.doh != "off"],
                             ["Adresse IP protégée (WebRTC)", s.webrtc_protect],
                             ["Bandeaux de cookies refusés automatiquement", s.cookie_banners],
+                            ["Liens nettoyés des paramètres de pistage", s.clean_links],
                             ["Global Privacy Control envoyé", s.gpc],
                             ["Protection contre l'empreinte", s.fingerprint],
                             ["Effacer les cookies des sites fermés", s.cookie_autodelete],
                             ["Données effacées à la fermeture", s.clear_on_exit],
                         ],
                     }))
+                }
+                // Codes de validation en deux étapes du moment (page Mots de passe) : { id: [code, secondes restantes] }.
+                "totp" => {
+                    let v = vault.lock().unwrap();
+                    let codes: serde_json::Map<String, Value> = v.logins.iter()
+                        .filter(|l| !l.totp.is_empty())
+                        .filter_map(|l| crate::totp::now(&l.totp).map(|(c, left)| (l.id.to_string(), json!([c, left]))))
+                        .collect();
+                    json_resp(Value::Object(codes))
                 }
                 "passwords" => {
                     let v = vault.lock().unwrap();
@@ -244,6 +264,13 @@ pub fn handler(
                         "sync": {
                             "status": st.sync_status,
                             "suggested": suggested_sync_dir(),
+                        },
+                        "filters": {
+                            "lists": crate::filters::LISTS.iter().map(|(id, name, _)| json!([id, name])).collect::<Vec<_>>(),
+                            "regional": crate::filters::regional_name(&crate::i18n::resolve(&st.settings.language)),
+                            "rules": crate::filters::info().0,
+                            "updated": crate::filters::info().1,
+                            "status": crate::filters::info().2,
                         },
                     }))
                 }
@@ -341,7 +368,7 @@ pub fn handler(
                             return json_resp(json!({ "ok": true }));
                         }
                         "pw-update" => {
-                            let ok = vault.lock().unwrap().update(n("id"), &s("origin"), &s("username"), &s("password"));
+                            let ok = vault.lock().unwrap().update(n("id"), &s("origin"), &s("username"), &s("password"), &s("totp"));
                             return json_resp(json!({ "ok": ok }));
                         }
                         "import" => {
@@ -373,8 +400,16 @@ pub fn handler(
                             st.settings.pw_never.retain(|x| *x != o);
                             st.save_settings();
                         }
-                        "delete-visit" => st.delete_visit(&s("url"), n("time")),
-                        "clear-history" => st.clear_history(),
+                        "delete-visit" => {
+                            st.delete_visit(&s("url"), n("time"));
+                            if !st.history.iter().any(|v| v.url == s("url")) {
+                                crate::fts::remove(&s("url"));
+                            }
+                        }
+                        "clear-history" => {
+                            st.clear_history_everywhere();
+                            crate::fts::clear();
+                        }
                         "remove-bookmark" => {
                             st.remove_bookmark(&s("url"));
                             drop(st);
@@ -474,6 +509,14 @@ pub fn handler(
                         "privacy-reset" => st.reset_privacy(),
                         "reading-read" => st.set_read(&s("url"), a.get("read").and_then(|v| v.as_bool()).unwrap_or(true)),
                         "reading-remove" => st.remove_reading(&s("url")),
+                        "notes-save" => {
+                            let text = s("text");
+                            if text.len() > 1_000_000 {
+                                return respond(400, "text/plain", b"trop long".to_vec());
+                            }
+                            st.notes = crate::store::Notes { text, time: crate::store::now() };
+                            st.save_notes();
+                        }
                         "reading-clear-read" => st.clear_read(),
                         "tor-country" => {
                             let cc = s("value");
@@ -590,6 +633,54 @@ pub fn handler(
                             st.save_settings();
                             crate::sync::forget_pass(&crate::data_dir().join("profil"));
                         }
+                        "set-filter-list" => {
+                            let id = s("id");
+                            if !crate::filters::LISTS.iter().any(|l| l.0 == id) {
+                                return respond(400, "text/plain", b"liste inconnue".to_vec());
+                            }
+                            st.settings.filter_lists.retain(|l| *l != id);
+                            if a.get("on").and_then(|v| v.as_bool()) == Some(true) {
+                                st.settings.filter_lists.push(id);
+                            }
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("filters:0".into()));
+                        }
+                        "set-user-filters" => {
+                            let v = s("value");
+                            if v.len() > 500_000 {
+                                return respond(400, "text/plain", b"trop long".to_vec());
+                            }
+                            st.settings.user_filters = v.replace("\r\n", "\n");
+                            st.save_settings();
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("filters:0".into()));
+                        }
+                        "filters-update" => {
+                            drop(st);
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action("filters:1".into()));
+                        }
+                        "set-choice" => {
+                            let (key, v) = (s("key"), s("value"));
+                            let ok = match key.as_str() {
+                                "autoplay" => ["allow", "mute", "block"].contains(&v.as_str()),
+                                "screen_filter" => ["", "warm", "gray", "contrast"].contains(&v.as_str()),
+                                "archive_hours" => ["0", "12", "24", "72", "168"].contains(&v.as_str()),
+                                _ => false,
+                            };
+                            if !ok {
+                                return respond(400, "text/plain", b"valeur inconnue".to_vec());
+                            }
+                            match key.as_str() {
+                                "autoplay" => st.settings.autoplay = v,
+                                "screen_filter" => st.settings.screen_filter = v,
+                                _ => st.settings.archive_hours = v.parse().unwrap_or(0),
+                            }
+                            st.save_settings();
+                            drop(st);
+                            let action = if key == "autoplay" { "keys:0" } else { "refresh:0" };
+                            let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action.into()));
+                        }
                         "set-discard" => {
                             st.settings.discard_minutes = n("value").min(1440) as u32;
                             st.save_settings();
@@ -627,12 +718,24 @@ pub fn handler(
                                 "adblock" => st.settings.adblock = v,
                                 "passwords" => st.settings.passwords = v,
                                 "autofill" => st.settings.autofill = v,
+                                "clean_links" => st.settings.clean_links = v,
+                                "battery_saver" => st.settings.battery_saver = v,
+                                "history_fts" => {
+                                    st.settings.history_fts = v;
+                                    if !v {
+                                        crate::fts::clear();
+                                    }
+                                }
+                                "sync_more" => st.settings.sync_more = v,
                                 _ => return respond(400, "text/plain", b"option inconnue".to_vec()),
                             }
                             st.save_settings();
                             drop(st);
                             let action = if key == "passwords" || key == "autofill" { "autofill:0" } else if key == "mouse_gestures" || key == "video_popout" { "keys:0" } else { "refresh:0" };
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action.into()));
+                            if key == "adblock" {
+                                let _ = proxy.lock().unwrap().send_event(UserEvent::Action("filters:0".into()));
+                            }
                         }
                         "allow-remove" => {
                             let host = s("value");

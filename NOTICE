@@ -8,6 +8,8 @@ This product includes software developed by third parties:
 - 1Hosts Lite block list (MPL-2.0), https://github.com/badmojr/1Hosts, merged into assets/blocklist.txt.z
   (source: https://raw.githubusercontent.com/badmojr/1Hosts/master/Lite/domains.txt,
   regenerated with tools/blocklist/build.py)
+- adblock-rust, Brave Software (MPL-2.0): https://github.com/brave/adblock-rust
+- qrcode-rust by kennytm (MIT OR Apache-2.0): https://github.com/kennytm/qrcode-rust
 - flag-icons by Panayiotis Lipiridis (MIT), country flags in assets/flags
 - Tor, The Tor Project (BSD-3-Clause), shipped with the Windows installer
 - Microsoft WebView2Loader.dll, redistributed from the Microsoft WebView2 SDK
@@ -19,3 +21,10 @@ downloads, from their official releases, checksum-verified, run as separate proc
 - yt-dlp (Unlicense): https://github.com/yt-dlp/yt-dlp
 - FFmpeg, gyan.dev "essentials" build (GPL-3.0): https://ffmpeg.org, https://www.gyan.dev/ffmpeg/builds/
 - Deno (MIT): https://github.com/denoland/deno
+
+Filter lists downloaded at run time from their authors (not shipped with Lynxi, only while
+the ad blocker is on, cached in the user's data folder):
+- EasyList, EasyPrivacy, Fanboy's Annoyance List, Liste FR, EasyList China
+  (GPL-3.0 OR CC BY-SA 3.0): https://easylist.to
+- uBlock Origin filters and privacy filters (GPL-3.0): https://github.com/uBlockOrigin/uAssets
+- AdGuard language filters (GPL-3.0): https://github.com/AdguardTeam/AdguardFilters

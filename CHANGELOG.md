@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.17.0]
+
+The big update. Lots of new features, all tucked away so the interface stays as simple as before: most of them live in the new **Page tools** menu (☰ menu), in the **command palette** (`F2`) or in Settings, and nothing new shows up until you need it.
+
+### Ad blocker: real filter lists
+- **The blocker now uses the same filter lists as uBlock Origin and Brave**: EasyList (ads), EasyPrivacy (trackers), uBlock Origin filters and a list for your language (Liste FR, EasyList China, AdGuard German / Russian / Japanese / Spanish-Portuguese), on top of the existing domain list. uBlock Origin's privacy list and Fanboy's Annoyances (pop-ups, social widgets) can be turned on in Settings → Ad blocker. Together that is about 160,000 rules, matched with Brave's [adblock-rust](https://github.com/brave/adblock-rust) engine.
+- **Empty ad boxes are hidden too** (cosmetic filtering): the blank spaces and "Advertisement" frames left behind by blocked ads disappear.
+- **Lists update by themselves** once a day in the background, with an *Update now* button. The compiled lists are cached, so start-up stays instant.
+- **Hide an element** (Page tools): click anything on a page (a banner, a "subscribe" box, a sticky video…) and it is hidden for good on that site. Your rules are listed under Settings → Ad blocker → *My filters*, where you can edit them or add your own in uBlock Origin syntax.
+- The per-site toggle on the shield still turns everything off for a site.
+
+### Privacy
+- **Clean links**: tracking parameters (`utm_…`, `fbclid`, `gclid`, Amazon and YouTube share tags…) are removed from addresses before the page loads, and Google / Facebook / other redirect links take you straight to the real site. AMP pages open as the normal page. The privacy report counts the cleaned links. *Copy clean link* is in the page tools.
+- **Autoplay**: videos with sound no longer start on their own (muted autoplay is allowed by default). Settings → Permissions lets you choose *Allow*, *Muted only* or *Block*.
+- **Panic button** (assign a shortcut in Settings → Shortcuts, or use the palette): mutes every tab, pauses every video and minimizes all windows at once.
+
+### Pages and reading
+- **Save page** (`Ctrl+S`): saves the page as a complete web page, an HTML file or a single MHT file. Sites that use `Ctrl+S` themselves (Google Docs, editors…) keep it.
+- **QR code** of the page (Page tools): scan it with your phone to open the page there.
+- **Read aloud**: the reader view has a 🔊 button that reads the article with the Windows voices, highlighting each paragraph as it goes.
+- **Always use reader view on a site** (Page tools): articles from that site open directly in reader view.
+
+### Tabs
+- **Command palette** (`F2`): type to find any command or any tab (open, synced from your other PC, or tidied away) and run it with Enter.
+- **Rename a tab** (right-click on the tab): give a tab your own title, kept across restarts.
+- **Tidy old tabs** (Settings → Performance, off by default): tabs you haven't looked at for 12 hours, 1 day, 3 days or a week are put away. They stay one click away in the tab search and the palette.
+- **What's playing**: when a tab plays music or a video, a ♫ button appears in the toolbar with the title and play / pause / previous / next buttons, without switching tabs.
+
+### Passwords
+- **Two-step verification codes (2FA)**: add the key a site gives you when you turn on two-step verification, and Lynxi shows the 6-digit code with its countdown and fills it in for you. Keys are encrypted with your passwords, synced with them and included in CSV import/export (Bitwarden-compatible `totp` column).
+
+### Sync
+- **History, reading list and notes now sync** between your PCs too (Settings → Sync, can be turned off). Deleted entries stay deleted everywhere.
+- **Send a tab to your other PC** (right-click on a tab): it opens there at the next sync.
+- **Tabs open on your other PCs** show up in the tab search and the palette.
+
+### New
+- **Notes** in the side panel: a simple notepad that saves itself as you type (and syncs).
+- **Search the text of visited pages** (Settings → History, off by default): the history search also finds pages by words in their content, not just their title. The index stays on your PC and is deleted with the history.
+- **Screen filters** (Settings → Personalization): warmer light for the evening, grayscale to cut distractions, or stronger contrast, applied to every page.
+- **Battery saver** (on by default): on a laptop running on battery, inactive tabs go to sleep after 2 minutes.
+
 ## [0.16.1]
 
 ### Fixed: freezes

@@ -22,6 +22,7 @@
 </head>
 <body>
   <button id="reading" title="Liste de lecture"><svg viewBox="0 0 16 16"><path d="M3 2.5h10v11l-5-3-5 3z"/><path d="M6 6h4"/></svg></button>
+  <button id="notes" title="Notes"><svg viewBox="0 0 16 16"><path d="M3.5 2h6l3 3v9h-9z"/><path d="M9.5 2v3h3M5.5 8h5M5.5 10.5h5"/></svg></button>
   <hr>
   <div id="list"></div>
   <button id="add" title="Ajouter le site actuel au panneau"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
@@ -32,6 +33,7 @@ const COLORS = ["#e76f51", "#2a9d8f", "#5865f2", "#1db954", "#25d366", "#9b5de5"
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return u; } };
 function render(s) {
   document.getElementById("reading").classList.toggle("on", s.open === 0);
+  document.getElementById("notes").classList.toggle("on", s.open === 999999);
   document.getElementById("list").innerHTML = s.items.map((p, i) => {
     const letter = `<span class="letter" style="background:${COLORS[p.id % COLORS.length]}">${esc((p.title || host(p.url)).charAt(0).toUpperCase())}</span>`;
     const icon = p.icon ? `<img src="${esc(p.icon)}" alt="" onerror="this.outerHTML=this.dataset.l" data-l="${esc(letter)}">` : letter;
@@ -39,6 +41,7 @@ function render(s) {
   }).join("");
 }
 document.getElementById("reading").onclick = () => send("panel:0");
+document.getElementById("notes").onclick = () => send("panel:999999");
 document.getElementById("add").onclick = () => send("paneladd");
 document.getElementById("list").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b) send("panel:" + b.dataset.p); });
 addEventListener("contextmenu", (e) => {

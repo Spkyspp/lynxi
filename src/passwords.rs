@@ -17,6 +17,9 @@ pub struct Login {
     /// Dernière modification (pour la synchronisation).
     #[serde(default)]
     pub modified: u64,
+    /// Secret des codes de validation en deux étapes (base32 ou adresse otpauth://), vide si aucun.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub totp: String,
 }
 
 /// Identifiant supprimé (pour que la suppression soit aussi synchronisée).
@@ -112,6 +115,7 @@ impl Vault {
                 created: now,
                 used: now,
                 modified: now,
+                totp: String::new(),
             });
             self.next_id += 1;
         }
@@ -125,7 +129,11 @@ impl Vault {
         }
     }
 
-    pub fn update(&mut self, id: u64, origin: &str, username: &str, password: &str) -> bool {
+    pub fn update(&mut self, id: u64, origin: &str, username: &str, password: &str, totp: &str) -> bool {
+        let totp = totp.trim();
+        if !totp.is_empty() && crate::totp::parse(totp).is_none() {
+            return false;
+        }
         let Some(origin) = origin_of(origin).or_else(|| origin_of(&format!("https://{origin}"))) else { return false };
         match self.logins.iter_mut().find(|l| l.id == id) {
             Some(l) => {
@@ -136,10 +144,15 @@ impl Vault {
                 l.origin = origin;
                 l.username = username.to_string();
                 l.password = password.to_string();
+                l.totp = totp.to_string();
                 l.modified = crate::store::now();
             }
             None => {
                 self.upsert(&origin, username, password);
+                if let Some(l) = self.logins.iter_mut().find(|l| l.origin == origin && l.username == username) {
+                    l.totp = totp.to_string();
+                }
+                self.save();
                 return true;
             }
         }
@@ -188,6 +201,8 @@ impl Vault {
         ) else {
             return 0;
         };
+        // Bitwarden : « login_totp » ; 1Password, KeePass… : « totp », « otpauth », « otp ».
+        let ct = col(&["totp", "login_totp", "otpauth", "otp", "one-time password"]);
         let mut count = 0;
         let now = crate::store::now();
         for row in rows.iter().skip(1) {
@@ -197,11 +212,15 @@ impl Vault {
                 continue;
             }
             let user = get(cn);
+            let totp = ct.map(get).filter(|t| crate::totp::parse(t).is_some()).unwrap_or("").to_string();
             if let Some(l) = self.logins.iter_mut().find(|l| l.origin == origin && l.username == user) {
-                if l.password != pass {
+                if l.password != pass || (!totp.is_empty() && l.totp != totp) {
                     l.modified = now;
                 }
                 l.password = pass.to_string();
+                if !totp.is_empty() {
+                    l.totp = totp;
+                }
             } else {
                 self.logins.push(Login {
                     id: self.next_id,
@@ -211,6 +230,7 @@ impl Vault {
                     created: now,
                     used: 0,
                     modified: now,
+                    totp,
                 });
                 self.next_id += 1;
             }
@@ -223,10 +243,10 @@ impl Vault {
     /// Export au format CSV (compatible Chrome, Edge et Firefox).
     pub fn export_csv(&self) -> String {
         let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-        let mut out = String::from("name,url,username,password\n");
+        let mut out = String::from("name,url,username,password,totp\n");
         for l in &self.logins {
             let name = l.origin.split("://").nth(1).unwrap_or(&l.origin);
-            out.push_str(&format!("{},{},{},{}\n", q(name), q(&l.origin), q(&l.username), q(&l.password)));
+            out.push_str(&format!("{},{},{},{},{}\n", q(name), q(&l.origin), q(&l.username), q(&l.password), q(&l.totp)));
         }
         out
     }
@@ -342,7 +362,7 @@ mod tests {
         let id_a = v.find("https://a.fr", "moi").unwrap().id;
         let mut synced = v.logins.clone();
         synced.reverse();
-        synced.push(Login { id: 0, origin: "https://c.fr".into(), username: "lui".into(), password: "x".into(), created: 1, used: 1, modified: 1 });
+        synced.push(Login { id: 0, origin: "https://c.fr".into(), username: "lui".into(), password: "x".into(), created: 1, used: 1, modified: 1, totp: String::new() });
         v.replace(synced, Vec::new());
         assert_eq!(v.find("https://a.fr", "moi").unwrap().id, id_a);
         let mut ids: Vec<u64> = v.logins.iter().map(|l| l.id).collect();

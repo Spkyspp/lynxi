@@ -77,11 +77,14 @@ Click a category to expand it.
 - **Tabs**: drag to reorder, middle-click to close, `Ctrl+Shift+T` to reopen, session restore with lazy loading
 - **Multiple windows** (`Ctrl+N`): drag a tab out of the tab strip to move it into its own window; all windows are restored next time
 - **Default browser**: Lynxi registers itself with Windows (Settings → Apps → Default apps) and opens links from your other apps; a second launch hands its links to the running Lynxi instead of opening a copy
-- **Tab search** (`⌄` button or `Ctrl+Shift+A`), **pinned tabs**, **colored tab groups** (rename, recolor, collapse)
+- **Command palette** (`F2`): find any command or tab (open, on your other PC, or tidied away) by typing
+- **Tab search** (`⌄` button or `Ctrl+Shift+A`), **rename a tab**, **tidy old tabs** automatically (option), **pinned tabs**, **colored tab groups** (rename, recolor, collapse)
 - **Tab hover previews** with a thumbnail and the tab's memory use
+- **What's playing**: a ♫ button controls the music or video playing in any tab (play / pause / next)
 - **Mute a tab** (🔊 icon or right-click), **vertical tabs** (option), **split view** (two tabs side by side)
 - **Side panel**: keep sites open next to the page (ChatGPT, Discord, Spotify, WhatsApp… or any site)
 - **Reading list**: save articles for later, available in the side panel
+- **Notes** in the side panel, saved as you type
 - **Tab in another country**: browse as if you were in the United States, the UK, Japan… to watch videos and sites blocked where you live. These tabs go through the [Tor](https://www.torproject.org) network (bundled with the installer), with the matching time zone, and keep nothing when closed
 - **Profiles** (personal / work…): each one has its own bookmarks, history, passwords, cookies and extensions, in its own window
 - **PDF viewer with annotations** (Mozilla [PDF.js](https://github.com/mozilla/pdf.js), Apache-2.0): highlight, write, draw, add images, sign and save
@@ -92,14 +95,17 @@ Click a category to expand it.
 - **Accelerated downloads** (ideas from [Prism Download Manager](https://github.com/FortoGraphy/prism-download-manager)): large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit
 - **High-quality video downloads** (idea from Prism): YouTube and [thousands of other sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), choose the quality (up to 4K/8K, 60 fps, HDR) or audio only (MP3). Uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), FFmpeg and Deno, downloaded on first use and signature/checksum-verified before every run
 - **Password manager**: saves logins when you sign in, fills them automatically, encrypted with Windows DPAPI; view, edit, import/export CSV
+- **Two-step verification codes (2FA)**: Lynxi stores the site's key, shows the 6-digit code and fills it in
 - **Strong password generator** offered right in sign-up forms (fills the password and its confirmation)
 - **Password checkup**: leaked passwords (via [Have I Been Pwned](https://haveibeenpwned.com/Passwords) with k-anonymity — only the first 5 characters of the SHA-1 hash leave your PC), reused and weak passwords
-- **Sync** of bookmarks and passwords between your PCs **without any server or account**: an AES-256-GCM encrypted file (key derived from your passphrase with PBKDF2) is placed in a folder you sync yourself (OneDrive, Google Drive, Dropbox, Syncthing, USB drive…)
+- **Sync** of bookmarks, passwords, history, reading list and notes between your PCs, plus **send a tab to your other PC**, **without any server or account**: an AES-256-GCM encrypted file (key derived from your passphrase with PBKDF2) is placed in a folder you sync yourself (OneDrive, Google Drive, Dropbox, Syncthing, USB drive…)
 - **Chrome extensions** (Manifest V3) from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader, SponsorBlock…
 - **Import** bookmarks and history from Chrome, Edge, Firefox, Opera GX, Opera, Brave, Vivaldi, Chromium, Yandex, Thorium, Waterfox, LibreWolf, Floorp, Zen… or from an exported HTML bookmarks file (any browser)
-- **Bookmarks bar** (`Ctrl+Shift+B`), **reader view** (`F9`, Mozilla [Readability](https://github.com/mozilla/readability), Apache-2.0)
+- **Bookmarks bar** (`Ctrl+Shift+B`), **reader view** (`F9`, Mozilla [Readability](https://github.com/mozilla/readability), Apache-2.0) with **read aloud** and an *always use reader view on this site* option
+- **Page tools** (☰ menu): **save page** (`Ctrl+S`), **QR code** of the page, copy clean link, hide an element
+- **Search the text of visited pages** from the history (option, the index stays on your PC)
 - **Screenshots** of the visible area (`Ctrl+Shift+S`) or the full page, saved to Pictures\Lynxi
-- **Themes**: warm gray, black, night blue, light — with 5 accent colors; site theme (light / dark / like Windows) and optional **forced dark mode**
+- **Themes**: warm gray, black, night blue, light — with 5 accent colors; site theme (light / dark / like Windows) optional **forced dark mode** and **screen filters** (warm light, grayscale, contrast)
 - **Opera GX-style customization**: any accent and background color, new-tab wallpapers (gradients or your own picture, with dimming), square or rounded corners, interface fonts, interface sounds, and **mods** (custom CSS applied to every site)
 - **Zoom remembered per site**, **find in page** (`Ctrl+F`), **full screen** (`F11`), developer tools (`F12`)
 - **Customizable keyboard shortcuts** and **mouse gestures** (hold right-click and drag: ← back, → forward, ↑ new tab, ↓ close tab, ↑↓ reload)
@@ -111,7 +117,11 @@ Click a category to expand it.
 <details>
 <summary><b>Privacy</b></summary>
 
-- **Ad & tracker blocker**: ~136,000 domains ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT, plus [1Hosts Lite](https://github.com/badmojr/1Hosts), MPL-2.0, and the pop-under ad networks of streaming sites), pop-under ad tabs and forced redirects to ads blocked, YouTube video ads skipped, per-site toggle
+- **Filter lists like uBlock Origin**: EasyList, EasyPrivacy, uBlock Origin filters and a list for your language, matched by Brave's [adblock-rust](https://github.com/brave/adblock-rust) engine (MPL-2.0), with empty ad boxes hidden, daily updates, **hide any element** with a click and your own filters
+- **Ad & tracker domain list**: ~136,000 domains ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT, plus [1Hosts Lite](https://github.com/badmojr/1Hosts), MPL-2.0, and the pop-under ad networks of streaming sites), pop-under ad tabs and forced redirects to ads blocked, YouTube video ads skipped, per-site toggle
+- **Clean links**: tracking parameters (`utm_…`, `fbclid`…) removed and redirect links skipped before the page loads
+- **Autoplay control**: videos with sound don't start on their own (adjustable)
+- **Panic button**: mutes everything, pauses videos and minimizes Lynxi at once
 - **Strict tracking prevention** (adjustable), **third-party cookies blocked**
 - **HTTPS-only mode** with a fallback prompt for sites that don't support it
 - **Secure DNS** (DNS over HTTPS): Quad9, Cloudflare, Mullvad or AdGuard
@@ -134,6 +144,7 @@ Click a category to expand it.
 - **Lightweight**: Lynxi itself is ~5 MB because it reuses the WebView2 (Chromium) engine already installed on Windows
 - **Memory saver**: inactive tabs are put to sleep, then fully **discarded** (0 MB) after a while; fewer processes
 - **Memory limiter** (like Opera GX's RAM limiter): pick a maximum (1–8 GB) and the least recently used tabs are unloaded when Lynxi goes over it
+- **Battery saver**: on battery, inactive tabs sleep sooner
 - **Task manager** (`Shift+Esc`): memory used by each tab, extension and process
 - The window only appears once the interface is ready (no white flash at startup)
 - Same search engines and search URLs as Firefox: Google, Bing, DuckDuckGo, Qwant
@@ -158,6 +169,7 @@ Lynxi has **no telemetry, no analytics and no account**. Besides the sites you v
 |---|---|---|
 | You type in the address bar (*search suggestions*, can be turned off) | your search engine (Google by default, or Bing, DuckDuckGo, Qwant) | what you type |
 | You visit a site | your secure DNS provider (Quad9 by default, or Cloudflare, Mullvad, AdGuard) | the site's domain name, encrypted |
+| Once a day (*filter lists*, while the blocker is on) | `raw.githubusercontent.com` (EasyList, uBlock Origin and AdGuard lists on GitHub) | nothing but the request |
 | Once a day (*automatic updates*, can be turned off) | `api.github.com` (this repository's releases) | nothing but the request |
 | You click *Check* in Passwords | `api.pwnedpasswords.com` (Have I Been Pwned) | the first 5 characters of each password's SHA-1 hash — never the password |
 | You ask to translate a page | Google Translate | the page's address |
@@ -166,7 +178,7 @@ Lynxi has **no telemetry, no analytics and no account**. Besides the sites you v
 
 The Microsoft Edge WebView2 engine itself may send diagnostic data to Microsoft depending on your Windows privacy settings (Settings → Privacy & security → Diagnostics & feedback).
 
-Your bookmarks, history and passwords stay on your PC (passwords are encrypted with Windows DPAPI). Sync, if you turn it on, only writes an encrypted file to a folder you choose.
+Your bookmarks, history and passwords stay on your PC (passwords are encrypted with Windows DPAPI). The text index of visited pages (if you turn it on) and the 2FA keys never leave your PC except in the encrypted sync file. Sync, if you turn it on, only writes an encrypted file to a folder you choose.
 
 ## Keyboard shortcuts
 
@@ -188,6 +200,8 @@ All shortcuts can be changed in **Settings → Keyboard shortcuts**.
 | Full screen | `F11` |
 | Reader view | `F9` |
 | Picture-in-picture | `Ctrl+Shift+P` |
+| Save page | `Ctrl+S` |
+| Command palette | `F2` |
 | Screenshot | `Ctrl+Shift+S` |
 | Bookmarks bar | `Ctrl+Shift+B` |
 | Task manager | `Shift+Esc` |
@@ -215,7 +229,11 @@ src/                 the browser (wry + tao)
   main.rs            window, tabs, commands
   pages.rs           internal pages (lynxi://history, bookmarks, downloads, settings, privacy, extensions, tasks, welcome)
   store.rs           settings, bookmarks, history, session (JSON in %LOCALAPPDATA%\Lynxi)
-  adblock.rs         ad blocker
+  adblock.rs         ad blocker (domain list)
+  filters.rs         filter lists (adblock-rust) and hidden elements
+  cleanurl.rs        tracking-parameter removal
+  totp.rs            2FA codes (RFC 6238)
+  fts.rs             full-text index of visited pages (SQLite FTS5)
   passwords.rs       password manager (DPAPI-encrypted vault, CSV import/export)
   importer.rs        import from other browsers
   accel.rs           accelerated downloads (multi-connection, pause/resume, speed limit)
@@ -256,6 +274,8 @@ Lynxi stands on the shoulders of great open-source projects:
 - **[Mozilla PDF.js](https://github.com/mozilla/pdf.js)** (Apache-2.0): the PDF viewer, packaged in `assets/pdfjs.zip`.
 - **[Mozilla Readability](https://github.com/mozilla/readability)** (Apache-2.0): reader view, see `src/vendor/Readability-LICENSE.md`.
 - **[StevenBlack/hosts](https://github.com/StevenBlack/hosts)** (MIT) and **[1Hosts Lite](https://github.com/badmojr/1Hosts)** (MPL-2.0): the ad & tracker block lists.
+- **[adblock-rust](https://github.com/brave/adblock-rust)** (MPL-2.0, Brave Software): the filter-list engine. The lists themselves are downloaded from their authors: **[EasyList / EasyPrivacy / Fanboy / Liste FR / EasyList China](https://easylist.to)** (GPL-3.0 / CC BY-SA 3.0), **[uBlock Origin filters](https://github.com/uBlockOrigin/uAssets)** (GPL-3.0) and **[AdGuard filters](https://github.com/AdguardTeam/AdguardFilters)** (GPL-3.0).
+- **[qrcode](https://github.com/kennytm/qrcode-rust)** (MIT / Apache-2.0): QR codes of pages.
 - **[flag-icons](https://github.com/lipis/flag-icons)** (MIT): country flags, see `assets/flags/LICENSE`.
 - **[Tor](https://www.torproject.org)** (BSD-3-Clause, The Tor Project): downloaded from torproject.org during the build and shipped with the installer.
 - **[Have I Been Pwned](https://haveibeenpwned.com/Passwords)**: the leaked-password check.
