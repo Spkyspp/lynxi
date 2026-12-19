@@ -40,7 +40,7 @@ Free, open source, no ads, no account, no telemetry.
 
 | | |
 |---|---|
-| **Private by default** | ~136,000 ad & tracker domains blocked (including NSFW and pop-under ad networks), third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
+| **Private by default** | ~136,000 ad & tracker domains blocked (including pop-under and redirect ad networks), third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
 | **Hard to fingerprint** | Canvas and audio readouts get invisible per-site noise and your hardware looks like a common PC, so sites can't follow you around. |
 | **No more cookie banners** | OneTrust, Didomi, Cookiebot, Axeptio… and generic *Reject all* buttons are clicked for you. |
 | **Containers & profiles** | Personal, Work, Banking… each with its own cookies, so you can be signed in to two accounts of the same site at once. |
@@ -111,7 +111,7 @@ Click a category to expand it.
 <details>
 <summary><b>Privacy</b></summary>
 
-- **Ad & tracker blocker**: ~136,000 domains ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT, plus [1Hosts Lite](https://github.com/badmojr/1Hosts), MPL-2.0, and the NSFW / pop-under ad networks of streaming sites), pop-under ad tabs and forced redirects to ads blocked, YouTube video ads skipped, per-site toggle
+- **Ad & tracker blocker**: ~136,000 domains ([StevenBlack/hosts](https://github.com/StevenBlack/hosts), MIT, plus [1Hosts Lite](https://github.com/badmojr/1Hosts), MPL-2.0, and the pop-under ad networks of streaming sites), pop-under ad tabs and forced redirects to ads blocked, YouTube video ads skipped, per-site toggle
 - **Strict tracking prevention** (adjustable), **third-party cookies blocked**
 - **HTTPS-only mode** with a fallback prompt for sites that don't support it
 - **Secure DNS** (DNS over HTTPS): Quad9, Cloudflare, Mullvad or AdGuard

@@ -6,7 +6,7 @@
 Sources (licences compatibles Apache-2.0, citées dans NOTICE) :
   - StevenBlack/hosts, liste « unified » (MIT)
   - 1Hosts Lite (MPL-2.0) : https://github.com/badmojr/1Hosts
-  - extra.txt : régies NSFW / pop-unders ajoutées à la main
+  - extra.txt : régies de pop-unders ajoutées à la main
   - allow.txt : domaines jamais bloqués
 
 Un domaine bloque aussi ses sous-domaines (src/adblock.rs) : les sous-domaines d'un domaine

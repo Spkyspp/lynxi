@@ -1,5 +1,5 @@
 # Régies de pub qu'on retrouve sur les sites de streaming / téléchargement :
-# pubs NSFW, pop-unders (onglets ouverts dans le dos), redirections et notifications forcées.
+# bannières envahissantes, pop-unders (onglets ouverts dans le dos), redirections et notifications forcées.
 # Un domaine bloque aussi tous ses sous-domaines.
 adcash.com
 adserverplus.com
@@ -11,7 +11,6 @@ bidgear.com
 clickadu.com
 clickaine.com
 crakrevenue.com
-ero-advertising.com
 evadav.com
 exdynsrv.com
 exoclick.com

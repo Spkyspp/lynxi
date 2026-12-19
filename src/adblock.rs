@@ -1,6 +1,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 // Bloqueur de pubs et de traqueurs.
-// Liste : StevenBlack/hosts (MIT) + 1Hosts Lite (MPL-2.0) + régies NSFW / pop-unders ajoutées à la
+// Liste : StevenBlack/hosts (MIT) + 1Hosts Lite (MPL-2.0) + régies de pop-unders ajoutées à la
 // main, ~136 000 domaines compressés dans l'exécutable (regénérée par tools/blocklist/build.py).
 // Un domaine bloqué bloque aussi tous ses sous-domaines.
 
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn regies_nsfw_et_pop_unders() {
+    fn regies_pop_unders() {
         for d in ["syndication.exoclick.com", "a.magsrv.com", "cdn.tsyndicate.com", "www.adsterra.com", "popads.net",
             "c.popcash.net", "ads.trafficjunky.net", "monetag.com", "a.realsrv.com", "juicyads.com"] {
             assert!(is_blocked(d), "{d}");
