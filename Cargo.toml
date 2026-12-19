@@ -4,6 +4,8 @@ version = "0.16.0"
 edition = "2021"
 description = "Lightweight, privacy-focused web browser for Windows, written in Rust"
 license = "Apache-2.0"
+repository = "https://github.com/Spkyspp/lynxi"
+homepage = "https://github.com/Spkyspp/lynxi"
 
 [dependencies]
 base64 = "0.23.1"

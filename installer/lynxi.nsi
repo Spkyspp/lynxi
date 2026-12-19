@@ -17,6 +17,7 @@ OutFile "Lynxi-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
 InstallDirRegKey HKCU "Software\${APP}" "InstallDir"
 RequestExecutionLevel user          ; pas besoin des droits administrateur
+ManifestDPIAware true               ; texte net sur les écrans à haute résolution
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
