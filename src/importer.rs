@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// Famille de navigateur : où sont ses données et sous quelle forme.
 #[derive(Clone, Copy)]
-enum Kind {
+pub(crate) enum Kind {
     /// Dossier « User Data » (dans %LOCALAPPDATA%) avec les profils « Default », « Profile 1 »…
     Chromium,
     /// Dossier du profil Opera (dans %APPDATA%), parfois avec un sous-dossier « Default ».
@@ -48,12 +48,12 @@ fn env_dir(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from)
 }
 
-fn source(id: &str) -> Option<&'static (&'static str, &'static str, Kind, &'static str)> {
+pub(crate) fn source(id: &str) -> Option<&'static (&'static str, &'static str, Kind, &'static str)> {
     SOURCES.iter().find(|s| s.0 == id)
 }
 
 /// Dossier du profil du navigateur, s'il est installé.
-fn profile_dir(id: &str) -> Option<PathBuf> {
+pub(crate) fn profile_dir(id: &str) -> Option<PathBuf> {
     let (_, _, kind, rel) = source(id)?;
     match kind {
         Kind::Chromium => chromium_profile(env_dir("LOCALAPPDATA")?.join(rel)),
@@ -68,7 +68,7 @@ fn profile_dir(id: &str) -> Option<PathBuf> {
     }
 }
 
-fn is_firefox(id: &str) -> bool {
+pub(crate) fn is_firefox(id: &str) -> bool {
     matches!(source(id), Some((_, _, Kind::Firefox, _)))
 }
 

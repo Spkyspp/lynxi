@@ -1333,3 +1333,37 @@ pub fn sweep_site_data(view: &wry::WebView, keep: std::collections::HashSet<Stri
         }
     }
 }
+
+/// Ajoute des cookies importés d'un autre navigateur au profil principal (celui de la barre
+/// d'outils : jamais les fenêtres privées ni les conteneurs). Renvoie (ajoutés, refusés).
+pub fn add_cookies(view: &wry::WebView, list: &[crate::cookies::Cookie]) -> (usize, usize) {
+    use windows_core::HSTRING;
+    let wv = view.webview();
+    let Ok(mgr) = (unsafe { wv.cast::<ICoreWebView2_2>().and_then(|w| w.CookieManager()) }) else {
+        return (0, list.len());
+    };
+    let (mut added, mut failed) = (0, 0);
+    for c in list {
+        let res: windows_core::Result<()> = unsafe {
+            (|| {
+                let ck = mgr.CreateCookie(&HSTRING::from(c.name.as_str()), &HSTRING::from(c.value.as_str()), &HSTRING::from(c.domain.as_str()), &HSTRING::from(c.path.as_str()))?;
+                // -1 : cookie de session (effacé à la fermeture de Lynxi).
+                ck.SetExpires(c.expires.unwrap_or(-1.0))?;
+                ck.SetIsSecure(c.secure)?;
+                ck.SetIsHttpOnly(c.http_only)?;
+                ck.SetSameSite(match c.same_site {
+                    0 => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE,
+                    2 => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT,
+                    _ => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX,
+                })?;
+                mgr.AddOrUpdateCookie(&ck)
+            })()
+        };
+        if res.is_ok() {
+            added += 1;
+        } else {
+            failed += 1;
+        }
+    }
+    (added, failed)
+}

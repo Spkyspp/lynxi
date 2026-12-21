@@ -13,6 +13,7 @@ mod extensions;
 mod filters;
 mod fts;
 mod i18n;
+mod cookies;
 mod importer;
 mod instance;
 mod pages;
@@ -378,6 +379,7 @@ pub enum UserEvent {
     Clean(u32, String),          // lien propre : (onglet, adresse sans pistage à ouvrir à la place)
     Cosmetic(u32, String),       // une page demande les règles esthétiques du bloqueur (JSON)
     Picked(u32, String),         // « Masquer cet élément » : sélecteur CSS choisi
+    ImportCookies(Arc<Mutex<Vec<cookies::Cookie>>>), // connexions importées d'un autre navigateur, à ajouter au profil
     Media(u32, String),          // lecteur de la page : titre, artiste, image, lecture ou pause (JSON)
     Filters,                     // les listes de filtres ont été rechargées
 }
@@ -4689,6 +4691,17 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     }
                 }
             },
+            UserEvent::ImportCookies(list) => {
+                let list = std::mem::take(&mut *list.lock().unwrap());
+                #[cfg(windows)]
+                let (added, failed) = win::add_cookies(&self.toolbar, &list);
+                #[cfg(not(windows))]
+                let (added, failed) = (0, list.len());
+                let sites = list.iter().map(|c| c.site()).collect::<std::collections::HashSet<_>>().len();
+                // Les valeurs sont effacées de la mémoire ici (voir cookies::Cookie).
+                drop(list);
+                *cookies::STATUS.lock().unwrap() = Some(serde_json::json!({ "added": added, "failed": failed, "sites": sites }));
+            }
             UserEvent::UpdateReady(res) => {
                 match res.and_then(|path| update::install(&path)) {
                     // L'installateur remplace Lynxi puis le relance : on ferme tout proprement.

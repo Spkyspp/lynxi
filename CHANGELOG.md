@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.19.0]
+
+### Bring your sign-ins with you
+- **Import your site sign-ins (cookies) from another browser**: Settings → *Import from another browser* → *Site sign-ins*. Pick the browser, click *Show sites…*, untick the sites you don't want, then *Import sign-ins*: you stay signed in to those sites in Lynxi without typing your passwords again. Works with Edge, Brave, Opera, Opera GX, Vivaldi, Firefox, Waterfox, LibreWolf, Floorp, Zen and the other browsers Lynxi already imports bookmarks from.
+- **Close the other browser first** (its cookie file is locked while it runs). Lynxi tells you if it is still open.
+- **Built to be safe:**
+  - nothing is imported without you: you see the list of sites first and choose which ones to bring over;
+  - Lynxi only reads the browsers of *your* Windows account, with the key Windows keeps for you (DPAPI). Cookies that a browser locks to itself with *app-bound encryption* (recent Google Chrome) are **not** forced open: Lynxi would need administrator rights or to break into Chrome, like spyware does. Lynxi tells you how many were left behind; you sign in once on those sites;
+  - every cookie is checked before it is added (expired, malformed, wrong domain or `__Host-` / `__Secure-` rules: dropped), and for recent Chromium browsers Lynxi checks that each cookie really belongs to the site it is stored for;
+  - the copy of the cookie file is made in a new private temporary folder, overwritten with zeros and deleted right after reading, even if something goes wrong. Cookie values are wiped from memory once added, never written to a log and never synced;
+  - imported sign-ins go into your normal Lynxi profile only, never into private windows or containers.
+
+If you are updating from 0.17, this version also includes everything from 0.18.0 (taskbar menu, putting detached tabs back).
+
 ## [0.18.0]
 
 ### Taskbar menu

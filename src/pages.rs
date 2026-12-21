@@ -234,6 +234,8 @@ pub fn handler(
                     list.sort_by(|a, b| a.origin.cmp(&b.origin).then(a.username.cmp(&b.username)));
                     json_resp(json!({ "logins": list, "never": st.settings.pw_never, "enabled": st.settings.passwords }))
                 }
+                // Import des connexions (cookies) : null tant que Lynxi n'a pas fini.
+                "cookie-status" => json_resp(crate::cookies::STATUS.lock().unwrap().clone().unwrap_or(Value::Null)),
                 // Bilan de sécurité des mots de passe (fuites, réutilisés, faibles).
                 "pw-report" => json_resp(crate::pwcheck::REPORT.lock().unwrap().clone().unwrap_or(Value::Null)),
                 "pwexport" => respond(200, "text/csv; charset=utf-8", vault.lock().unwrap().export_csv().into_bytes()),
@@ -379,6 +381,34 @@ pub fn handler(
                             return json_resp(match res {
                                 Ok((b, h)) => json!({ "ok": true, "bookmarks": b, "history": h }),
                                 Err(e) => json!({ "ok": false, "error": crate::errors::friendly(&lang, &e) }),
+                            });
+                        }
+                        // Connexions aux sites (cookies) d'un autre navigateur : d'abord la liste des
+                        // sites (sans aucune valeur de cookie), puis l'import des sites cochés.
+                        "cookie-scan" => {
+                            let lang = crate::i18n::resolve(&st.settings.language);
+                            drop(st);
+                            return json_resp(match crate::cookies::read(&s("source"), None) {
+                                Ok(r) => json!({ "ok": true, "sites": crate::cookies::sites(&r), "protected": r.protected }),
+                                Err(e) => json!({ "ok": false, "error": e.message(&lang) }),
+                            });
+                        }
+                        "cookie-import" => {
+                            let lang = crate::i18n::resolve(&st.settings.language);
+                            drop(st);
+                            let sites: std::collections::HashSet<String> =
+                                a["sites"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(str::to_string).collect();
+                            if sites.is_empty() {
+                                return json_resp(json!({ "ok": false, "error": crate::i18n::tr(&lang, "Coche au moins un site.", &[]) }));
+                            }
+                            return json_resp(match crate::cookies::read(&s("source"), Some(&sites)) {
+                                Ok(r) => {
+                                    *crate::cookies::STATUS.lock().unwrap() = None;
+                                    let found = r.cookies.len();
+                                    let _ = proxy.lock().unwrap().send_event(UserEvent::ImportCookies(Arc::new(Mutex::new(r.cookies))));
+                                    json!({ "ok": true, "found": found })
+                                }
+                                Err(e) => json!({ "ok": false, "error": e.message(&lang) }),
                             });
                         }
                         // Fichier de favoris HTML (exporté depuis n'importe quel navigateur).
