@@ -1174,11 +1174,11 @@ pub fn set_jump_list(lang: &str) {
             let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let _ = (|| -> windows_core::Result<()> {
                 use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
-                use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+                use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
                 use windows::Win32::System::Variant::VT_LPWSTR;
                 use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
                 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-                use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink};
+                use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, SHStrDupW, ShellLink};
                 use windows_core::HSTRING;
                 let exe = HSTRING::from(exe.as_os_str());
                 let list: ICustomDestinationList = CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
@@ -1191,15 +1191,15 @@ pub fn set_jump_list(lang: &str) {
                     link.SetArguments(&HSTRING::from(format!("{arg}{}", profile.as_deref().unwrap_or(""))))?;
                     link.SetIconLocation(&exe, 0)?;
                     link.SetDescription(&HSTRING::from(title.as_str()))?;
-                    // Le texte affiché dans le menu est le titre du raccourci.
-                    let mut text: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                    // Le texte affiché dans le menu est le titre du raccourci. Comme
+                    // InitPropVariantFromString : texte alloué par COM, libéré par PropVariantClear.
                     let mut value = PROPVARIANT::default();
                     (*value.Anonymous.Anonymous).vt = VT_LPWSTR;
-                    (*value.Anonymous.Anonymous).Anonymous.pwszVal = PWSTR(text.as_mut_ptr());
+                    (*value.Anonymous.Anonymous).Anonymous.pwszVal = SHStrDupW(&HSTRING::from(title.as_str()))?;
                     let store: IPropertyStore = link.cast()?;
-                    // `text` reste à nous : le Shell en garde une copie, on ne libère pas `value`.
-                    store.SetValue(&PKEY_Title, &value)?;
-                    store.Commit()?;
+                    let set = store.SetValue(&PKEY_Title, &value).and_then(|_| store.Commit());
+                    let _ = PropVariantClear(&mut value);
+                    set?;
                     tasks.AddObject(&link)?;
                 }
                 let tasks: IObjectArray = tasks.cast()?;
