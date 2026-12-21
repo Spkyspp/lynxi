@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.19.1]
+
+### Tabs that wake up where you left them
+- **A sleeping tab now reopens the right page.** On sites that change page without reloading (YouTube, and many other "single page" sites), Lynxi sometimes kept the old address: the address bar showed `https://www.youtube.com/` while a video was playing, and a tab that had been unloaded to save memory came back on the YouTube home page instead of the video. Lynxi now follows every address change these sites make.
+- **Videos resume where you stopped them.** If a tab with a video (YouTube or any other site) is unloaded while asleep, coming back to it jumps the video back to the same moment, and it stays paused if you had paused it. This also works after restarting Lynxi. Short looping videos and live streams are left alone.
+
 ## [0.19.0]
 
 ### Bring your sign-ins with you

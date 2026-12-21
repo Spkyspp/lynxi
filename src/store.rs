@@ -333,6 +333,9 @@ pub struct SessionTab {
     /// Dernière fois que l'onglet a été regardé (date Unix).
     #[serde(default)]
     pub seen: u64,
+    /// Position de lecture de la vidéo de l'onglet (secondes, en pause ?), pour la reprendre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<(f64, bool)>,
 }
 
 /// Conteneur : nom et couleur (le numéro donne son dossier de données).

@@ -144,13 +144,22 @@ const KEYS_JS: &str = r#"(() => {
   addEventListener("wheel", (e) => {
     if (e.ctrlKey) { e.preventDefault(); send(e.deltaY < 0 ? "zoomin" : "zoomout"); }
   }, { passive: false, capture: true });
-  // Changements d'adresse sans rechargement (YouTube, etc.)
-  const loc = () => window.ipc.postMessage("key:loc");
+  // Changements d'adresse sans rechargement (YouTube, etc.) : la page envoie son adresse elle-même,
+  // car celle de la webview n'est pas toujours à jour au moment où le message arrive.
+  let lastLoc = location.href;
+  const loc = () => {
+    const u = location.href;
+    if (u !== lastLoc) { lastLoc = u; window.ipc.postMessage("loc:" + u); }
+  };
+  // Sur le prototype : couvre aussi les sites qui appellent History.prototype.pushState directement.
   for (const f of ["pushState", "replaceState"]) {
-    const orig = history[f];
-    history[f] = function () { const r = orig.apply(this, arguments); loc(); return r; };
+    const orig = History.prototype[f];
+    History.prototype[f] = function () { const r = orig.apply(this, arguments); loc(); return r; };
   }
   addEventListener("popstate", loc); addEventListener("hashchange", loc);
+  if (window.navigation) navigation.addEventListener("currententrychange", loc);
+  // Filet de sécurité pour les changements que rien de tout ça ne signale.
+  setInterval(loc, 2000);
   // Image dans l'image : la plus grande vidéo de la page (le raccourci compte comme un geste de l'utilisateur).
   window.__rfPip = () => {
     if (document.pictureInPictureElement) { document.exitPictureInPicture(); return; }
@@ -808,6 +817,10 @@ struct Tab {
     last_seen: u64,
     /// Ce que joue la page (titre, artiste, image, lecture en cours ?), pour le contrôle du son.
     media: Option<serde_json::Value>,
+    /// Dernière position de lecture signalée par la page : (adresse, secondes, en pause ?).
+    resume: Option<(String, f64, bool)>,
+    /// Position à rétablir quand la page rechargée aura fini de charger.
+    seek_on_load: Option<(f64, bool)>,
 }
 
 /// Fenêtre + conteneur où sont placées les webviews.
@@ -1116,6 +1129,21 @@ const MEDIA_JS: &str = r#"(() => {
   addEventListener("play", () => setTimeout(report, 300), true);
   addEventListener("pause", () => setTimeout(report, 150), true);
   addEventListener("loadedmetadata", () => setTimeout(report, 600), true);
+  // Reprise de lecture : où en est la vidéo (ou le son) principal, pour y revenir si l'onglet est
+  // déchargé pendant sa mise en veille. Seulement les vraies vidéos (pas les boucles ni les directs).
+  let lastPos = "";
+  const pos = () => {
+    const m = main();
+    if (!m || m.loop || !isFinite(m.duration) || m.duration < 60) return;
+    const t = m.currentTime > m.duration - 10 ? 0 : Math.floor(m.currentTime);
+    const s = JSON.stringify({ u: location.href, t, p: m.paused });
+    if (s !== lastPos) { lastPos = s; window.ipc.postMessage("pos:" + s); }
+  };
+  addEventListener("pause", () => setTimeout(pos, 100), true);
+  addEventListener("seeked", pos, true);
+  document.addEventListener("visibilitychange", pos);
+  addEventListener("pagehide", pos);
+  setInterval(() => { const m = main(); if (m && !m.paused) pos(); }, 10000);
   Object.defineProperty(window, "__lxMedia", { value: (c) => {
     try {
       if (c === "next" && handlers.nexttrack) handlers.nexttrack({ action: "nexttrack" });
@@ -1131,6 +1159,27 @@ const MEDIA_JS: &str = r#"(() => {
   }});
 })();
 "#;
+
+/// Reprise de lecture après le rechargement d'un onglet déchargé : la vidéo revient à sa position
+/// (et reste en pause si elle l'était). On attend la vraie vidéo (plus longue que la position :
+/// pas une pub) et on vérifie encore un peu, car certains lecteurs reviennent au début juste après.
+const RESUME_JS: &str = r#"((pos, paused) => {
+  let tries = 0, done = 0, user = false;
+  const touched = () => { user = true; };
+  addEventListener("pointerdown", touched, { capture: true, once: true });
+  addEventListener("keydown", touched, { capture: true, once: true });
+  const tick = () => {
+    if (user || ++tries > 80) return;
+    const m = [...document.querySelectorAll("video,audio")]
+      .filter(v => v.readyState > 0 && isFinite(v.duration) && v.duration > pos)
+      .sort((a, b) => b.duration - a.duration)[0];
+    if (!m) { setTimeout(tick, 500); return; }
+    if (Math.abs(m.currentTime - pos) > 3) m.currentTime = pos;
+    if (paused && !m.paused) m.pause();
+    if (++done < 5) setTimeout(tick, 1000);
+  };
+  tick();
+})(__POS__, __PAUSED__);"#;
 
 /// « Masquer un élément » : surligne l'élément sous la souris ; un clic le masque et envoie
 /// son sélecteur CSS à Lynxi (qui en fait une règle « site##sélecteur »).
@@ -1632,6 +1681,7 @@ fn main() -> wry::Result<()> {
                 tab.container = t.container;
                 tab.custom_title = t.custom_title.clone();
                 if t.seen > 0 { tab.last_seen = t.seen; }
+                tab.resume = t.resume.map(|(p, paused)| (tab.url.clone(), p, paused));
             }
         }
         app.groups.retain(|g| session.tabs.iter().any(|t| t.group == Some(g.id)));
@@ -2014,6 +2064,7 @@ impl App {
             // Un onglet ouvert depuis un onglet de conteneur reste dans ce conteneur.
             container: if private { None } else { after.and_then(|a| self.tab(a)).and_then(|t| t.container) },
             custom_title: String::new(), last_seen: store::now(), media: None,
+            resume: None, seek_on_load: None,
         };
         let pos = after.and_then(|a| self.index_of(a)).map(|i| i + 1).unwrap_or(self.tabs.len());
         self.tabs.insert(pos, tab);
@@ -2134,6 +2185,14 @@ impl App {
                 } else if let Some(k) = body.strip_prefix("key:") {
                     if PAGE_KEYS.contains(&k) {
                         let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
+                    }
+                } else if let Some(u) = body.strip_prefix("loc:") {
+                    if u.len() < 8192 && (u.starts_with("https://") || u.starts_with("http://")) {
+                        let _ = p1.send_event(UserEvent::Key(id, format!("loc:{u}")));
+                    }
+                } else if let Some(m) = body.strip_prefix("pos:") {
+                    if m.len() < 9000 {
+                        let _ = p1.send_event(UserEvent::Key(id, format!("pos:{m}")));
                     }
                 } else if let Some(c) = body.strip_prefix("cos:") {
                     if c.len() < 200_000 {
@@ -2282,6 +2341,7 @@ impl App {
             if let Some(t) = self.tab_mut(id) {
                 t.loading = view.is_some();
                 t.view = view;
+                t.seek_on_load = t.resume.as_ref().filter(|r| r.0 == t.url && t.view.is_some()).map(|r| (r.1, r.2));
             }
         }
         // Écran partagé : l'onglet partenaire doit exister aussi.
@@ -2838,7 +2898,8 @@ impl App {
                 if t.id == active {
                     w.active = w.tabs.len();
                 }
-                w.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group, container: t.container, custom_title: t.custom_title.clone(), seen: t.last_seen });
+                w.tabs.push(SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group, container: t.container, custom_title: t.custom_title.clone(), seen: t.last_seen,
+                    resume: t.resume.as_ref().filter(|r| r.0 == t.url).map(|r| (r.1, r.2)) });
             }
             w
         }
@@ -4470,6 +4531,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                         tab.container = t.container;
                         tab.custom_title = t.custom_title.clone();
                         if t.seen > 0 { tab.last_seen = t.seen; }
+                        tab.resume = t.resume.map(|(p, paused)| (tab.url.clone(), p, paused));
                     }
                 }
                 self.groups.retain(|g| sw.tabs.iter().any(|t| t.group == Some(g.id)));
@@ -4538,6 +4600,40 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             }
             // Mémoire inconnue (processus partagé…) : on compte une estimation prudente.
             total = total.saturating_sub(if mem > 0 { mem } else { 80 * 1_048_576 });
+        }
+    }
+
+    /// La page a changé d'adresse sans se recharger (YouTube, sites « une page »…) : l'onglet retient la
+    /// nouvelle adresse, pour la barre d'adresse et pour rouvrir la bonne page s'il est déchargé.
+    /// Une page ne peut annoncer qu'une adresse de sa propre origine (comme avec history.pushState).
+    fn page_moved(&mut self, id: u32, url: &str) {
+        let Some(t) = self.tab_mut(id) else { return };
+        let Some(real) = t.view.as_ref().and_then(|v| v.url().ok()) else { return };
+        if !accel::same_origin(url, &real) || t.url == url {
+            return;
+        }
+        t.url = url.to_string();
+        if !t.private {
+            self.save_session();
+        }
+        if id == self.active {
+            self.sync();
+        }
+    }
+
+    /// Position de lecture signalée par la page (voir MEDIA_JS), gardée pour la reprise.
+    fn media_position(&mut self, id: u32, msg: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
+        let (Some(url), Some(pos)) = (v["u"].as_str(), v["t"].as_f64()) else { return };
+        let paused = v["p"].as_bool() == Some(true);
+        let Some(t) = self.tab_mut(id) else { return };
+        if !pos.is_finite() || !(0.0..1e7).contains(&pos) || !accel::same_origin(url, &t.url) {
+            return;
+        }
+        // Tout au début : rien à reprendre.
+        t.resume = (pos >= 5.0).then(|| (url.to_string(), pos, paused));
+        if !t.private {
+            self.save_session();
         }
     }
 
@@ -4719,6 +4815,14 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             UserEvent::WinCmd(_, cmd) => return self.command(&cmd),
             UserEvent::Open(..) => {}
             UserEvent::Key(id, cmd) => {
+                if let Some(u) = cmd.strip_prefix("loc:") {
+                    self.page_moved(id, u);
+                    return false;
+                }
+                if let Some(m) = cmd.strip_prefix("pos:") {
+                    self.media_position(id, m);
+                    return false;
+                }
                 if cmd == "loc" {
                     if let Some(t) = self.tab_mut(id) {
                         if let Some(Ok(u)) = t.view.as_ref().map(|v| v.url()) {
@@ -4803,6 +4907,13 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     self.store.lock().unwrap().add_visit(&url, &title);
                 }
                 if !started {
+                    // Onglet déchargé puis rechargé : la vidéo reprend où on l'avait laissée.
+                    if let Some(t) = self.tab_mut(id) {
+                        if let (Some((pos, paused)), Some(v)) = (t.seek_on_load.take(), t.view.as_ref()) {
+                            let js = RESUME_JS.replace("__POS__", &pos.to_string()).replace("__PAUSED__", &paused.to_string());
+                            let _ = v.evaluate_script(&js);
+                        }
+                    }
                     // YouTube : saute les pubs vidéo si le bloqueur est actif sur ce site.
                     let host = adblock::host_of(&url);
                     let yt = (host == "youtube.com" || host.ends_with(".youtube.com"))
