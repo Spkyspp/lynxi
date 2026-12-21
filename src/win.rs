@@ -693,7 +693,14 @@ fn setup_adblock(
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
         ] {
-            wv.AddWebResourceRequestedFilter(w!("*"), ctx)?;
+            // L'ancien appel ne voit pas les requêtes des cadres d'autres sites (lecteurs intégrés, pubs) :
+            // celui-ci les couvre. WebView2 trop ancien pour lui : l'ancien appel, comme avant.
+            let all_frames = wv.cast::<ICoreWebView2_22>().and_then(|w| {
+                w.AddWebResourceRequestedFilterWithRequestSourceKinds(w!("*"), ctx, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT)
+            });
+            if all_frames.is_err() {
+                wv.AddWebResourceRequestedFilter(w!("*"), ctx)?;
+            }
         }
 
         // Nouvelle page : on remet le compteur à zéro et on retient son adresse
@@ -759,6 +766,16 @@ fn setup_adblock(
                 let host = adblock::host_of(&uri);
                 let source = pwstr(|u| sender.Source(u));
                 let top_host = adblock::host_of(&source);
+                // Requête d'un cadre d'un autre site (lecteur intégré…) : elle est jugée par rapport à ce cadre, donné
+                // par le Referer, sinon un lecteur YouTube serait un « site tiers » pour ses propres fichiers.
+                // Pas pour les images et les styles : leur Referer peut être une feuille de style.
+                let from_frame = if matches!(ctx, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET) {
+                    String::new()
+                } else {
+                    request.Headers().map(|h| pwstr(|v| h.GetHeader(w!("Referer"), v))).unwrap_or_default()
+                };
+                let source = if from_frame.starts_with("http") { from_frame } else { source };
+                let source_host = adblock::host_of(&source);
                 // Listes de filtres (EasyList, uBlock…) d'abord : une exception « @@ » laisse passer,
                 // une règle bloque, même sur le site lui-même (« /ads/banner.js »).
                 let kind = match ctx {
@@ -773,7 +790,7 @@ fn setup_adblock(
                 };
                 let block = match crate::filters::check(&uri, &source, kind) {
                     Some(b) => b,
-                    None => !adblock::same_site(&host, &top_host) && adblock::is_blocked(&host),
+                    None => !adblock::same_site(&host, &source_host) && adblock::is_blocked(&host),
                 };
                 if !block {
                     return Ok(());

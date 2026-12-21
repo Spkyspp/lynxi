@@ -55,7 +55,7 @@ pub fn display_url(url: &str) -> String {
 pub type Resp = Response<Cow<'static, [u8]>>;
 
 /// Décodage des %XX d'une adresse.
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

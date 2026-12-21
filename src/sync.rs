@@ -328,7 +328,9 @@ pub fn run(store: &Arc<Mutex<Store>>, vault: &Arc<Mutex<Vault>>, dir: &str, pass
     std::fs::create_dir_all(dir).map_err(|e| format!("dossier inaccessible : {e}"))?;
     let (remote, salt, rounds) = match std::fs::read(&path) {
         Ok(data) => decrypt(&data, pass)?,
-        Err(_) => (Payload::default(), random(), ROUNDS),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Payload::default(), random(), ROUNDS),
+        // Fichier occupé (OneDrive…) ou pas encore téléchargé : le croire vide effacerait ce que les autres PC y ont mis.
+        Err(e) => return Err(format!("lecture impossible : {e}")),
     };
     let me = device_id(&crate::data_dir().join("profil"));
     let (more, history, sent) = {
@@ -354,9 +356,7 @@ pub fn run(store: &Arc<Mutex<Store>>, vault: &Arc<Mutex<Vault>>, dir: &str, pass
     // Écriture atomique dans le dossier synchronisé.
     // Un fichier créé avec moins de tours (ancienne version) est réécrit avec le nombre actuel.
     let data = encrypt(&merged, pass, salt, rounds.max(ROUNDS));
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data).map_err(|e| format!("écriture impossible : {e}"))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("écriture impossible : {e}"))?;
+    crate::store::write_atomic(&path, &data).map_err(|e| format!("écriture impossible : {e}"))?;
 
     // Le chiffrement prend du temps : un favori ou un mot de passe ajouté (ou supprimé) pendant ce
     // temps ne doit pas être écrasé. On refusionne donc avec l'état actuel au moment d'appliquer ;

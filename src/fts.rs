@@ -26,6 +26,7 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     let c = Connection::open(path)?;
     c.execute_batch(
         "PRAGMA journal_mode=WAL;
+         PRAGMA secure_delete=ON;
          CREATE VIRTUAL TABLE IF NOT EXISTS pages USING fts5(url UNINDEXED, title, body, time UNINDEXED,
              tokenize = 'unicode61 remove_diacritics 2');",
     )?;

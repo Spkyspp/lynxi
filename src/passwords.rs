@@ -61,9 +61,9 @@ pub fn origin_of(url: &str) -> Option<String> {
 impl Vault {
     pub fn open(dir: PathBuf) -> Self {
         let path = dir.join("passwords.bin");
-        let file: VaultFile = match std::fs::read(&path) {
-            Err(_) => VaultFile::default(),
-            Ok(b) => match unprotect(&b).and_then(|b| serde_json::from_slice(&b).ok()) {
+        let file: VaultFile = match crate::store::read_data(&path) {
+            None => VaultFile::default(),
+            Some(b) => match unprotect(&b).and_then(|b| serde_json::from_slice(&b).ok()) {
                 Some(f) => f,
                 // Impossible à déchiffrer (autre compte Windows, fichier abîmé…) : on le garde de côté.
                 None => {
@@ -79,10 +79,7 @@ impl Vault {
     pub fn save(&self) {
         let file = VaultFile { logins: self.logins.clone(), removed: self.removed.clone() };
         if let Some(data) = serde_json::to_vec(&file).ok().and_then(|j| protect(&j)) {
-            let tmp = self.path.with_extension("tmp");
-            if std::fs::write(&tmp, data).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.path);
-            }
+            let _ = crate::store::write_atomic(&self.path, &data);
         }
     }
 
@@ -135,6 +132,10 @@ impl Vault {
             return false;
         }
         let Some(origin) = origin_of(origin).or_else(|| origin_of(&format!("https://{origin}"))) else { return false };
+        // Même site et même nom qu'un autre identifiant : celui qu'on modifie le remplace (jamais deux fois le même).
+        if self.logins.iter().any(|l| l.id == id) {
+            self.logins.retain(|l| l.id == id || l.origin != origin || l.username != username);
+        }
         match self.logins.iter_mut().find(|l| l.id == id) {
             Some(l) => {
                 if l.origin != origin || l.username != username {
@@ -340,6 +341,21 @@ pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modification_sans_doublon() {
+        let dir = std::env::temp_dir().join(format!("lynxi-vault-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut v = Vault::open(dir.clone());
+        v.upsert("https://a.fr", "x", "1");
+        v.upsert("https://a.fr", "y", "2");
+        let id = v.find("https://a.fr", "y").unwrap().id;
+        assert!(v.update(id, "https://a.fr", "x", "3", ""));
+        assert_eq!(v.logins.len(), 1);
+        assert_eq!(v.logins[0].password, "3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn coffre() {

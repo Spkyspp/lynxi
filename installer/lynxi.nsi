@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP      "Lynxi"
-!define VERSION  "0.19.1"
+!define VERSION  "0.19.2"
 !define EXE      "lynxi.exe"
 !ifndef EXE_DIR
   !define EXE_DIR "..\target\release"   ; dossier de lynxi.exe (passé par la compilation)
@@ -21,7 +21,7 @@ ManifestDPIAware true               ; texte net sur les écrans à haute résolu
 SetCompressor /SOLID lzma
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "0.19.1.0"
+VIProductVersion "0.19.2.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
@@ -260,7 +260,13 @@ SectionEnd
 
 Section "Uninstall"
   Call un.WaitClosed
-  RMDir /r "$INSTDIR"
+  ; Seulement les fichiers de Lynxi : le dossier d'installation est au choix de l'utilisateur, il peut contenir autre chose.
+  Delete "$INSTDIR\${EXE}"
+  Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\icon.ico"
+  Delete "$INSTDIR\Desinstaller.exe"
+  RMDir /r "$INSTDIR\tor"
+  RMDir "$INSTDIR"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
   DeleteRegKey HKCU "${UNINST}"

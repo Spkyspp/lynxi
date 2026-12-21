@@ -156,13 +156,13 @@ fn busy_or(e: std::io::Error, browser: &str) -> Fail {
 
 /// Copie d'une base SQLite (et de ses fichiers -wal / -shm) dans un dossier temporaire neuf au nom
 /// aléatoire. Quand la copie est libérée, ses fichiers sont écrasés par des zéros puis supprimés.
-struct TempCopy {
+pub(crate) struct TempCopy {
     dir: PathBuf,
     db: PathBuf,
 }
 
 impl TempCopy {
-    fn new(db: &Path) -> std::io::Result<TempCopy> {
+    pub(crate) fn new(db: &Path) -> std::io::Result<TempCopy> {
         let mut r = [0u8; 16];
         getrandom::getrandom(&mut r).map_err(|e| std::io::Error::other(e.to_string()))?;
         let rand: String = r.iter().map(|b| format!("{b:02x}")).collect();
@@ -181,7 +181,7 @@ impl TempCopy {
         Ok(copy)
     }
 
-    fn open(&self) -> Result<rusqlite::Connection, String> {
+    pub(crate) fn open(&self) -> Result<rusqlite::Connection, String> {
         rusqlite::Connection::open(&self.db).map_err(|e| e.to_string())
     }
 }

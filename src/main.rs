@@ -90,18 +90,26 @@ pub const ENGINES: &[Engine] = &[
 
 /// Raccourcis clavier, injectés dans chaque page et dans la barre d'outils.
 const KEYS_JS: &str = r#"(() => {
+  "use strict";
   if (window.top !== window || window.__rfKeys) return; window.__rfKeys = 1;
-  const send = (c) => window.ipc.postMessage("key:" + c);
+  // Lu avant les scripts de la page : elle ne peut pas le remplacer pour lire ce qui est envoyé.
+  const wv = window.chrome && window.chrome.webview;
+  const post = wv && wv.postMessage ? wv.postMessage.bind(wv) : window.ipc.postMessage.bind(window.ipc);
+  // Secret gardé dans cette fermeture : une page ne peut pas envoyer un raccourci à la place du clavier.
+  const K = "__PAGEKEY__", MAP = __KEYMAP__;
+  const send = (c) => post("key:" + K + c);
+  // Page des paramètres de Lynxi pendant le choix d'un raccourci (jamais un site).
+  const internal = location.protocol === "lynxi:" || location.hostname === "lynxi.localhost";
+  const capturing = () => internal && window.__rfCapture;
   addEventListener("keydown", (e) => {
-    if (window.__rfCapture) return;
+    if (!e.isTrusted || !e.key || capturing()) return;
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
     // Raccourcis personnalisés (Paramètres → Raccourcis clavier).
-    const map = window.__rfKeyMap;
-    if (map) {
+    {
       const code = e.code || "";
       const key = code.startsWith("Key") ? code.slice(3).toLowerCase() : code.startsWith("Digit") ? code.slice(5) : k;
       const combo = [ctrl && "ctrl", e.altKey && "alt", e.shiftKey && "shift", key].filter(Boolean).join("+");
-      const a = map[combo];
+      const a = Object.hasOwn(MAP, combo) ? MAP[combo] : null;
       if (a) {
         e.preventDefault(); e.stopPropagation();
         if (a === "pip") { window.__rfPip && window.__rfPip(); } else send(a);
@@ -136,20 +144,20 @@ const KEYS_JS: &str = r#"(() => {
   }, true);
   // Ctrl+S et F2 : seulement si la page ne s'en sert pas elle-même (éditeurs en ligne, tableurs…).
   addEventListener("keydown", (e) => {
-    if (window.__rfCapture || e.defaultPrevented) return;
+    if (!e.isTrusted || !e.key || capturing() || e.defaultPrevented) return;
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
     const c = ctrl && !e.shiftKey && !e.altKey && k === "s" ? "savepage" : !ctrl && !e.shiftKey && !e.altKey && k === "f2" ? "palette" : null;
     if (c) { e.preventDefault(); send(c); }
   });
   addEventListener("wheel", (e) => {
-    if (e.ctrlKey) { e.preventDefault(); send(e.deltaY < 0 ? "zoomin" : "zoomout"); }
+    if (e.ctrlKey && e.isTrusted) { e.preventDefault(); send(e.deltaY < 0 ? "zoomin" : "zoomout"); }
   }, { passive: false, capture: true });
   // Changements d'adresse sans rechargement (YouTube, etc.) : la page envoie son adresse elle-même,
   // car celle de la webview n'est pas toujours à jour au moment où le message arrive.
   let lastLoc = location.href;
   const loc = () => {
     const u = location.href;
-    if (u !== lastLoc) { lastLoc = u; window.ipc.postMessage("loc:" + u); }
+    if (u !== lastLoc) { lastLoc = u; post("loc:" + u); }
   };
   // Sur le prototype : couvre aussi les sites qui appellent History.prototype.pushState directement.
   for (const f of ["pushState", "replaceState"]) {
@@ -176,7 +184,7 @@ const KEYS_JS: &str = r#"(() => {
   const fav = () => {
     if (!location.protocol.startsWith("http")) return;
     const l = document.querySelector('link[rel~="icon"][href], link[rel="apple-touch-icon"][href]');
-    window.ipc.postMessage("fav:" + (l ? l.href : location.origin + "/favicon.ico"));
+    post("fav:" + (l ? l.href : location.origin + "/favicon.ico"));
   };
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", fav); else fav();
 })();"#;
@@ -205,10 +213,12 @@ fn pw_key() -> &'static str {
 }
 
 const PW_JS: &str = r##"(() => {
+  "use strict";
   if (window.top !== window || window.__rfPw || !location.protocol.startsWith("http")) return; window.__rfPw = 1;
-  // Lu avant les scripts de la page : elle ne peut pas le remplacer pour lire ce qui est envoyé.
-  const post = window.ipc && window.ipc.postMessage ? window.ipc.postMessage.bind(window.ipc) : null;
-  const send = (m) => (post ? post(m) : window.ipc.postMessage(m));
+  // Lu avant les scripts de la page : elle ne peut pas le remplacer pour lire ce qui est envoyé
+  // (window.ipc repasse par chrome.webview.postMessage, qu'une page peut remplacer).
+  const wv = window.chrome && window.chrome.webview;
+  const send = wv && wv.postMessage ? wv.postMessage.bind(wv) : window.ipc.postMessage.bind(window.ipc);
   const KEY = "__PWKEY__";
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const pwFields = () => [...document.querySelectorAll('input[type="password"]')].filter(visible);
@@ -331,6 +341,9 @@ const PAGE_KEYS: &[&str] = &[
     "bookmarks", "reload", "zoomin", "zoomout", "zoomreset", "fullscreen", "escape", "back", "forward", "home",
     "loc", "print", "devtools", "reopen", "togglebar", "reader", "screenshot", "tabsearch", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner", "tasks", "translate", "readlater", "readinglist", "videodl", "savepage", "palette", "qrcode", "hideelement", "readaloud", "panic", "pagetools", "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "tab9",
 ];
+
+/// Commandes sans conséquence, acceptées même sans le secret de `page_key`.
+const FREE_KEYS: &[&str] = &["escape", "focused", "pipnone", "pipfail", "pipon", "pipoff", "banner"];
 
 /// Commandes de PAGE_KEYS qui ouvrent quelque chose (onglet, fenêtre, boîte de dialogue) : limitées en nombre.
 const HEAVY_KEYS: &[&str] = &[
@@ -514,8 +527,8 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
 fn keys_js(st: &store::Settings) -> String {
     let map: std::collections::HashMap<&String, &String> =
         st.shortcuts.iter().filter(|(_, a)| SHORTCUTS.iter().any(|s| s.0 == a.as_str())).collect();
-    let mut js = format!("window.__rfKeyMap = {};
-{}", script_json(&serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())), KEYS_JS);
+    let map = script_json(&serde_json::to_string(&map).unwrap_or_else(|_| "{}".into()));
+    let mut js = KEYS_JS.replace("__KEYMAP__", &map);
     // Lecture automatique bloquée : dans tous les cadres (les lecteurs intégrés aussi).
     if st.autoplay == "block" {
         js.push_str(AUTOPLAY_JS);
@@ -533,17 +546,43 @@ fn keys_js(st: &store::Settings) -> String {
         let label = i18n::tr(&lang, "Vidéo flottante", &[]);
         js.push_str(&POPOUT_JS.replace("__LABEL__", &js_str(&label)));
     }
-    js
+    js.replace("__PAGEKEY__", page_key())
+}
+
+/// Le même script pour les vues de Lynxi (barre d'outils, barre latérale) : leurs commandes sont envoyées sans secret.
+fn ui_keys(keys_js: &str) -> String {
+    keys_js.replace(page_key(), "")
+}
+
+/// Secret des scripts de Lynxi injectés dans les pages, collé devant leurs commandes : une page ne le connaît
+/// pas, donc elle ne peut pas ouvrir des onglets, passer en plein écran ou imprimer en se faisant passer
+/// pour le clavier.
+fn page_key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| random_token() + ":")
+}
+
+/// Commande envoyée par une page web (« key:… »), si elle a le droit de l'envoyer.
+fn page_command(body: &str) -> Option<&str> {
+    let k = body.strip_prefix("key:")?;
+    match k.strip_prefix(page_key()) {
+        Some(k) => PAGE_KEYS.contains(&k).then_some(k),
+        None => FREE_KEYS.contains(&k).then_some(k),
+    }
 }
 
 /// Bouton « Télécharger » au survol d'une vidéo (en haut à droite) : lance « Télécharger la vidéo »
 /// pour la page (choix de la qualité). Le clic est envoyé comme un raccourci clavier de la page.
 fn video_btn_js(lang: &str) -> String {
-    VIDEO_BTN_JS.replace("__LABEL__", &js_str(&i18n::tr(lang, "Télécharger", &[])))
+    VIDEO_BTN_JS.replace("__LABEL__", &js_str(&i18n::tr(lang, "Télécharger", &[]))).replace("__PAGEKEY__", page_key())
 }
 
 const VIDEO_BTN_JS: &str = r##"(() => {
+  "use strict";
   if (window.top !== window || window.__lxVdl || !window.ipc || !/^https?:$/.test(location.protocol)) return; window.__lxVdl = 1;
+  // Lu avant les scripts de la page : elle ne peut pas le remplacer pour lire ce qui est envoyé.
+  const wv = window.chrome && window.chrome.webview;
+  const post = wv && wv.postMessage ? wv.postMessage.bind(wv) : window.ipc.postMessage.bind(window.ipc);
   let host = null, btn = null, timer = 0, raf = 0;
   const make = () => {
     host = document.createElement("lynxi-videodl");
@@ -560,7 +599,7 @@ const VIDEO_BTN_JS: &str = r##"(() => {
     btn.addEventListener("pointerdown", (e) => e.stopPropagation());
     btn.addEventListener("click", (e) => {
       e.preventDefault(); e.stopPropagation(); hide();
-      window.ipc.postMessage("key:videodl");
+      if (e.isTrusted) post("key:__PAGEKEY__videodl");
     });
     host.addEventListener("mouseenter", () => clearTimeout(timer));
     document.documentElement.appendChild(host);
@@ -700,7 +739,11 @@ const POPOUT_JS: &str = r##"(() => {
 /// Gestes de la souris : clic droit maintenu puis glisser (← précédent, → suivant, ↑ nouvel onglet,
 /// ↓ fermer l'onglet, ↑↓ actualiser). Sans mouvement, le menu du clic droit s'ouvre normalement.
 const GESTURES_JS: &str = r##"(() => {
+  "use strict";
   if (window.top !== window || window.__lxGest || !window.ipc) return; window.__lxGest = 1;
+  // Lu avant les scripts de la page : elle ne peut pas le remplacer pour lire ce qui est envoyé.
+  const wv = window.chrome && window.chrome.webview;
+  const post = wv && wv.postMessage ? wv.postMessage.bind(wv) : window.ipc.postMessage.bind(window.ipc);
   const LABELS = __LABELS__;
   const ACTIONS = { L: "back", R: "forward", U: "new", D: "close", UD: "reload" };
   let g = null, block = false, ov = null;
@@ -724,13 +767,13 @@ const GESTURES_JS: &str = r##"(() => {
     if (g.path) { block = true; setTimeout(() => { block = false; }, 500); }
     if (ov) { ov.remove(); ov = null; }
     g = null;
-    if (action) window.ipc.postMessage("key:" + action);
+    if (action) post("key:__PAGEKEY__" + action);
   };
   addEventListener("mousedown", (e) => {
-    if (e.button === 2) g = { lx: e.clientX, ly: e.clientY, path: "", pts: [[e.clientX, e.clientY]] };
+    if (e.button === 2 && e.isTrusted) g = { lx: e.clientX, ly: e.clientY, path: "", pts: [[e.clientX, e.clientY]] };
   }, true);
   addEventListener("mousemove", (e) => {
-    if (!g) return;
+    if (!g || !e.isTrusted) return;
     if (!(e.buttons & 2)) { end(); return; }
     g.pts.push([e.clientX, e.clientY]);
     const dx = e.clientX - g.lx, dy = e.clientY - g.ly;
@@ -741,7 +784,7 @@ const GESTURES_JS: &str = r##"(() => {
     }
     if (g.path) draw();
   }, true);
-  addEventListener("mouseup", (e) => { if (e.button === 2) end(); }, true);
+  addEventListener("mouseup", (e) => { if (e.button === 2 && e.isTrusted) end(); }, true);
   addEventListener("contextmenu", (e) => {
     if (block || (g && g.path)) { e.preventDefault(); e.stopImmediatePropagation(); block = false; }
   }, true);
@@ -952,7 +995,7 @@ struct App {
     resize_dir: Option<ResizeDirection>,
     next_tick: Instant,
     /// Onglets fermés récemment (adresse, titre, position) pour Ctrl+Maj+T.
-    closed: Vec<(String, String, usize)>,
+    closed: Vec<(String, String, usize, Option<u32>)>,
     suggest_view: Option<WebView>,
     suggestions: Vec<Suggestion>,
     remote: Vec<String>,
@@ -1529,7 +1572,7 @@ fn main() -> wry::Result<()> {
         &host,
         &mut context,
         &engine_args,
-        &toolbar_html(&head, &keys_script),
+        &toolbar_html(&head, &ui_keys(&keys_script)),
         theme::background(&store.lock().unwrap().settings),
         proxy.clone(),
         1,
@@ -1856,7 +1899,8 @@ fn wipe_web_data(dir: &std::path::Path) {
         for e in entries.flatten() {
             let name = e.file_name();
             // Données de Lynxi à garder (profil, extensions, autres profils).
-            if ["profil", "extensions", "profiles", "profiles.json", "lynxi.lock"].iter().any(|k| name == *k) {
+            // Outils téléchargés, listes de filtres et port de l'instance ouverte : rien de personnel.
+            if ["profil", "extensions", "profiles", "profiles.json", "lynxi.lock", "lynxi.port", "tools", "filters"].iter().any(|k| name == *k) {
                 continue;
             }
             let p = e.path();
@@ -2081,8 +2125,9 @@ impl App {
         if country.is_some() && tor_port.is_none() {
             return None;
         }
-        if tor_port.is_some() && self.tor_context.is_none() {
-            self.tor_context = Some(WebContext::new(Some(data_dir().join("tor-web"))));
+        // Un dossier par lancement de Tor (son port change) : WebView2 refuse deux réglages différents pour un même dossier.
+        if let Some(p) = tor_port.filter(|_| self.tor_context.is_none()) {
+            self.tor_context = Some(WebContext::new(Some(data_dir().join("tor-web").join(p.to_string()))));
         }
         let args = match tor_port {
             Some(p) => tor::engine_args(&self.engine_args, p),
@@ -2133,13 +2178,24 @@ impl App {
             .with_navigation_handler({
                 let (st, px) = (self.store.clone(), self.proxy.clone());
                 let tor = tor_port.is_some();
+                // Dernière adresse nettoyée : (adresse, première fois, nombre de fois).
+                let cleaned = std::cell::RefCell::new((String::new(), Instant::now(), 0u32));
                 move |url| {
                     // Liens propres : sans paramètres de pistage, sans page de redirection, sans AMP.
                     if url.contains('?') || url.contains("/amp/") {
                         let clean = st.lock().unwrap().settings.clean_links;
                         if let Some(c) = clean.then(|| cleanurl::clean(&url).or_else(|| cleanurl::de_amp(&url))).flatten() {
-                            let _ = px.send_event(UserEvent::Clean(id, c));
-                            return false;
+                            // Un site qui remet ses paramètres à chaque fois ferait tourner la page en boucle :
+                            // après deux essais en 10 secondes, on le laisse faire.
+                            let mut last = cleaned.borrow_mut();
+                            if last.0 != c || last.1.elapsed() > Duration::from_secs(10) {
+                                *last = (c.clone(), Instant::now(), 0);
+                            }
+                            last.2 += 1;
+                            if last.2 <= 2 {
+                                let _ = px.send_event(UserEvent::Clean(id, c));
+                                return false;
+                            }
                         }
                     }
                     // Mode HTTPS uniquement : http:// devient https:// (sauf adresses locales et exceptions).
@@ -2169,7 +2225,8 @@ impl App {
                 let budget = std::cell::Cell::new((Instant::now(), 0u32));
                 move |req: wry::http::Request<String>| {
                 let body = req.body();
-                if body.strip_prefix("key:").is_some_and(|k| HEAVY_KEYS.contains(&k)) {
+                let command = page_command(body);
+                if command.is_some_and(|k| HEAVY_KEYS.contains(&k)) {
                     let (since, n) = budget.get();
                     let (since, n) = if since.elapsed() > Duration::from_secs(4) { (Instant::now(), 0) } else { (since, n) };
                     if n >= 8 {
@@ -2182,10 +2239,8 @@ impl App {
                     if ok == Some(true) {
                         let _ = p1.send_event(UserEvent::Key(id, format!("readerprefs:{prefs}")));
                     }
-                } else if let Some(k) = body.strip_prefix("key:") {
-                    if PAGE_KEYS.contains(&k) {
-                        let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
-                    }
+                } else if let Some(k) = command {
+                    let _ = p1.send_event(UserEvent::Key(id, k.to_string()));
                 } else if let Some(u) = body.strip_prefix("loc:") {
                     if u.len() < 8192 && (u.starts_with("https://") || u.starts_with("http://")) {
                         let _ = p1.send_event(UserEvent::Key(id, format!("loc:{u}")));
@@ -2249,9 +2304,11 @@ impl App {
                     let (key, url) = pdfviewer::request_params(&req.uri().to_string());
                     let ok = !key.is_empty() && key == st.lock().unwrap().pdf_key;
                     std::thread::spawn(move || {
-                        let resp = match (ok, pdfviewer::fetch(&url)) {
-                            (false, _) => pages::respond(403, "text/plain", b"interdit".to_vec()),
-                            (true, Ok(data)) => {
+                        // Sans la bonne clé, rien n'est téléchargé : sinon un site ouvert dans un onglet « autre
+                        // pays » pourrait faire contacter son serveur par Lynxi, sans Tor, et voir l'adresse IP.
+                        let resp = match ok.then(|| pdfviewer::fetch(&url)) {
+                            None => pages::respond(403, "text/plain", b"interdit".to_vec()),
+                            Some(Ok(data)) => {
                                 let mut r = pages::respond(200, "application/pdf", data);
                                 let name = pdfviewer::file_name(&url).replace('"', "");
                                 if let Ok(v) = format!("inline; filename=\"{name}\"").parse() {
@@ -2259,7 +2316,7 @@ impl App {
                                 }
                                 r
                             }
-                            (true, Err(e)) => pages::respond(502, "text/plain", e.into_bytes()),
+                            Some(Err(e)) => pages::respond(502, "text/plain", e.into_bytes()),
                         };
                         responder.respond(resp);
                     });
@@ -2459,11 +2516,12 @@ impl App {
         }
         let tab = self.tabs.remove(i);
         adblock::reset_count(id);
+        if let Ok(mut b) = self.background_tabs.lock() { b.remove(&id); }
         if Self::main_profile(&tab) && tab.url.starts_with("http") {
             self.schedule_sweep();
         }
         if !tab.private && !tab.url.is_empty() && internal_page(&tab.url) != Some("newtab") {
-            self.closed.push((tab.url.clone(), tab.title.clone(), i));
+            self.closed.push((tab.url.clone(), tab.title.clone(), i, tab.container));
             if self.closed.len() > 25 {
                 self.closed.remove(0);
             }
@@ -2757,10 +2815,10 @@ impl App {
             if key != pw_key() || !origin.starts_with("https://") {
                 return;
             }
-            let base = adblock::base_domain(&adblock::host_of(&origin)).to_string();
+            let host = adblock::host_of(&origin);
             let code = {
                 let v = self.vault.lock().unwrap();
-                let mut list: Vec<_> = v.logins.iter().filter(|l| !l.totp.is_empty() && adblock::base_domain(&adblock::host_of(&l.origin)) == base).collect();
+                let mut list: Vec<_> = v.logins.iter().filter(|l| !l.totp.is_empty() && adblock::same_owner(&adblock::host_of(&l.origin), &host)).collect();
                 list.sort_by_key(|l| (l.origin != origin, std::cmp::Reverse(l.used)));
                 list.first().and_then(|l| totp::now(&l.totp)).map(|c| c.0)
             };
@@ -2919,14 +2977,23 @@ impl App {
     }
 
     fn reopen_tab(&mut self) {
-        let Some((url, title, pos)) = self.closed.pop() else { return };
+        let Some((url, title, pos, container)) = self.closed.pop() else { return };
         let id = self.add_tab(url, title, false, None);
+        self.set_container(id, container);
         if let Some(i) = self.index_of(id) {
             let t = self.tabs.remove(i);
             self.tabs.insert(pos.min(self.tabs.len()), t);
         }
         self.select(id);
         self.save_session();
+    }
+
+    /// Remet un onglet rouvert dans son conteneur, s'il existe toujours.
+    fn set_container(&mut self, id: u32, container: Option<u32>) {
+        let known = container.filter(|c| self.store.lock().unwrap().settings.containers.iter().any(|x| x.id == *c));
+        if let Some(t) = self.tab_mut(id) {
+            t.container = known;
+        }
     }
 
     // ----- Suggestions de la barre d'adresse -----
@@ -3365,7 +3432,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         for t in &self.tabs {
             let Some(m) = &t.media else {
                 if t.audible {
-                    items.push(json!({ "label": format!("🔊 {}", self.tab_label(t)), "cmd": format!("select:{}", t.id), "img": t.icon }));
+                    items.push(json!({ "label": format!("🔊 {}", self.tab_label(t)), "cmd": format!("select:{}", t.id), "img": if t.private { "" } else { &t.icon } }));
                     items.push(json!({ "label": tr(if t.muted { "Réactiver le son" } else { "Couper le son" }), "cmd": format!("mute:{}", t.id) }));
                     items.push(json!({ "sep": true }));
                 }
@@ -3377,7 +3444,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             let title = m["t"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| self.tab_label(t));
             let artist = m["a"].as_str().unwrap_or("");
             let label = if artist.is_empty() { title } else { format!("{title} — {artist}") };
-            let img = m["img"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| t.icon.clone());
+            // Onglet privé ou « autre pays » : pas d'image, ce menu la chargerait hors de l'onglet (sans Tor).
+            let img = if t.private { String::new() } else { m["img"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| t.icon.clone()) };
             items.push(json!({ "label": label, "cmd": format!("select:{}", t.id), "img": img }));
             let playing = m["p"].as_bool() == Some(true);
             items.push(json!({ "label": format!("{}  {}", if playing { "⏸" } else { "▶" }, tr(if playing { "Pause" } else { "Lecture" })), "cmd": format!("mediacmd:{},toggle", t.id) }));
@@ -3411,7 +3479,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
     }
 
     fn refresh_country_pages(&self) {
-        for t in self.tabs.iter().filter(|t| t.country.is_some()) {
+        for t in self.all_tabs().filter(|t| t.country.is_some()) {
             if let (Some(v), Some("country")) = (&t.view, internal_page(&t.url)) {
                 let _ = v.evaluate_script("window.refresh && refresh()");
             }
@@ -3484,7 +3552,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             Some(t) => {
                 t.set_country(cc);
                 // Les onglets déjà ouverts passent aussi par le nouveau pays.
-                for tab in self.tabs.iter_mut().filter(|t| t.country.is_some()) {
+                let tabs = self.tabs.iter_mut().chain(self.others.iter_mut().flat_map(|w| w.tabs.iter_mut()));
+                for tab in tabs.filter(|t| t.country.is_some()) {
                     tab.country = Some(cc.to_string());
                     if let Some(v) = &tab.view {
                         #[cfg(windows)]
@@ -3493,13 +3562,31 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     }
                 }
             }
-            None => match tor::Tor::start(cc, data_dir().join("tor"), self.proxy.clone()) {
-                Ok(t) => self.tor = Some(t),
-                Err(e) => {
-                    let text = self.tr("Impossible de lancer Tor : {0}", &[&e]);
-                    self.show_info(text, vec![], Some(8));
+            None => {
+                // Tor s'était arrêté : ses onglets utilisent encore l'ancien port, ils sont recréés avec le nouveau.
+                let mut old = false;
+                let tabs = self.tabs.iter_mut().chain(self.others.iter_mut().flat_map(|w| w.tabs.iter_mut()));
+                for tab in tabs.filter(|t| t.country.is_some()) {
+                    tab.country = Some(cc.to_string());
+                    old |= tab.view.take().is_some();
                 }
-            },
+                self.tor_context = None;
+                self.tor_protocol = false;
+                match tor::Tor::start(cc, data_dir().join("tor"), self.proxy.clone()) {
+                    Ok(t) => self.tor = Some(t),
+                    Err(e) => {
+                        let text = self.tr("Impossible de lancer Tor : {0}", &[&e]);
+                        self.show_info(text, vec![], Some(8));
+                    }
+                }
+                if old && self.tor.is_some() {
+                    self.for_all_windows(|w| {
+                        if w.current().is_some_and(|t| t.country.is_some() && t.view.is_none()) {
+                            w.select(w.active);
+                        }
+                    });
+                }
+            }
         }
         let status = self.tor_status("");
         self.store.lock().unwrap().tor_status = status;
@@ -3768,7 +3855,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
 
     /// Recharge les pages internes ouvertes d'un type donné.
     fn refresh_pages(&self, page: &str) {
-        for t in &self.tabs {
+        for t in self.all_tabs() {
             if let (Some(v), Some(p)) = (&t.view, internal_page(&t.url)) {
                 if p == page { let _ = v.evaluate_script("window.refresh && refresh()"); }
             }
@@ -3868,7 +3955,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             return;
         }
         let p = self.proxy.clone();
-        let html = include_str!("sidebar.html").replace("{{I18N}}", &self.head()).replace("{{KEYS}}", &self.keys_js);
+        let html = include_str!("sidebar.html").replace("{{I18N}}", &self.head()).replace("{{KEYS}}", &ui_keys(&self.keys_js));
         let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(0.0, TABS_H + NAV_H, SIDEBAR_W, 400.0))
@@ -3919,12 +4006,16 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 if let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) { let _ = v.reload(); }
             }
             "dup" => {
-                if let Some((url, private, group)) = self.tab(id).map(|t| (t.url.clone(), t.private, t.group)) {
-                    self.open_tab(Some(url), private, Some(id));
-                    let new = self.active;
-                    if let Some(t) = self.tab_mut(new) { t.group = group; }
+                if let Some((url, private, group, country)) = self.tab(id).map(|t| (t.url.clone(), t.private, t.group, t.country.clone())) {
+                    let new = self.add_tab(url, String::new(), private, Some(id));
+                    // Le pays avant l'affichage : la copie d'un onglet « autre pays » doit aussi passer par Tor.
+                    if let Some(t) = self.tab_mut(new) {
+                        t.group = group;
+                        t.country = country;
+                    }
                     self.normalize_tabs();
-                    self.sync();
+                    self.select(new);
+                    self.save_session();
                 }
             }
             "renametab" => {
@@ -4148,12 +4239,33 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         }
     }
 
+    /// Onglets de toutes les fenêtres.
+    fn all_tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.iter().chain(self.others.iter().flat_map(|w| w.tabs.iter()))
+    }
+
+    /// Pages chargées de toutes les fenêtres.
+    #[cfg(windows)]
+    fn all_views(&self) -> impl Iterator<Item = &WebView> {
+        self.all_tabs().filter_map(|t| t.view.as_ref())
+    }
+
+    /// Pages ouvertes dans un conteneur (chaque conteneur a son propre profil).
+    fn container_views(&self) -> impl Iterator<Item = &WebView> {
+        self.all_tabs().filter(|t| t.container.is_some()).filter_map(|t| t.view.as_ref())
+    }
+
     fn any_tab(&self, f: impl Fn(&Tab) -> bool) -> bool {
         self.tabs.iter().any(&f) || self.others.iter().any(|w| w.tabs.iter().any(&f))
     }
 
     /// Fenêtre (None : la courante) qui contient cet onglet.
     fn window_of_tab(&self, id: u32) -> Option<usize> {
+        // Page du panneau latéral : la fenêtre où ce panneau est ouvert.
+        if id >= PANEL_BASE {
+            let has = |views: &std::collections::HashMap<u32, WebView>| views.contains_key(&(id - PANEL_BASE));
+            return if has(&self.panel_views) { None } else { self.others.iter().position(|w| has(&w.panel_views)) };
+        }
         if self.tabs.iter().any(|t| t.id == id) {
             return None;
         }
@@ -4178,6 +4290,18 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 None => return false,
             }
         };
+        // Retour sur Lynxi après le bouton panique : le son revient. Réduire une fenêtre donne la main à la
+        // suivante, réduite elle aussi juste après : ce n'est pas un retour.
+        if self.panic && matches!(event, WindowEvent::Focused(true) | WindowEvent::Resized(_)) {
+            let window = match target {
+                Some(i) => &self.others[i].host.window,
+                None => &self.host.window,
+            };
+            if !window.is_minimized() {
+                self.panic = false;
+                self.for_all_windows(|w| w.panic_window(false));
+            }
+        }
         match event {
             // La fenêtre activée devient la fenêtre courante.
             WindowEvent::Focused(true) => {
@@ -4185,11 +4309,6 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     self.close_popup();
                     self.close_suggest();
                     self.swap_win(i);
-                }
-                // Retour sur Lynxi après le bouton panique : le son revient.
-                if self.panic {
-                    self.panic = false;
-                    self.for_all_windows(|w| w.panic_window(false));
                 }
                 false
             }
@@ -4259,14 +4378,22 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         // Ses onglets peuvent être rouverts avec Ctrl+Maj+T.
         for (i, t) in w.tabs.iter().enumerate() {
             if !t.private && !t.url.is_empty() && internal_page(&t.url) != Some("newtab") {
-                self.closed.push((t.url.clone(), t.title.clone(), i));
+                self.closed.push((t.url.clone(), t.title.clone(), i, t.container));
             }
         }
         let excess = self.closed.len().saturating_sub(25);
         self.closed.drain(..excess);
+        for t in &w.tabs {
+            adblock::reset_count(t.id);
+            if let Ok(mut b) = self.background_tabs.lock() { b.remove(&t.id); }
+        }
+        let sites = w.tabs.iter().any(|t| Self::main_profile(t) && t.url.starts_with("http"));
         // Les pages se ferment avant la fenêtre qui les contient.
         w.tabs.clear();
         drop(w);
+        if sites {
+            self.schedule_sweep();
+        }
         self.save_session();
         self.host.window.set_focus();
         self.layout();
@@ -4481,7 +4608,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let bg = theme::background(&self.store.lock().unwrap().settings);
         host.window.set_background_color(Some((bg.0, bg.1, bg.2, 255)));
         let key = self.next_key;
-        let html = toolbar_html(&self.head(), &self.keys_js);
+        let html = toolbar_html(&self.head(), &ui_keys(&self.keys_js));
         let Ok(toolbar) = build_toolbar(&host, &mut self.context, &self.engine_args, &html, bg, self.proxy.clone(), key) else {
             if let Some(t) = moved { restore_tab(self, t); self.sync(); }
             return;
@@ -4670,7 +4797,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 }
                 if let Some(t) = self.tab(id) {
                     let title = if t.custom_title.is_empty() { t.title.clone() } else { t.custom_title.clone() };
-                    self.store.lock().unwrap().archive_tab(&t.url, &title, &t.icon);
+                    self.store.lock().unwrap().archive_tab(&t.url, &title, &t.icon, t.container);
                 }
                 self.close_tab(id);
             }
@@ -5109,8 +5236,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     return false;
                 }
                 if let Some(t) = self.tab_mut(id) {
+                    // L'adresse affichée ne change qu'à l'arrivée de la nouvelle page (UserEvent::Load) : sinon
+                    // la page encore ouverte s'afficherait sous l'adresse d'un autre site.
                     t.upgraded = Some(http);
-                    t.url = https.clone();
                     if let Some(v) = &t.view { let _ = v.load_url(&https); }
                 }
             }
@@ -5271,7 +5399,6 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 if id >= PANEL_BASE {
                     if let Some(v) = self.panel_views.get(&(id - PANEL_BASE)) { let _ = v.load_url(&viewer); }
                 } else if let Some(t) = self.tab_mut(id) {
-                    t.url = viewer.clone();
                     if let Some(v) = &t.view { let _ = v.load_url(&viewer); }
                 }
             }
@@ -5304,11 +5431,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     if let Some(v) = self.panel_views.get(&(id - PANEL_BASE)) { let _ = v.load_url(&url); }
                     return false;
                 }
-                if let Some(t) = self.tab_mut(id) {
-                    t.url = url.clone();
-                    if let Some(v) = &t.view { let _ = v.load_url(&url); }
-                }
-                if id == self.active { self.sync(); }
+                if let Some(v) = self.tab(id).and_then(|t| t.view.as_ref()) { let _ = v.load_url(&url); }
             }
             UserEvent::Cosmetic(id, body) => {
                 let Some(view) = self.tab(id).and_then(|t| t.view.as_ref()) else { return false };
@@ -5397,7 +5520,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 let rest: Vec<&str> = it.collect();
                 if rest.len() == 1 {
                     let c: u32 = rest[0].parse().unwrap_or(0);
-                    if let Some(t) = self.tab(tab) {
+                    // Jamais une page privée : elle se rouvrirait dans un onglet qui garde tout.
+                    if let Some(t) = self.tab(tab).filter(|t| !t.private) {
                         let url = t.url.clone();
                         let id = self.add_tab(url, String::new(), false, Some(tab));
                         if let Some(n) = self.tab_mut(id) {
@@ -5893,7 +6017,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     i.and_then(|i| st.unarchive(i))
                 };
                 if let (Some(a), "unarchive") = (a, name) {
-                    self.open_tab(Some(a.url), false, Some(self.active));
+                    let id = self.add_tab(a.url, a.title, false, Some(self.active));
+                    self.set_container(id, a.container);
+                    self.select(id);
+                    self.save_session();
                 }
             }
             "print" => { if let Some(t) = self.current() { if let Some(v) = &t.view { let _ = v.print(); } } }
@@ -6144,13 +6271,13 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
     fn page_action(&mut self, action: &str) {
         let (cmd, arg) = action.split_once(':').unwrap_or((action, "0"));
         let (name, id): (&str, u32) = (cmd, arg.parse().unwrap_or(0));
-        let any_view = self.tabs.iter().find(|t| !t.private).and_then(|t| t.view.as_ref());
         match cmd {
             #[cfg(windows)]
             "clearpw" | "clearaf" => {
-                if let Some(v) = any_view {
-                    win::clear_saved(v, cmd == "clearpw", cmd == "clearaf");
-                }
+                // La barre d'outils utilise le même profil que les onglets normaux, et elle est toujours là.
+                let (pw, af) = (cmd == "clearpw", cmd == "clearaf");
+                win::clear_saved(&self.toolbar, pw, af);
+                for v in self.container_views() { win::clear_saved(v, pw, af); }
                 return;
             }
             #[cfg(windows)]
@@ -6160,11 +6287,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     (st.settings.passwords, st.settings.autofill)
                 };
                 let _ = pw;
-                for t in &self.tabs {
-                    if let Some(v) = &t.view {
-                        win::apply_autofill(v, false, af);
-                    }
-                }
+                for v in self.all_views() { win::apply_autofill(v, false, af); }
                 return;
             }
             "updatecheck" => {
@@ -6189,7 +6312,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             "keys" => {
                 // Raccourcis modifiés : la barre d'outils et les nouveaux onglets les utilisent.
                 self.keys_js = keys_js(&self.store.lock().unwrap().settings);
-                let _ = self.toolbar.load_html(&toolbar_html(&self.head(), &self.keys_js));
+                let _ = self.toolbar.load_html(&toolbar_html(&self.head(), &ui_keys(&self.keys_js)));
                 self.bar_sent.set(0);
                 self.sidebar = None;
                 self.ensure_sidebar();
@@ -6250,6 +6373,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             "taskclose" | "taskdiscard" => {
                 if let Ok(id) = arg.parse::<u32>() {
                     if name == "taskclose" {
+                        // Dernier onglet de la fenêtre : un nouvel onglet le remplace (une fenêtre n'est jamais vide).
+                        if self.tabs.len() == 1 && self.tab(id).is_some() {
+                            self.open_tab(None, false, None);
+                        }
                         self.close_tab(id);
                     } else if id != self.active {
                         if let Some(t) = self.tab_mut(id) { t.view = None; t.suspended = false; }
@@ -6266,9 +6393,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                         let st = self.store.lock().unwrap();
                         (st.settings.tracking.clone(), st.settings.color_scheme.clone())
                     };
-                    for t in &self.tabs {
-                        if let Some(v) = &t.view { win::apply_profile(v, &level, &scheme); }
-                    }
+                    for v in self.all_views() { win::apply_profile(v, &level, &scheme); }
                 }
                 return;
             }
@@ -6285,7 +6410,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 // Nouvelle langue : on recharge la barre d'outils et les pages internes.
                 self.lang = i18n::resolve(&self.store.lock().unwrap().settings.language);
                 self.keys_js = keys_js(&self.store.lock().unwrap().settings);
-                let _ = self.toolbar.load_html(&toolbar_html(&self.head(), &self.keys_js));
+                let _ = self.toolbar.load_html(&toolbar_html(&self.head(), &ui_keys(&self.keys_js)));
                 let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
                 self.host.window.set_background_color(Some((r, g, b, 255)));
                 self.sidebar = None;
@@ -6305,16 +6430,25 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             }
             _ => {}
         }
-        let _ = any_view;
         if cmd == "videourl" {
             self.video_from_url(arg);
             return;
         }
         if cmd == "cleardata" {
-            for t in &self.tabs {
-                if !t.private {
-                    if let Some(v) = &t.view { let _ = v.clear_all_browsing_data(); }
-                    break;
+            // La barre d'outils utilise le même profil que les onglets normaux, et elle est toujours là.
+            let _ = self.toolbar.clear_all_browsing_data();
+            for v in self.container_views() { let _ = v.clear_all_browsing_data(); }
+            // Conteneurs sans page ouverte : leur dossier est supprimé.
+            let open: std::collections::HashSet<String> = self
+                .all_tabs()
+                .filter(|t| t.view.is_some())
+                .filter_map(|t| t.container.map(|c| c.to_string()))
+                .collect();
+            if let Ok(entries) = std::fs::read_dir(data_dir().join("containers")) {
+                for e in entries.flatten() {
+                    if !open.contains(&e.file_name().to_string_lossy().to_string()) {
+                        let _ = std::fs::remove_dir_all(e.path());
+                    }
                 }
             }
             return;
@@ -6449,6 +6583,9 @@ pub fn risky_file(path: &str) -> bool {
         "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "msp", "bat", "cmd", "com", "scr", "pif", "cpl", "ps1", "psm1",
         "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk", "url", "scf", "reg", "jar", "application", "appref-ms", "iso", "img",
         "vhd", "vhdx", "dll", "sys", "inf", "chm", "msc", "gadget", "xll", "library-ms", "settingcontent-ms", "search-ms",
+        "vb", "ws", "wsc", "sct", "ps1xml", "ps2", "ps2xml", "psc1", "psc2", "psd1", "msh", "mst", "diagcab", "diagpkg", "rdp",
+        "iqy", "oqy", "rqy", "slk", "website", "jnlp", "py", "pyw", "pyz", "pyzw", "ocx", "drv", "themepack", "deskthemepack",
+        "theme", "xbap", "appinstaller", "cab", "ade", "adp", "mde", "accde", "wim", "xlam", "ppam", "msu", "cdxml", "xaml",
     ];
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
     let name = name.trim_end_matches(['.', ' ']);
@@ -6518,6 +6655,21 @@ fn base_dir() -> std::path::PathBuf {
     }
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+/// Version majeure du moteur (WebView2), pour les téléchargements que Lynxi fait lui-même.
+fn chrome_major() -> &'static str {
+    static MAJOR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MAJOR.get_or_init(|| {
+        let v = if cfg!(windows) { wry::webview_version().unwrap_or_default() } else { String::new() };
+        let major = v.split('.').next().unwrap_or("").to_string();
+        if major.parse::<u32>().is_ok() { major } else { "142".into() }
+    })
+}
+
+/// Identification envoyée aux sites par ces téléchargements : la même que celle du moteur.
+fn user_agent() -> String {
+    format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36", chrome_major())
 }
 
 /// Jeton aléatoire qui protège les pages internes (128 bits du générateur du système).
@@ -6626,6 +6778,22 @@ fn toolbar_html(head: &str, keys: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commandes_des_pages() {
+        // Une page ne connaît pas le secret : elle ne peut envoyer que les commandes sans conséquence.
+        assert_eq!(page_command("key:fullscreen"), None);
+        assert_eq!(page_command("key:new"), None);
+        assert_eq!(page_command("key:escape"), Some("escape"));
+        assert_eq!(page_command(&format!("key:{}fullscreen", page_key())), Some("fullscreen"));
+        assert_eq!(page_command(&format!("key:{}quit", page_key())), None);
+        assert_eq!(page_command("fullscreen"), None);
+        let all = store::Settings { gestures: true, video_popout: true, autoplay: "block".into(), ..Default::default() };
+        let js = keys_js(&all);
+        assert!(js.contains(page_key()) && !js.contains("__PAGEKEY__") && !js.contains("__KEYMAP__"));
+        assert!(!ui_keys(&js).contains(page_key()));
+        assert!(!video_btn_js("fr").contains("__PAGEKEY__"));
+    }
 
     #[test]
     fn programmes_a_confirmer() {

@@ -46,9 +46,10 @@ fn decode_query(v: &str) -> String {
     let b = v.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(x) = u8::from_str_radix(&v[i + 1..i + 3], 16) {
-                out.push(x);
+        if b[i] == b'%' && i + 3 <= b.len() {
+            let hex = |c: u8| (c as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
                 i += 3;
                 continue;
             }
@@ -129,6 +130,14 @@ pub fn now(input: &str) -> Option<(String, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adresse_encodee() {
+        assert!(parse("otpauth://totp/Site?secret=JBSWY3DPEHPK3PXP%3D%3D").is_some());
+        // Un « % » suivi d'un caractère accentué ne doit pas faire planter.
+        assert!(parse("otpauth://totp/Site?secret=JBSWY3DP%é").is_none());
+        assert!(parse("otpauth://totp/Site?secret=%é").is_none());
+    }
 
     /// Valeurs de test de la RFC 6238 (annexe B).
     #[test]

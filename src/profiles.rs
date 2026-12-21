@@ -60,8 +60,7 @@ pub fn lock(dir: &Path) -> bool {
 }
 
 pub fn list(base: &Path) -> Vec<Profile> {
-    let mut v: Vec<Profile> = std::fs::read(base.join("profiles.json"))
-        .ok()
+    let mut v: Vec<Profile> = crate::store::read_data(&base.join("profiles.json"))
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     if !v.iter().any(|p| p.id == DEFAULT) {
@@ -72,11 +71,7 @@ pub fn list(base: &Path) -> Vec<Profile> {
 
 fn save(base: &Path, list: &[Profile]) {
     if let Ok(b) = serde_json::to_vec_pretty(list) {
-        let path = base.join("profiles.json");
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, b).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        let _ = crate::store::write_atomic(&base.join("profiles.json"), &b);
     }
 }
 

@@ -481,6 +481,9 @@ pub struct ArchivedTab {
     #[serde(default)]
     pub icon: String,
     pub time: u64,
+    /// Conteneur de l'onglet : il se rouvre au même endroit, avec les mêmes connexions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<u32>,
 }
 
 /// Bloc-notes du panneau latéral (un seul texte, synchronisé avec les autres PC).
@@ -496,7 +499,7 @@ pub fn now() -> u64 {
 }
 
 fn load<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
-    let Ok(bytes) = std::fs::read(path) else { return T::default() };
+    let Some(bytes) = read_data(path) else { return T::default() };
     match serde_json::from_slice(&bytes) {
         Ok(v) => v,
         Err(_) => {
@@ -504,6 +507,22 @@ fn load<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
             T::default()
         }
     }
+}
+
+/// Lit un fichier de données (None s'il n'existe pas). Un fichier occupé un instant (antivirus,
+/// sauvegarde…) est relu ; s'il reste illisible, il est mis de côté : le croire vide l'écraserait
+/// à la prochaine sauvegarde.
+pub fn read_data(path: &Path) -> Option<Vec<u8>> {
+    for i in 0..10 {
+        match std::fs::read(path) {
+            Ok(b) => return Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(_) if i < 9 => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => {}
+        }
+    }
+    keep_broken(path);
+    None
 }
 
 /// Un fichier de données illisible (abîmé, ou d'un format inconnu) est mis de côté
@@ -518,7 +537,7 @@ pub fn keep_broken(path: &Path) {
 
 fn save<T: Serialize>(path: &Path, value: &T) {
     if let Ok(json) = serde_json::to_vec(value) {
-        write_atomic(path, &json);
+        let _ = write_atomic(path, &json);
     }
 }
 
@@ -551,7 +570,7 @@ fn write_loop(rx: Receiver<Write>) {
                 Write::File(path, data) => {
                     let newer = batch[i + 1..].iter().any(|j| matches!(j, Write::File(p, _) if p == path));
                     if !newer {
-                        write_atomic(path, data);
+                        let _ = write_atomic(path, data);
                     }
                 }
                 Write::Flush(done) => waiting.push(done.clone()),
@@ -563,12 +582,15 @@ fn write_loop(rx: Receiver<Write>) {
     }
 }
 
-/// Écriture atomique : fichier temporaire puis renommage.
-fn write_atomic(path: &Path, data: &[u8]) {
+/// Écriture atomique : fichier temporaire puis renommage. Le contenu est d'abord vraiment écrit sur le
+/// disque : sinon une coupure de courant juste après peut laisser un fichier vide ou plein de zéros.
+pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, data).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+    let mut f = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut f, data)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
 }
 
 /// Enregistre `value` dans `path` en arrière-plan.
@@ -581,7 +603,7 @@ fn save_later<T: Serialize>(path: &Path, value: &T) {
         Err(_) => Some(job),
     };
     if let Some(Write::File(path, json)) = unsent {
-        write_atomic(&path, &json);
+        let _ = write_atomic(&path, &json);
     }
 }
 
@@ -662,10 +684,10 @@ impl Store {
     }
 
     /// Range un onglet (les 200 derniers sont gardés).
-    pub fn archive_tab(&mut self, url: &str, title: &str, icon: &str) {
+    pub fn archive_tab(&mut self, url: &str, title: &str, icon: &str, container: Option<u32>) {
         self.archived.retain(|a| a.url != url);
         let icon = if icon.len() < 4096 { icon.to_string() } else { String::new() };
-        self.archived.insert(0, ArchivedTab { url: url.to_string(), title: title.to_string(), icon, time: now() });
+        self.archived.insert(0, ArchivedTab { url: url.to_string(), title: title.to_string(), icon, time: now(), container });
         self.archived.truncate(200);
         save_later(&self.dir.join("archived.json"), &self.archived);
     }
@@ -721,7 +743,7 @@ impl Store {
     }
     pub fn save_downloads(&self) {
         let list: Vec<&Download> = self.downloads.iter().filter(|d| !d.private).collect();
-        save(&self.dir.join("downloads.json"), &list);
+        save_later(&self.dir.join("downloads.json"), &list);
     }
 
     pub fn load_session(&self) -> Session {
@@ -1020,7 +1042,7 @@ impl Store {
     pub fn save_privacy(&mut self) {
         if self.privacy_dirty {
             self.privacy_dirty = false;
-            save(&self.dir.join("privacy.json"), &self.privacy);
+            save_later(&self.dir.join("privacy.json"), &self.privacy);
         }
     }
     pub fn reset_privacy(&mut self) {
@@ -1188,6 +1210,25 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fichiers_de_donnees() {
+        let dir = std::env::temp_dir().join(format!("lynxi-data-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.json");
+        assert!(read_data(&f).is_none());
+        write_atomic(&f, b"[1]").unwrap();
+        write_atomic(&f, b"[2]").unwrap();
+        assert_eq!(read_data(&f).as_deref(), Some(&b"[2]"[..]));
+        assert!(!dir.join("a.tmp").exists());
+        // Fichier abîmé : mis de côté, jamais perdu.
+        std::fs::write(&f, b"\0\0\0").unwrap();
+        assert!(load::<Vec<u32>>(&f).is_empty());
+        assert!(!f.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn fichier_illisible_garde_de_cote() {

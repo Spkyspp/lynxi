@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.19.2]
+
+### Security review
+The whole code was read again, line by line, looking for security holes and likely bugs. If you use "another country" (Tor) tabs, please update.
+
+- **"Another country" tabs could show your real IP address** in three cases, all fixed: using *Duplicate tab* on one of them, opening the sound menu while one was playing (its cover image was loaded outside Tor), and a page built on purpose to misuse the PDF reader.
+- **The address bar can no longer show another site's address.** When a page opened a link that Lynxi rewrites (tracking parameters removed, HTTP turned into HTTPS, PDF reader), the new address appeared before the new page did, so a dishonest page could stay on screen under a trusted address.
+- **Pages can't pretend to be your keyboard.** A page could trigger some Lynxi shortcuts by itself (full screen, print, new tabs…). Lynxi now only accepts them from a real key press, mouse gesture or click.
+- **Password filling is better protected**: a page can no longer intercept the internal message that asks Lynxi to fill in a password.
+- **Two-step codes stay with their owner.** On hosting services where every user has a sub-domain (`you.github.io`, `someone-else.github.io`), a code saved for one is never offered to another.
+- **The ad blocker and Global Privacy Control now cover embedded frames from other sites** (players, ads, widgets), which WebView2 did not report to Lynxi before.
+- **More file types ask before being kept** (`.py`, `.rdp`, `.appinstaller`, `.iqy`, `.ps1xml` and others that can run code on your PC).
+- PDFs opened from a network share are left to WebView2, extensions whose file doesn't carry the key of the extension you asked for are refused, and text removed from the page search index is really erased.
+
+### Your data
+- **Files survive a power cut**: settings, passwords, bookmarks and the sync file are fully written to disk before replacing the old ones.
+- **A file that is busy for a moment is never taken for an empty one** (antivirus, backup, OneDrive still downloading): before, passwords, bookmarks or the sync file could have been overwritten.
+- ***Clear browsing data* really clears everything**, containers included. It could do nothing, or clear only a container, depending on the first open tab.
+- *Clear on exit* no longer deletes the video tools and the filter lists, and links clicked in other apps open in the running Lynxi again.
+- **Uninstalling only removes Lynxi's own files.** If Lynxi was installed in a folder that contained other things, they used to be deleted too.
+
+### Fixes
+- A tab closed or put away while in a container reopens in the same container, with its sign-ins.
+- Some sites that add their tracking parameters back made the page reload forever.
+- The panic button works with several windows: the sound stays off until you come back.
+- Changing country, clearing cookies of closed sites, and refreshing Lynxi's own pages now work across all windows, and "another country" tabs restart properly if Tor had stopped.
+- Closing the last tab from the task manager no longer leaves an empty window.
+- Some two-step keys (`otpauth://` links ending in `%3D`) were refused, and a malformed one could crash Lynxi.
+- Editing a password so that it matches another one no longer creates a duplicate.
+
 ## [0.19.1]
 
 ### Tabs that wake up where you left them

@@ -4,6 +4,7 @@
 // Le viewer est servi par les pages internes (/pdfjs/…) et lit le document via /pdf-file,
 // que Lynxi télécharge lui-même (les sites ne permettent pas de le lire directement).
 
+use crate::pages::percent_decode;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -74,24 +75,9 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
-fn decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            let hex = |c: u8| (c as char).to_digit(16);
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                let v = (h * 16 + l) as u8;
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(if b[i] == b'+' { b' ' } else { b[i] });
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+/// Décodage d'un chemin de fichier (un « + » y est un vrai « + », pas une espace).
+fn decode_path(s: &str) -> String {
+    percent_decode(&s.replace('+', "%2B"))
 }
 
 /// Paramètre d'une adresse (décodé).
@@ -99,7 +85,7 @@ fn param(url: &str, name: &str) -> Option<String> {
     let query = url.split_once('?')?.1.split('#').next().unwrap_or("");
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        (k == name).then(|| decode(v))
+        (k == name).then(|| percent_decode(v))
     })
 }
 
@@ -120,16 +106,16 @@ pub fn request_params(uri: &str) -> (String, String) {
     (param(uri, "k").unwrap_or_default(), param(uri, "u").unwrap_or_default())
 }
 
-/// L'adresse se termine par .pdf (avant ? et #).
+/// L'adresse se termine par .pdf (avant ? et #). Un PDF d'un partage réseau (file://serveur/…) est laissé à WebView2.
 pub fn looks_like_pdf(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
-    (path.starts_with("http://") || path.starts_with("https://") || path.starts_with("file:")) && path.ends_with(".pdf")
+    (path.starts_with("http://") || path.starts_with("https://") || path.starts_with("file:///")) && path.ends_with(".pdf")
 }
 
 /// Nom du fichier, pour l'enregistrement.
 pub fn file_name(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or("");
-    let name = decode(path.rsplit('/').next().unwrap_or(""));
+    let name = decode_path(path.rsplit('/').next().unwrap_or(""));
     let name: String = name.chars().filter(|c| !c.is_control() && !"\"\\/:*?<>|".contains(*c)).collect();
     if name.is_empty() { "document.pdf".into() } else { name }
 }
@@ -137,13 +123,17 @@ pub fn file_name(url: &str) -> String {
 /// Télécharge le PDF (ou le lit sur le disque pour file://).
 pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     if let Some(rest) = url.strip_prefix("file://") {
-        let mut path = decode(rest.trim_start_matches("localhost"));
+        let mut path = decode_path(rest.split(['?', '#']).next().unwrap_or(""));
         // Seulement des PDF : le lecteur ne doit jamais servir à lire d'autres fichiers du PC.
         if !path.to_ascii_lowercase().ends_with(".pdf") {
             return Err("ce fichier n'est pas un PDF".into());
         }
         if cfg!(windows) {
             path = path.trim_start_matches('/').replace('/', "\\");
+            // Un disque du PC (C:\…) : jamais un partage réseau, Windows y enverrait l'empreinte du mot de passe.
+            if path.as_bytes().get(1) != Some(&b':') {
+                return Err("adresse non prise en charge".into());
+            }
         }
         return std::fs::read(&path).map_err(|e| e.to_string());
     }
@@ -152,7 +142,7 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     }
     let cfg = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(120)))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        .user_agent(crate::user_agent());
     #[cfg(windows)]
     let cfg = cfg.tls_config(
         ureq::tls::TlsConfig::builder()
@@ -181,5 +171,10 @@ mod tests {
         assert!(looks_like_pdf("https://a.fr/b.PDF?x"));
         assert!(!looks_like_pdf("https://a.fr/pdf"));
         assert_eq!(file_name(pdf), "Mon fichier.pdf");
+        assert_eq!(file_name("file:///C:/a/b+c%20d.pdf"), "b+c d.pdf");
+        assert!(looks_like_pdf("file:///C:/a.pdf"));
+        assert!(!looks_like_pdf("file://serveur/partage/a.pdf"));
+        assert!(fetch("file://serveur/partage/a.pdf").is_err());
+        assert!(fetch("file:///C:/Windows/win.ini").is_err());
     }
 }

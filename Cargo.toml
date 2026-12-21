@@ -1,6 +1,6 @@
 [package]
 name = "lynxi"
-version = "0.19.1"
+version = "0.19.2"
 edition = "2021"
 description = "Lightweight, privacy-focused web browser for Windows, written in Rust"
 license = "Apache-2.0"
@@ -10,6 +10,8 @@ homepage = "https://github.com/Spkyspp/lynxi"
 [dependencies]
 # Bloqueur par listes de filtres (EasyList, uBlock Origin…), le moteur de Brave (MPL-2.0).
 adblock = { version = "0.13.9", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# Liste des suffixes publics (déjà utilisée par adblock) : à qui appartient un nom de domaine.
+psl = "2.1"
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 base64 = "0.23.1"
 miniz_oxide = "0.9.1"

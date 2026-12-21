@@ -5,6 +5,7 @@
 // Les bases sont d'abord copiées dans un dossier temporaire (le navigateur peut être ouvert).
 // Les mots de passe s'importent via un fichier CSV exporté par le navigateur (page Mots de passe).
 
+use crate::cookies::TempCopy;
 use crate::store::Store;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -134,21 +135,10 @@ pub fn html_bookmarks(html: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Copie une base SQLite (et son journal -wal) dans un dossier temporaire, puis l'ouvre.
-fn open_copy(db: &Path) -> Result<(rusqlite::Connection, PathBuf), String> {
-    let tmp = std::env::temp_dir().join(format!("lynxi-import-{}-{}", std::process::id(), crate::store::now()));
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let name = db.file_name().ok_or("nom de fichier")?;
-    let dest = tmp.join(name);
-    std::fs::copy(db, &dest).map_err(|e| format!("{}: {e}", db.display()))?;
-    for ext in ["-wal", "-shm"] {
-        let side = PathBuf::from(format!("{}{ext}", db.display()));
-        if side.exists() {
-            let _ = std::fs::copy(&side, PathBuf::from(format!("{}{ext}", dest.display())));
-        }
-    }
-    let conn = rusqlite::Connection::open(&dest).map_err(|e| e.to_string())?;
-    Ok((conn, tmp))
+/// Copie une base SQLite (et son journal -wal) dans un dossier temporaire neuf,
+/// effacé quand la copie est libérée (même en cas d'erreur).
+fn copy_of(db: &Path) -> Result<TempCopy, String> {
+    TempCopy::new(db).map_err(|e| format!("{}: {e}", db.display()))
 }
 
 // ---------- Chromium (Chrome, Edge, Brave, Opera) ----------
@@ -231,16 +221,15 @@ pub fn firefox_history(conn: &rusqlite::Connection) -> Vec<(String, String, u64)
 pub fn import(id: &str, bookmarks: bool, history: bool, store: &mut Store) -> Result<(usize, usize), String> {
     let dir = profile_dir(id).ok_or("navigateur introuvable")?;
     let (mut bm, mut hist) = (Vec::new(), Vec::new());
-    let mut cleanup = Vec::new();
     if is_firefox(id) {
-        let (conn, tmp) = open_copy(&dir.join("places.sqlite"))?;
+        let copy = copy_of(&dir.join("places.sqlite"))?;
+        let conn = copy.open()?;
         if bookmarks {
             bm = firefox_bookmarks(&conn);
         }
         if history {
             hist = firefox_history(&conn);
         }
-        cleanup.push(tmp);
     } else {
         if bookmarks {
             if let Ok(json) = std::fs::read_to_string(dir.join("Bookmarks")) {
@@ -248,13 +237,9 @@ pub fn import(id: &str, bookmarks: bool, history: bool, store: &mut Store) -> Re
             }
         }
         if history && dir.join("History").exists() {
-            let (conn, tmp) = open_copy(&dir.join("History"))?;
-            hist = chromium_history(&conn);
-            cleanup.push(tmp);
+            let copy = copy_of(&dir.join("History"))?;
+            hist = chromium_history(&copy.open()?);
         }
-    }
-    for t in cleanup {
-        let _ = std::fs::remove_dir_all(t);
     }
     Ok((store.import_bookmarks(bm), store.import_history(hist)))
 }

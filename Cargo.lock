@@ -1601,7 +1601,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lynxi"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "adblock",
  "aes-gcm",
@@ -1612,6 +1612,7 @@ dependencies = [
  "gtk",
  "miniz_oxide",
  "pbkdf2",
+ "psl",
  "qrcode",
  "rsa",
  "rusqlite",

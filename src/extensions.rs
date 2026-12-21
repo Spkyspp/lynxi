@@ -99,10 +99,8 @@ fn proto_fields(b: &[u8]) -> Vec<(u64, &[u8])> {
 }
 
 /// Sépare un fichier .crx (version 3) : (archive zip, clé publique correspondant à l'identifiant).
-pub fn parse_crx<'a>(data: &'a [u8], id: &str) -> Result<(&'a [u8], Option<Vec<u8>>), String> {
-    if data.starts_with(b"PK") {
-        return Ok((data, None));
-    }
+/// Un fichier qui n'a pas la clé de l'extension demandée est refusé.
+pub fn parse_crx<'a>(data: &'a [u8], id: &str) -> Result<(&'a [u8], Vec<u8>), String> {
     if data.len() < 12 || &data[..4] != b"Cr24" {
         return Err("fichier d'extension invalide".into());
     }
@@ -116,7 +114,8 @@ pub fn parse_crx<'a>(data: &'a [u8], id: &str) -> Result<(&'a [u8], Option<Vec<u
         .into_iter()
         .filter(|(n, _)| *n == 2 || *n == 3)
         .filter_map(|(_, proof)| proto_fields(proof).into_iter().find(|(n, _)| *n == 1).map(|(_, k)| k.to_vec()))
-        .find(|k| id_from_key(k) == id);
+        .find(|k| id_from_key(k) == id)
+        .ok_or("fichier d'extension invalide")?;
     Ok((&data[12 + len..], key))
 }
 
@@ -179,11 +178,12 @@ pub fn unzip(zip: &[u8], dest: &Path) -> Result<usize, String> {
 #[cfg(windows)]
 pub fn install(id: &str, root: &Path) -> Result<PathBuf, String> {
     let url = format!(
-        "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.0.0&acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
+        "https://clients2.google.com/service/update2/crx?response=redirect&prodversion={}.0.0.0&acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc",
+        crate::chrome_major()
     );
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(90)))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .user_agent(crate::user_agent())
         .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
         .new_agent();
@@ -212,7 +212,7 @@ pub fn unpack(id: &str, data: &[u8], root: &Path) -> Result<PathBuf, String> {
     let text = std::fs::read_to_string(&mpath).map_err(|_| "manifest.json introuvable".to_string())?;
     let mut manifest: serde_json::Value =
         serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| "manifest.json invalide".to_string())?;
-    if let (Some(key), Some(obj)) = (key, manifest.as_object_mut()) {
+    if let Some(obj) = manifest.as_object_mut() {
         obj.insert("key".into(), base64::engine::general_purpose::STANDARD.encode(key).into());
         let _ = std::fs::write(&mpath, serde_json::to_vec_pretty(&manifest).unwrap_or_default());
     }
@@ -356,6 +356,9 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lynxi-ext-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
+        // Archive sans clé, ou clé d'une autre extension : refusée.
+        assert!(unpack(&id, &z, &root).is_err());
+        assert!(unpack("nngceckbapebfimnlniiiahkandclblb", &crx, &root).is_err());
         let dir = unpack(&id, &crx, &root).unwrap();
         let m: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert!(m.get("key").is_some());

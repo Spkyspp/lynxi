@@ -73,6 +73,19 @@ pub fn base_domain(host: &str) -> &str {
     &host[skip..]
 }
 
+/// Même site d'après la vraie liste des suffixes publics : « a.github.io » et « b.github.io » appartiennent à
+/// deux personnes différentes. Pour ce qui est secret (codes de validation), `same_site` est trop large.
+pub fn same_owner(a: &str, b: &str) -> bool {
+    if a == b {
+        return !a.is_empty();
+    }
+    let ip = |h: &str| h.starts_with('[') || h.parse::<std::net::Ipv4Addr>().is_ok();
+    if ip(a) || ip(b) {
+        return false;
+    }
+    matches!((psl::domain_str(a), psl::domain_str(b)), (Some(x), Some(y)) if x == y)
+}
+
 /// Les requêtes vers le même site que la page ne sont jamais bloquées.
 pub fn same_site(a: &str, b: &str) -> bool {
     base_domain(a) == base_domain(b)
@@ -153,6 +166,17 @@ pub const YOUTUBE_JS: &str = r#"(() => {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meme_proprietaire() {
+        assert!(same_owner("login.exemple.fr", "exemple.fr"));
+        assert!(same_owner("compte.site.co.uk", "www.site.co.uk"));
+        assert!(!same_owner("a.co.uk", "b.co.uk"));
+        assert!(!same_owner("moi.github.io", "pirate.github.io"));
+        assert!(same_owner("192.168.1.1", "192.168.1.1"));
+        assert!(!same_owner("10.0.0.1", "10.9.0.1"));
+        assert!(!same_owner("", ""));
+    }
 
     #[test]
     fn bloque() {
