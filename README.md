@@ -40,14 +40,15 @@ Free, open source, no ads, no account, no telemetry.
 
 | | |
 |---|---|
-| **Private by default** | ~136,000 ad & tracker domains blocked (including pop-under and redirect ad networks), third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
+| **Private by default** | The same filter lists as uBlock Origin and Brave (~160,000 rules) plus ~136,000 blocked ad & tracker domains, pop-unders and forced ad redirects stopped, tracking parameters stripped from links, third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
 | **Hard to fingerprint** | Canvas and audio readouts get invisible per-site noise and your hardware looks like a common PC, so sites can't follow you around. |
 | **No more cookie banners** | OneTrust, Didomi, Cookiebot, Axeptio… and generic *Reject all* buttons are clicked for you. |
 | **Containers & profiles** | Personal, Work, Banking… each with its own cookies, so you can be signed in to two accounts of the same site at once. |
 | **Tab in another country** | Browse as if you were in the US, the UK, Japan… through the bundled Tor network, with nothing kept when the tab closes. |
 | **Passwords built in** | Saves and fills logins, generates strong passwords, checks for leaks (k-anonymity), encrypted with Windows DPAPI. Sync between PCs **without any server**. |
 | **Light on your PC** | ~5 MB app, sleeping and discarded tabs, a RAM limiter like Opera GX and a built-in task manager (`Shift+Esc`). |
-| **Accelerated downloads** | Large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit. |
+| **Accelerated downloads** | Large files over up to 16 connections, pause/resume even after closing Lynxi, speed limit. Download videos from YouTube and thousands of sites in the quality you choose, or just the MP3. |
+| **Switch without starting over** | Import your bookmarks, history and even your site sign-ins from Edge, Brave, Opera GX, Firefox and more, so you stay logged in. |
 | **Make it yours** | Any accent and background color, wallpapers, fonts, interface sounds, mods (custom CSS), vertical tabs, split view, side panel. |
 | **Chrome extensions** | Install Manifest V3 extensions from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader… |
 | **Your language** | 11 languages including right-to-left Arabic; follows the Windows display language. |
@@ -60,7 +61,7 @@ Free, open source, no ads, no account, no telemetry.
 
 1. Download **Lynxi-Setup.exe** from the **[latest release](https://github.com/Spkyspp/lynxi/releases/latest)**.
 2. Run it. Windows will probably show **"Windows protected your PC"**: click **More info**, then **Run anyway**. This warning appears because the installer isn't signed with a paid code-signing certificate — Lynxi is open source, and every installer is built publicly by [GitHub Actions](https://github.com/Spkyspp/lynxi/actions) from this repository.
-3. That's it. Lynxi updates itself: once a day it checks for a new version and asks before installing it (you can turn this off in Settings → About).
+3. That's it. Lynxi updates itself: once a day it checks for a new version and asks before installing it (you can turn this off in Settings → About). Every update is signed with the maintainer's offline Ed25519 key, and Lynxi refuses any installer whose signature doesn't match.
 
 **Requirements**: Windows 10 or 11 (64-bit) with Microsoft Edge WebView2, which is already installed on almost every PC (the installer offers to install it otherwise).
 
@@ -76,7 +77,7 @@ Click a category to expand it.
 - **Chrome-style title bar**: tabs live in the window's title bar, with your own minimize / maximize / close buttons
 - **Tabs**: drag to reorder, middle-click to close, `Ctrl+Shift+T` to reopen, session restore with lazy loading
 - **Multiple windows** (`Ctrl+N`): drag a tab out of the tab strip to move it into its own window, and drag it back onto another window's tab strip to put it back; all windows are restored next time
-- **Taskbar menu**: right-click Lynxi in the taskbar for *New tab*, *New window* and *New private window*
+- **Taskbar menu**: right-click Lynxi in the taskbar for *New tab*, *New window* and *New private window*; right-click a tab → *Move to window* to send it to another window
 - **Default browser**: Lynxi registers itself with Windows (Settings → Apps → Default apps) and opens links from your other apps; a second launch hands its links to the running Lynxi instead of opening a copy
 - **Command palette** (`F2`): find any command or tab (open, on your other PC, or tidied away) by typing
 - **Tab search** (`⌄` button or `Ctrl+Shift+A`), **rename a tab**, **tidy old tabs** automatically (option), **pinned tabs**, **colored tab groups** (rename, recolor, collapse)
@@ -89,6 +90,7 @@ Click a category to expand it.
 - **Tab in another country**: browse as if you were in the United States, the UK, Japan… to watch videos and sites blocked where you live. These tabs go through the [Tor](https://www.torproject.org) network (bundled with the installer), with the matching time zone, and keep nothing when closed
 - **Profiles** (personal / work…): each one has its own bookmarks, history, passwords, cookies and extensions, in its own window
 - **PDF viewer with annotations** (Mozilla [PDF.js](https://github.com/mozilla/pdf.js), Apache-2.0): highlight, write, draw, add images, sign and save
+- **Floating video** (option): when you switch tabs, the video keeps playing in a small window you can move and resize (TikTok, Shorts and other scrolling feeds are left alone)
 - **Picture-in-picture** (`Ctrl+Shift+P`), **page translation** (Google Translate, on demand)
 - **Private tabs** (`Ctrl+Shift+N`): no history, no cookies kept
 - **Address bar suggestions**: history, bookmarks and search-engine suggestions
@@ -102,6 +104,7 @@ Click a category to expand it.
 - **Sync** of bookmarks, passwords, history, reading list and notes between your PCs, plus **send a tab to your other PC**, **without any server or account**: an AES-256-GCM encrypted file (key derived from your passphrase with PBKDF2) is placed in a folder you sync yourself (OneDrive, Google Drive, Dropbox, Syncthing, USB drive…)
 - **Chrome extensions** (Manifest V3) from the Chrome Web Store: uBlock Origin Lite, Bitwarden, Dark Reader, SponsorBlock…
 - **Import** bookmarks and history from Chrome, Edge, Firefox, Opera GX, Opera, Brave, Vivaldi, Chromium, Yandex, Thorium, Waterfox, LibreWolf, Floorp, Zen… or from an exported HTML bookmarks file (any browser)
+- **Import your site sign-ins** (cookies) from Edge, Brave, Opera GX, Vivaldi, Firefox and others, so you don't have to log in again: you pick the sites first, every cookie is checked, and cookies that Chrome locks with app-bound encryption are never forced open
 - **Bookmarks bar** (`Ctrl+Shift+B`), **reader view** (`F9`, Mozilla [Readability](https://github.com/mozilla/readability), Apache-2.0) with **read aloud** and an *always use reader view on this site* option
 - **Page tools** (☰ menu): **save page** (`Ctrl+S`), **QR code** of the page, copy clean link, hide an element
 - **Search the text of visited pages** from the history (option, the index stays on your PC)
@@ -109,8 +112,9 @@ Click a category to expand it.
 - **Themes**: warm gray, black, night blue, light — with 5 accent colors; site theme (light / dark / like Windows) optional **forced dark mode** and **screen filters** (warm light, grayscale, contrast)
 - **Opera GX-style customization**: any accent and background color, new-tab wallpapers (gradients or your own picture, with dimming), square or rounded corners, interface fonts, interface sounds, and **mods** (custom CSS applied to every site)
 - **Zoom remembered per site**, **find in page** (`Ctrl+F`), **full screen** (`F11`), developer tools (`F12`)
-- **Customizable keyboard shortcuts** and **mouse gestures** (hold right-click and drag: ← back, → forward, ↑ new tab, ↓ close tab, ↑↓ reload)
+- **Customizable keyboard shortcuts** and **mouse gestures** (option, hold right-click and drag: ← back, → forward, ↑ new tab, ↓ close tab, ↑↓ reload)
 - **Welcome page** on first launch
+- **Clear error messages** in your language, and a **Report a problem** page that shows exactly what would be shared before anything leaves your PC (nothing is sent automatically)
 - **11 languages**: English, Français, Español, Deutsch, Italiano, Português, Русский, 中文, 日本語, हिन्दी, العربية (right-to-left); follows the Windows display language
 
 </details>
@@ -143,7 +147,7 @@ Click a category to expand it.
 <summary><b>Performance</b></summary>
 
 - **Lightweight**: Lynxi itself is ~5 MB because it reuses the WebView2 (Chromium) engine already installed on Windows
-- **Memory saver**: inactive tabs are put to sleep, then fully **discarded** (0 MB) after a while; fewer processes
+- **Memory saver**: inactive tabs are put to sleep, then fully **discarded** (0 MB) after a while; fewer processes. A discarded tab comes back on the right page, and a video resumes at the moment you left it
 - **Memory limiter** (like Opera GX's RAM limiter): pick a maximum (1–8 GB) and the least recently used tabs are unloaded when Lynxi goes over it
 - **Battery saver**: on battery, inactive tabs sleep sooner
 - **Task manager** (`Shift+Esc`): memory used by each tab, extension and process
@@ -174,6 +178,7 @@ Lynxi has **no telemetry, no analytics and no account**. Besides the sites you v
 | Once a day (*automatic updates*, can be turned off) | `api.github.com` (this repository's releases) | nothing but the request |
 | You click *Check* in Passwords | `api.pwnedpasswords.com` (Have I Been Pwned) | the first 5 characters of each password's SHA-1 hash — never the password |
 | You ask to translate a page | Google Translate | the page's address |
+| You first use *Download video* (after you agree), then at most once a day | `github.com` (official releases of yt-dlp, FFmpeg and Deno) | nothing but the request; every program is checked against a signature or a pinned checksum before it runs |
 | You install an extension | the Chrome Web Store (`clients2.google.com`) | the extension's ID |
 | You open a *tab in another country* | the Tor network | your traffic, through Tor |
 
@@ -211,8 +216,8 @@ All shortcuts can be changed in **Settings → Keyboard shortcuts**.
 
 ## Building
 
-Every push to `main` builds the Windows installer with GitHub Actions
-(**Actions** tab → latest run → **Lynxi-Setup** artifact).
+Every push to `main` runs Clippy and all tests, then builds the Windows installer with GitHub Actions
+(**Actions** tab → latest run → **Lynxi-Setup** artifact). See [RELEASING.md](RELEASING.md) for how releases are signed and published.
 
 Local build (Windows, with [Rust](https://rustup.rs) installed):
 
@@ -237,7 +242,15 @@ src/                 the browser (wry + tao)
   fts.rs             full-text index of visited pages (SQLite FTS5)
   passwords.rs       password manager (DPAPI-encrypted vault, CSV import/export)
   importer.rs        import from other browsers
+  cookies.rs         import of site sign-ins (cookies) from other browsers
   accel.rs           accelerated downloads (multi-connection, pause/resume, speed limit)
+  video.rs           video downloads (yt-dlp, FFmpeg, Deno: downloaded on demand and verified)
+  update.rs          automatic updates (SHA-256 + Ed25519 signature check)
+  pwcheck.rs         password checkup (Have I Been Pwned, k-anonymity)
+  suggest.rs         search suggestions
+  instance.rs        single instance per profile (hands links to the running Lynxi)
+  errors.rs          clear error messages
+  crash.rs           crash report (shown to you, never sent automatically)
   extensions.rs      Chrome extensions (CRX download and unpacking)
   sync.rs            encrypted folder sync (AES-256-GCM + PBKDF2)
   profiles.rs        profiles (one data folder and one window per profile)
@@ -250,10 +263,13 @@ src/                 the browser (wry + tao)
                      task manager, screenshots, tab sleeping)
   toolbar.html       title bar, tabs and navigation bar
   sidebar.html       vertical tabs
-  menu.html, ctxmenu.html, tabsearch.html, suggest.html   popups
+  sidepanel.html     side panel (sites, reading list, notes)
+  menu.html, ctxmenu.html, tabsearch.html, suggest.html, hovercard.html   popups
 i18n/translations.json  every UI text with its translation in each language
 installer/           NSIS installer script
-.github/workflows/   automatic Windows builds
+tools/blocklist/     regenerates the domain block list
+tools/lynxi-sign/    signs release installers (offline key)
+.github/workflows/   automatic Windows builds, checks and release drafts
 ```
 
 </details>
@@ -278,6 +294,7 @@ Lynxi stands on the shoulders of great open-source projects:
 - **[adblock-rust](https://github.com/brave/adblock-rust)** (MPL-2.0, Brave Software): the filter-list engine. The lists themselves are downloaded from their authors: **[EasyList / EasyPrivacy / Fanboy / Liste FR / EasyList China](https://easylist.to)** (GPL-3.0 / CC BY-SA 3.0), **[uBlock Origin filters](https://github.com/uBlockOrigin/uAssets)** (GPL-3.0) and **[AdGuard filters](https://github.com/AdguardTeam/AdguardFilters)** (GPL-3.0).
 - **[qrcode](https://github.com/kennytm/qrcode-rust)** (MIT / Apache-2.0): QR codes of pages.
 - **[flag-icons](https://github.com/lipis/flag-icons)** (MIT): country flags, see `assets/flags/LICENSE`.
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** (Unlicense), **[FFmpeg](https://ffmpeg.org)** (GPL, gyan.dev build) and **[Deno](https://deno.com)** (MIT): video downloads. They are not shipped with Lynxi: they are downloaded from their official releases the first time you use the feature, verified, and run as separate programs.
 - **[Tor](https://www.torproject.org)** (BSD-3-Clause, The Tor Project): downloaded from torproject.org during the build and shipped with the installer.
 - **[Have I Been Pwned](https://haveibeenpwned.com/Passwords)**: the leaked-password check.
 
