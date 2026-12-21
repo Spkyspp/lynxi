@@ -1,0 +1,39 @@
+name: Context menu
+
+# À la main (onglet Actions) : clic droit sur un lien et sur une vidéo dans le vrai Lynxi, sous Windows,
+# avec des captures d'écran. « ref » permet d'essayer aussi une ancienne version (tag).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Version à essayer (tag ou commit, vide : main)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  context-menu:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: app
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - name: Build Lynxi
+        run: cargo build --locked
+        working-directory: app
+      - name: Right-click on links and videos
+        run: python tools/ci/context_menu.py app/target/debug/lynxi.exe captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: captures
+          retention-days: 7
