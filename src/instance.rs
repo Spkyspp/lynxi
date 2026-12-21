@@ -13,6 +13,41 @@ use tao::event_loop::EventLoopProxy;
 
 const FILE: &str = "lynxi.port";
 
+/// Ce que demande le lancement : liste de raccourcis de la barre des tâches (clic droit sur
+/// l'icône de Lynxi) ou lancement ordinaire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Launch {
+    /// Lancement ordinaire : liens dans des onglets, ou nouvelle fenêtre sans lien.
+    Default,
+    /// « Nouvel onglet » : un onglet dans la dernière fenêtre utilisée.
+    Tab,
+    /// « Nouvelle fenêtre ».
+    Window,
+    /// « Nouvelle fenêtre privée ».
+    Private,
+}
+
+impl Launch {
+    /// Argument de ligne de commande correspondant (aussi utilisé entre deux copies de Lynxi).
+    pub fn arg(self) -> &'static str {
+        match self {
+            Launch::Default => "",
+            Launch::Tab => "--new-tab",
+            Launch::Window => "--new-window",
+            Launch::Private => "--new-private-window",
+        }
+    }
+
+    fn from_arg(a: &str) -> Option<Launch> {
+        [Launch::Tab, Launch::Window, Launch::Private].into_iter().find(|l| l.arg() == a)
+    }
+}
+
+/// Mode demandé en ligne de commande (`--new-tab`, `--new-window`, `--new-private-window`).
+pub fn startup_launch() -> Launch {
+    std::env::args().skip(1).find_map(|a| Launch::from_arg(&a)).unwrap_or(Launch::Default)
+}
+
 /// Adresses passées en ligne de commande : liens (http, https) et fichiers à ouvrir.
 pub fn startup_urls() -> Vec<String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -71,7 +106,7 @@ fn to_url(arg: &str) -> Option<String> {
 }
 
 /// Transmet les adresses à la copie déjà ouverte. Renvoie false si elle ne répond pas.
-pub fn send_to_running(dir: &Path, urls: &[String]) -> bool {
+pub fn send_to_running(dir: &Path, urls: &[String], launch: Launch) -> bool {
     let Ok(info) = std::fs::read_to_string(dir.join(FILE)) else { return false };
     let mut parts = info.split_whitespace();
     let (Some(port), Some(token)) = (parts.next().and_then(|p| p.parse::<u16>().ok()), parts.next()) else { return false };
@@ -80,6 +115,10 @@ pub fn send_to_running(dir: &Path, urls: &[String]) -> bool {
     #[cfg(windows)]
     crate::win::allow_foreground();
     let mut msg = format!("{token}\n");
+    if launch != Launch::Default {
+        msg.push_str(launch.arg());
+        msg.push('\n');
+    }
     for u in urls {
         msg.push_str(&u.replace(['\r', '\n'], ""));
         msg.push('\n');
@@ -112,6 +151,7 @@ pub fn listen(dir: PathBuf, proxy: EventLoopProxy<UserEvent>) {
                 continue;
             }
             let mut urls = Vec::new();
+            let mut launch = Launch::Default;
             loop {
                 line.clear();
                 match reader.read_line(&mut line) {
@@ -119,6 +159,10 @@ pub fn listen(dir: PathBuf, proxy: EventLoopProxy<UserEvent>) {
                     Ok(_) if line.trim().is_empty() => break,
                     Ok(_) => {
                         let u = line.trim();
+                        if let Some(l) = Launch::from_arg(u) {
+                            launch = l;
+                            continue;
+                        }
                         let l = u.to_ascii_lowercase();
                         if (l.starts_with("http://") || l.starts_with("https://") || l.starts_with("file:///")) && urls.len() < 50 {
                             urls.push(u.to_string());
@@ -127,9 +171,7 @@ pub fn listen(dir: PathBuf, proxy: EventLoopProxy<UserEvent>) {
                 }
             }
             let _ = reader.into_inner().into_inner().write_all(b"ok");
-            // Icône recliquée (sans adresse) : nouvelle fenêtre, comme Chrome.
-            let new_window = urls.is_empty();
-            let _ = proxy.send_event(UserEvent::Open(urls, new_window));
+            let _ = proxy.send_event(UserEvent::Open(urls, launch));
         }
     });
 }
@@ -148,5 +190,15 @@ mod tests {
         let u = to_url(f.to_str().unwrap()).unwrap();
         assert!(u.starts_with("file:///") && u.ends_with("lynxi%20test%20%231.html"), "{u}");
         let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn modes_de_lancement() {
+        for l in [Launch::Tab, Launch::Window, Launch::Private] {
+            assert_eq!(Launch::from_arg(l.arg()), Some(l));
+        }
+        assert_eq!(Launch::from_arg(""), None);
+        assert_eq!(Launch::from_arg("--new-tabs"), None);
+        assert_eq!(to_url("--new-private-window"), None);
     }
 }

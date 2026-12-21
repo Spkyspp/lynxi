@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.18.0]
+
+### Taskbar menu
+- **Right-click Lynxi in the taskbar** for *New tab*, *New window* and *New private window*, like Opera GX. It works whether Lynxi is already open or not, and when Lynxi is pinned to the taskbar. The entries follow the language chosen in Lynxi (and open the profile you were using).
+
+### Put a tab back
+- **Drag a tab back into a window.** After dragging a tab out into its own window, grab that tab again and drop the small window on the tab bar of another Lynxi window: the tab goes back into it and the small window closes. The tab bar you can drop on lights up while you drag.
+- The same works straight from a tab: drag a tab out of one window and drop it on the tab bar of another window to move it there.
+- **Tab menu → Move to window "…"** (right-click on a tab) does the same without dragging.
+- Dragging a tab sideways out of the window (not only up or down) now detaches it too, so it can reach a window placed next to it.
+
 ## [0.17.0]
 
 The big update. Lots of new features, all tucked away so the interface stays as simple as before: most of them live in the new **Page tools** menu (☰ menu), in the **command palette** (`F2`) or in Settings, and nothing new shows up until you need it.

@@ -369,7 +369,7 @@ pub enum UserEvent {
     Pdf(u32, String),            // un PDF va s'ouvrir : on l'affiche dans le lecteur de Lynxi
     Tor(u8, String),             // connexion à Tor : (avancement en %, erreur éventuelle)
     WinCmd(u32, String),         // commande venant d'une vue d'une fenêtre précise : (fenêtre, commande)
-    Open(Vec<String>, bool),     // une autre copie de Lynxi transmet des adresses (et « nouvelle fenêtre ? »)
+    Open(Vec<String>, instance::Launch), // une autre copie de Lynxi transmet des adresses (et ce qu'elle demande)
     Update(Result<Option<update::Update>, String>, bool), // résultat de la recherche de mise à jour (demandée à la main ?)
     UpdateReady(Result<std::path::PathBuf, String>),      // installateur de la mise à jour téléchargé et vérifié
     #[allow(dead_code)]
@@ -852,6 +852,13 @@ struct App {
     next_key: u32,
     /// Fenêtres à créer après l'événement en cours.
     win_reqs: Vec<WinReq>,
+    /// Fenêtre d'un seul onglet déplacée par son onglet : (fenêtre, onglet, début). Lâchée sur la
+    /// barre d'onglets d'une autre fenêtre, son onglet y est rattaché.
+    merge_drag: Option<(u32, u32, Instant)>,
+    /// Fenêtre dont la barre d'onglets est en surbrillance (un onglet peut y être lâché).
+    drop_hint: Option<u32>,
+    /// Fenêtre à mettre au premier plan après l'événement en cours.
+    focus_key: Option<u32>,
     /// « Quitter » : ferme toutes les fenêtres (et pas seulement la courante).
     quit_all: bool,
     tabs: Vec<Tab>,
@@ -1411,9 +1418,10 @@ fn main() -> wry::Result<()> {
     profiles::init_from_args();
     adblock::warm_up();
     let startup_urls = instance::startup_urls();
+    let launch = instance::startup_launch();
     // Ce profil est déjà ouvert : on lui passe les liens (ou une nouvelle fenêtre) et on s'arrête là.
     if !profiles::lock(&data_dir()) {
-        if instance::send_to_running(&data_dir(), &startup_urls) {
+        if instance::send_to_running(&data_dir(), &startup_urls, launch) {
             return Ok(());
         }
         #[cfg(windows)]
@@ -1494,6 +1502,9 @@ fn main() -> wry::Result<()> {
         others: Vec::new(),
         next_key: 2,
         win_reqs: Vec::new(),
+        merge_drag: None,
+        drop_hint: None,
+        focus_key: None,
         quit_all: false,
         tabs: Vec::new(),
         toolbar,
@@ -1597,6 +1608,13 @@ fn main() -> wry::Result<()> {
             let _ = p.send_event(UserEvent::Action("sync:0".into()));
         });
     }
+    // Fenêtre privée demandée (clic droit sur l'icône de la barre des tâches) : les liens y vont.
+    let (startup_urls, private_urls) = if launch == instance::Launch::Private {
+        (Vec::new(), Some(startup_urls))
+    } else {
+        (startup_urls, None)
+    };
+    let restored = !welcome && !session.tabs.is_empty();
     if welcome {
         app.open_tab(Some(internal_url("welcome")), false, None);
     } else if session.tabs.is_empty() {
@@ -1658,10 +1676,21 @@ fn main() -> wry::Result<()> {
             let _ = p.send_event(UserEvent::WinCmd(1, "defaultask".into()));
         });
     }
+    // « Nouvel onglet » depuis la barre des tâches alors que Lynxi était fermé : la session revient,
+    // avec un onglet vide en plus.
+    if launch == instance::Launch::Tab && restored && startup_urls.is_empty() {
+        app.open_tab(None, false, None);
+    }
     // Liens reçus au lancement (Lynxi navigateur par défaut, fichier ouvert avec Lynxi…).
     for u in startup_urls {
         app.open_tab(Some(u), false, None);
     }
+    if let Some(urls) = private_urls {
+        app.win_reqs.push(WinReq::Urls(urls, true));
+    }
+    // Clic droit sur l'icône de Lynxi dans la barre des tâches : nouvel onglet, fenêtre, fenêtre privée.
+    #[cfg(windows)]
+    win::set_jump_list(&app.lang);
 
     event_loop.run(move |event, target, control_flow| {
         if Instant::now() >= app.next_tick {
@@ -1701,6 +1730,9 @@ fn main() -> wry::Result<()> {
         // Fenêtres demandées pendant l'événement (seule la boucle peut les créer).
         for req in std::mem::take(&mut app.win_reqs) {
             app.open_window(target, req);
+        }
+        if let Some(key) = app.focus_key.take() {
+            app.focus_window(key);
         }
         // Travail regroupé : état des barres d'outils, enregistrement de la session et de l'historique.
         let mut wake = app.next_tick;
@@ -3071,6 +3103,13 @@ impl App {
         if self.tabs.len() > 1 {
             items.push(json!({ "label": tr("Déplacer vers une nouvelle fenêtre"), "cmd": format!("movewindow:{id}") }));
         }
+        // Remettre l'onglet dans une autre fenêtre (par exemple celle d'où il a été sorti).
+        for w in self.others.iter().take(6) {
+            let Some(t) = w.tabs.iter().find(|t| t.id == w.active) else { continue };
+            let title = [&t.custom_title, &t.title].into_iter().find(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| "Lynxi".into());
+            let short: String = if title.chars().count() > 40 { title.chars().take(39).chain(std::iter::once('…')).collect() } else { title };
+            items.push(json!({ "label": i18n::tr(&self.lang, "Déplacer vers la fenêtre « {0} »", &[&short]), "cmd": format!("towindow:{id},{}", w.key) }));
+        }
         if !self.tab(id).map(|t| t.private).unwrap_or(true) {
             let (x, y) = (args.get(1).copied().unwrap_or("0"), args.get(2).copied().unwrap_or("0"));
             items.push(json!({ "label": tr("Rouvrir dans un conteneur"), "cmd": format!("reopenin:{id},{x},{y}") }));
@@ -4092,6 +4131,22 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 false
             }
             WindowEvent::CloseRequested => self.close_window(target),
+            // Fin du déplacement d'une fenêtre tirée par son seul onglet : lâchée sur la barre
+            // d'onglets d'une autre fenêtre, l'onglet la rejoint et la petite fenêtre se ferme.
+            WindowEvent::MouseInput { state: tao::event::ElementState::Released, button: tao::event::MouseButton::Left, .. }
+                if self.merge_drag.is_some() =>
+            {
+                let Some((key, id, since)) = self.merge_drag.take() else { return false };
+                let close = self.in_window(target, |a| {
+                    let dest = (a.key == key && since.elapsed() < Duration::from_secs(120)).then(|| a.drop_target(true)).flatten();
+                    a.set_drop_hint(None);
+                    match dest {
+                        Some(dest) => a.merge_into(id, dest),
+                        None => false,
+                    }
+                });
+                if close { self.close_window(target) } else { false }
+            }
             event => {
                 self.in_window(target, |a| match event {
                     WindowEvent::Resized(_) => {
@@ -4105,6 +4160,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     WindowEvent::Focused(false) => {
                         a.close_popup();
                         a.close_suggest();
+                    }
+                    // Fenêtre tirée par son seul onglet : la barre d'onglets visée s'allume.
+                    WindowEvent::Moved(_) if a.merge_drag.map(|(k, ..)| k) == Some(a.key) => {
+                        let target = a.drop_target(true);
+                        a.set_drop_hint(target);
                     }
                     // Bordures de la fenêtre : redimensionnement à la souris.
                     WindowEvent::CursorMoved { position, .. } => a.update_resize_cursor(position.x, position.y),
@@ -4176,16 +4236,23 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 Ok(target) => self.run_in(target, E::Toolbar(cmd)),
                 Err(()) => false, // fenêtre déjà fermée
             },
-            E::Open(urls, new_window) => {
+            E::Open(urls, launch) => {
+                use instance::Launch;
                 let w = &self.host.window;
                 w.set_visible(true);
                 w.set_minimized(false);
                 w.set_focus();
-                if new_window || urls.is_empty() {
-                    self.win_reqs.push(WinReq::Urls(urls, false));
-                } else {
-                    for u in urls {
-                        self.open_tab(Some(u), false, None);
+                match launch {
+                    Launch::Private => self.win_reqs.push(WinReq::Urls(urls, true)),
+                    Launch::Window => self.win_reqs.push(WinReq::Urls(urls, false)),
+                    // « Nouvel onglet » : dans la dernière fenêtre utilisée.
+                    Launch::Tab if urls.is_empty() => self.open_tab(None, false, None),
+                    // Icône recliquée (sans adresse) : nouvelle fenêtre, comme Chrome.
+                    Launch::Default if urls.is_empty() => self.win_reqs.push(WinReq::Urls(urls, false)),
+                    Launch::Tab | Launch::Default => {
+                        for u in urls {
+                            self.open_tab(Some(u), false, None);
+                        }
                     }
                 }
                 false
@@ -4208,6 +4275,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 self.for_all_windows(|w| {
                     w.handle(ev.clone());
                 });
+                // Menu de l'icône dans la barre des tâches : dans la nouvelle langue.
+                #[cfg(windows)]
+                if matches!(ev, E::Action(ref a) if a.split(':').next() == Some("language")) {
+                    win::set_jump_list(&self.lang);
+                }
                 false
             }
             ev => self.run_in(None, ev),
@@ -4233,6 +4305,98 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             self.sync();
         }
         Some(tab)
+    }
+
+    /// Fenêtre (autre que la courante) dont la barre d'onglets ou d'adresse est sous la souris :
+    /// un onglet lâché là y est rattaché.
+    /// `moving` : la fenêtre courante est celle qu'on déplace (elle ne cache donc rien).
+    /// (Windows seulement : ailleurs, le menu de l'onglet « Déplacer vers la fenêtre … » sert à ça.)
+    #[cfg(windows)]
+    fn drop_target(&self, moving: bool) -> Option<u32> {
+        use tao::platform::windows::WindowExtWindows;
+        let cursor = self.host.window.cursor_position().ok()?;
+        let skip = if moving { self.host.window.hwnd() } else { 0 };
+        self.others.iter().find_map(|w| {
+            let win = &w.host.window;
+            if !win.is_visible() || win.is_minimized() {
+                return None;
+            }
+            let pos = win.inner_position().ok()?;
+            let size = win.inner_size();
+            let band = (TABS_H + NAV_H) * win.scale_factor();
+            let (x, y) = (cursor.x - pos.x as f64, cursor.y - pos.y as f64);
+            let over = x >= 0.0 && x < size.width as f64 && y >= 0.0 && y < band;
+            // Pas une fenêtre cachée derrière une autre (la fenêtre qu'on déplace mise à part).
+            (over && win::visible_at(win.hwnd(), skip, cursor.x as i32, cursor.y as i32)).then_some(w.key)
+        })
+    }
+
+    #[cfg(not(windows))]
+    fn drop_target(&self, _moving: bool) -> Option<u32> {
+        None
+    }
+
+    /// Met en surbrillance la barre d'onglets de cette fenêtre (None : aucune).
+    fn set_drop_hint(&mut self, key: Option<u32>) {
+        if self.drop_hint == key {
+            return;
+        }
+        for (k, on) in [(self.drop_hint, false), (key, true)] {
+            let Some(k) = k else { continue };
+            let toolbar = if k == self.key { Some(&self.toolbar) } else { self.others.iter().find(|w| w.key == k).map(|w| &w.toolbar) };
+            if let Some(t) = toolbar {
+                let _ = t.evaluate_script(&format!("dropHint({on})"));
+            }
+        }
+        self.drop_hint = key;
+    }
+
+    /// Met l'onglet `id` de la fenêtre courante au bout de la fenêtre `dest`, qui passe au premier
+    /// plan. Renvoie true si la fenêtre courante n'a plus d'onglet (elle doit se fermer).
+    fn merge_into(&mut self, id: u32, dest: u32) -> bool {
+        self.set_drop_hint(None);
+        let Ok(Some(d)) = self.window_of_key(dest) else { return false };
+        let Some(i) = self.index_of(id) else { return false };
+        if self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
+            self.split = None;
+        }
+        self.hide_hover();
+        self.close_popup();
+        self.close_suggest();
+        let mut tab = self.tabs.remove(i);
+        tab.group = None;
+        let empty = self.tabs.is_empty();
+        if !empty {
+            if self.active == id {
+                let next = self.tabs[i.min(self.tabs.len() - 1)].id;
+                self.select(next);
+            } else {
+                self.layout();
+                self.sync();
+            }
+        }
+        self.in_window(Some(d), |a| {
+            if let Some(v) = &tab.view {
+                a.host.adopt(v);
+            }
+            let id = tab.id;
+            a.tabs.push(tab);
+            a.select(id);
+        });
+        self.focus_key = Some(dest);
+        self.save_session();
+        empty
+    }
+
+    /// Met une fenêtre au premier plan.
+    fn focus_window(&mut self, key: u32) {
+        let w = match self.window_of_key(key) {
+            Ok(None) => &self.host.window,
+            Ok(Some(i)) => &self.others[i].host.window,
+            Err(()) => return,
+        };
+        w.set_minimized(false);
+        w.set_focus();
     }
 
     /// Crée une fenêtre (nouvelle, avec un onglet détaché, ou restaurée).
@@ -5235,6 +5399,44 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 st.save_settings();
             }
             "newprivatewindow" => self.win_reqs.push(WinReq::Urls(Vec::new(), true)),
+            // Onglet lâché hors de la barre : sur la barre d'onglets d'une autre fenêtre, il y est
+            // rattaché ; ailleurs, il part dans une nouvelle fenêtre.
+            "dropout" => {
+                if let Ok(id) = arg.parse::<u32>() {
+                    match self.drop_target(false) {
+                        Some(dest) => return self.merge_into(id, dest),
+                        None => {
+                            self.set_drop_hint(None);
+                            if self.tabs.len() > 1 {
+                                self.win_reqs.push(WinReq::Move(id));
+                            }
+                        }
+                    }
+                }
+            }
+            // Menu de l'onglet : « Déplacer vers la fenêtre … ».
+            "towindow" => {
+                let mut it = arg.split(',').map(|x| x.parse::<u32>());
+                if let (Some(Ok(id)), Some(Ok(dest))) = (it.next(), it.next()) {
+                    if dest != self.key {
+                        return self.merge_into(id, dest);
+                    }
+                }
+            }
+            // Onglet tiré hors de la barre (1) ou revenu dessus (0) : surbrillance de la fenêtre visée.
+            "draghover" => {
+                let target = if arg == "1" { self.drop_target(false) } else { None };
+                self.set_drop_hint(target);
+            }
+            // Onglet d'une fenêtre qui n'a que lui : le tirer déplace la fenêtre ; lâchée sur la barre
+            // d'onglets d'une autre fenêtre, l'onglet y retourne (Windows prévient à la fin du déplacement).
+            "dragtab" => {
+                if let Ok(id) = arg.parse::<u32>() {
+                    self.merge_drag = (cfg!(windows) && !self.others.is_empty() && self.tabs.len() == 1 && self.index_of(id).is_some())
+                        .then(|| (self.key, id, Instant::now()));
+                }
+                let _ = self.host.window.drag_window();
+            }
             // Onglet glissé hors de la barre, ou « Déplacer vers une nouvelle fenêtre ».
             "movewindow" => {
                 if let Ok(id) = arg.parse::<u32>() {

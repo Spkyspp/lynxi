@@ -100,6 +100,9 @@
   #bar #ctrpill { width: auto; padding: 0 9px; gap: 6px; display: flex; align-items: center; border-radius: 12px; background: var(--c3); font-size: 12px; font-weight: 600; color: var(--fg); }
   #ctrpill i { width: 8px; height: 8px; border-radius: 50%; background: var(--ctr); }
   .tab.detaching { opacity: .25; outline: 2px dashed var(--acc); outline-offset: -2px; }
+  /* Un onglet d'une autre fenêtre peut être lâché ici : il rejoindra cette fenêtre. */
+  body.drophint #tabs-row::after { content: ""; position: absolute; inset: 3px 3px 0; border: 2px dashed var(--acc);
+                                   border-radius: 8px 8px 0 0; background: color-mix(in srgb, var(--acc) 12%, transparent); pointer-events: none; z-index: 4; }
   #newtab { width: 30px; height: 30px; margin-bottom: 1px; }
   /* Zone libre pour attraper la fenêtre : toujours au moins 56 px, même avec beaucoup d'onglets. */
   #spacer { flex: 1 0 56px; height: 100%; }
@@ -361,7 +364,7 @@ tabsEl.addEventListener("mousedown", (e) => {
   if (e.button === 1) { e.preventDefault(); lockWidths(t); send("close:" + t.dataset.id); return; }
   if (e.button !== 0 || e.target.closest(".cls") || e.target.closest(".aud")) return;
   send("select:" + t.dataset.id);
-  drag = { id: t.dataset.id, x: e.clientX, y: e.clientY, el: t, moved: false, out: false, shift: 0, grab: 0, lastX: e.clientX, raf: 0 };
+  drag = { id: t.dataset.id, x: e.clientX, y: e.clientY, el: t, moved: false, out: false, shift: 0, grab: 0, lastX: e.clientX, raf: 0, hoverAt: 0, hinted: false };
 });
 // ----- Aperçu des onglets au survol -----
 let hoverT = 0, hoverId = null, hoverShown = false;
@@ -465,16 +468,23 @@ addEventListener("mousemove", (e) => {
   if (!drag.moved) {
     if (Math.abs(e.clientX - drag.x) < 6 && Math.abs(e.clientY - drag.y) < 12 && e.clientY < innerHeight) return;
     // Un seul onglet : le tirer déplace la fenêtre.
-    if (liveTabs().filter(c => c.classList.contains("tab")).length < 2) { drag = null; send("drag"); return; }
+    // (Cette fenêtre vient d'un onglet détaché ? Lâchée sur la barre d'onglets d'une autre fenêtre, l'onglet y retourne.)
+    if (liveTabs().filter(c => c.classList.contains("tab")).length < 2) { const id = drag.id; drag = null; send("dragtab:" + id); return; }
     drag.moved = true;
     drag.el.getAnimations().forEach(a => a.cancel());
     drag.grab = drag.x - drag.el.getBoundingClientRect().left;
     drag.el.classList.add("dragging");
   }
   drag.lastX = e.clientX;
-  // Onglet tiré bien en dessous de la barre : il partira dans une nouvelle fenêtre au relâchement.
-  drag.out = (e.clientY > innerHeight + 40 || e.clientY < -40) && tabsEl.querySelectorAll(".tab:not(.gone)").length > 1;
+  // Onglet tiré bien au-dessus, en dessous ou à côté de la barre : au relâchement, il rejoindra la
+  // fenêtre dont la barre est sous la souris, ou partira dans une nouvelle fenêtre.
+  const away = e.clientY > innerHeight + 40 || e.clientY < -40 || e.clientX < -40 || e.clientX > innerWidth + 40;
+  drag.out = away && tabsEl.querySelectorAll(".tab:not(.gone)").length > 1;
   drag.el.classList.toggle("detaching", drag.out);
+  // Hors de la barre : la fenêtre sous la souris montre si l'onglet peut la rejoindre.
+  const now = Date.now();
+  if (drag.out && now - drag.hoverAt > 80) { drag.hoverAt = now; drag.hinted = true; send("draghover:1"); }
+  else if (!drag.out && drag.hinted) { drag.hinted = false; send("draghover:0"); }
   if (!drag.raf) dragStep();
 });
 function endDrag(drop) {
@@ -482,7 +492,8 @@ function endDrag(drop) {
   if (!d) return;
   cancelAnimationFrame(d.raf);
   if (d.moved) {
-    if (drop && d.out) send("movewindow:" + d.id);
+    if (d.hinted && !(drop && d.out)) send("draghover:0");
+    if (drop && d.out) send("dropout:" + d.id);
     else if (drop) send("move:" + d.id + "," + [...tabsEl.querySelectorAll(".tab:not(.gone)")].indexOf(d.el));
     // L'onglet se pose à sa place en douceur.
     const el = d.el;
@@ -602,6 +613,8 @@ function renderTabs(s) {
   edgeFade();
 }
 let tabCount = null;
+// Appelé par Lynxi : un onglet tiré depuis une autre fenêtre est au-dessus de cette barre.
+function dropHint(on) { document.body.classList.toggle("drophint", !!on); }
 function render(s) {
   // Sons de l'interface : ouverture et fermeture d'onglet.
   if (window.__rfSound && tabCount !== null && s.tabs.length !== tabCount) (s.tabs.length > tabCount ? window.__rfSound.open : window.__rfSound.close)();

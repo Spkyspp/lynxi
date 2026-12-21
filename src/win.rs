@@ -1149,6 +1149,112 @@ pub fn alert(text: &str) {
     }
 }
 
+/// Menu du clic droit sur l'icône de Lynxi dans la barre des tâches (section « Tâches »), comme
+/// Opera GX : Nouvel onglet, Nouvelle fenêtre, Nouvelle fenêtre privée. Chaque entrée relance
+/// lynxi.exe avec un argument (`--new-tab`…) ; la copie déjà ouverte fait le travail.
+/// Fait en arrière-plan : le Shell peut mettre un moment à répondre.
+pub fn set_jump_list(lang: &str) {
+    use crate::instance::Launch;
+    let items: Vec<(String, &'static str)> = [
+        ("Nouvel onglet", Launch::Tab),
+        ("Nouvelle fenêtre", Launch::Window),
+        ("Nouvelle fenêtre privée", Launch::Private),
+    ]
+    .into_iter()
+    .map(|(fr, l)| (crate::i18n::tr(lang, fr, &[]), l.arg()))
+    .collect();
+    // Profil autre que celui de base : les entrées ouvrent ce profil.
+    let profile = (crate::profiles::current() != crate::profiles::DEFAULT).then(|| format!(" --profile={}", crate::profiles::current()));
+    std::thread::spawn(move || {
+        static BUSY: Mutex<()> = Mutex::new(());
+        let _busy = BUSY.lock();
+        let Ok(exe) = std::env::current_exe() else { return };
+        unsafe {
+            use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let _ = (|| -> windows_core::Result<()> {
+                use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
+                use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+                use windows::Win32::System::Variant::VT_LPWSTR;
+                use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
+                use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+                use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink};
+                use windows_core::HSTRING;
+                let exe = HSTRING::from(exe.as_os_str());
+                let list: ICustomDestinationList = CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
+                let mut slots = 0u32;
+                let _removed: IObjectArray = list.BeginList(&mut slots)?;
+                let tasks: IObjectCollection = CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
+                for (title, arg) in &items {
+                    let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                    link.SetPath(&exe)?;
+                    link.SetArguments(&HSTRING::from(format!("{arg}{}", profile.as_deref().unwrap_or(""))))?;
+                    link.SetIconLocation(&exe, 0)?;
+                    link.SetDescription(&HSTRING::from(title.as_str()))?;
+                    // Le texte affiché dans le menu est le titre du raccourci.
+                    let mut text: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                    let mut value = PROPVARIANT::default();
+                    (*value.Anonymous.Anonymous).vt = VT_LPWSTR;
+                    (*value.Anonymous.Anonymous).Anonymous.pwszVal = PWSTR(text.as_mut_ptr());
+                    let store: IPropertyStore = link.cast()?;
+                    // `text` reste à nous : le Shell en garde une copie, on ne libère pas `value`.
+                    store.SetValue(&PKEY_Title, &value)?;
+                    store.Commit()?;
+                    tasks.AddObject(&link)?;
+                }
+                let tasks: IObjectArray = tasks.cast()?;
+                list.AddUserTasks(&tasks)?;
+                list.CommitList()
+            })();
+            if init {
+                CoUninitialize();
+            }
+        }
+    });
+}
+
+/// La fenêtre `hwnd` se voit-elle au point (x, y) de l'écran, sans autre fenêtre par-dessus ?
+/// `skip` : la fenêtre qu'on est en train de déplacer (elle passe forcément au-dessus).
+/// Évite de rattacher un onglet à une fenêtre cachée derrière une autre.
+pub fn visible_at(hwnd: isize, skip: isize, x: i32, y: i32) -> bool {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_HWNDPREV, WS_EX_TRANSPARENT};
+    // Fenêtre affichée (pas réduite, pas sur un autre bureau virtuel, pas « traversable » par la
+    // souris comme certains calques d'écran) qui contient le point.
+    let covers = |h: HWND| unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        if DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4).is_ok() && cloaked != 0 {
+            return false;
+        }
+        // Cadre visible (sans les bordures invisibles de redimensionnement de Windows 10/11).
+        let mut r = RECT::default();
+        let ok = DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut _, std::mem::size_of::<RECT>() as u32).is_ok()
+            || GetWindowRect(h, &mut r).is_ok();
+        ok && x >= r.left && x < r.right && y >= r.top && y < r.bottom
+    };
+    let target = HWND(hwnd as _);
+    if !covers(target) {
+        return false;
+    }
+    // Fenêtres au-dessus d'elle, de la plus proche à la plus haute.
+    let mut above = unsafe { GetWindow(target, GW_HWNDPREV) };
+    for _ in 0..4000 {
+        let Ok(h) = above else { break };
+        if h.is_invalid() {
+            break;
+        }
+        if h.0 as isize != skip && covers(h) {
+            return false;
+        }
+        above = unsafe { GetWindow(h, GW_HWNDPREV) };
+    }
+    true
+}
+
 /// Autorise la copie déjà ouverte de Lynxi à passer au premier plan (elle reçoit nos liens).
 pub fn allow_foreground() {
     use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};

@@ -6289,6 +6289,30 @@
       "hi": "नई विंडो",
       "ar": "نافذة جديدة"
     },
+    "Nouvelle fenêtre privée": {
+      "en": "New private window",
+      "es": "Nueva ventana privada",
+      "de": "Neues privates Fenster",
+      "it": "Nuova finestra privata",
+      "pt": "Nova janela privada",
+      "ru": "Новое приватное окно",
+      "zh": "新建隐私窗口",
+      "ja": "新しいプライベート ウィンドウ",
+      "hi": "नई निजी विंडो",
+      "ar": "نافذة خاصة جديدة"
+    },
+    "Déplacer vers la fenêtre « {0} »": {
+      "en": "Move to window “{0}”",
+      "es": "Mover a la ventana «{0}»",
+      "de": "In Fenster „{0}“ verschieben",
+      "it": "Sposta nella finestra «{0}»",
+      "pt": "Mover para a janela «{0}»",
+      "ru": "Переместить в окно «{0}»",
+      "zh": "移至窗口“{0}”",
+      "ja": "ウィンドウ「{0}」に移動",
+      "hi": "विंडो “{0}” में ले जाएँ",
+      "ar": "نقل إلى النافذة «{0}»"
+    },
     "Déplacer vers une nouvelle fenêtre": {
       "en": "Move to new window",
       "es": "Mover a una ventana nueva",

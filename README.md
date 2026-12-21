@@ -75,7 +75,8 @@ Click a category to expand it.
 
 - **Chrome-style title bar**: tabs live in the window's title bar, with your own minimize / maximize / close buttons
 - **Tabs**: drag to reorder, middle-click to close, `Ctrl+Shift+T` to reopen, session restore with lazy loading
-- **Multiple windows** (`Ctrl+N`): drag a tab out of the tab strip to move it into its own window; all windows are restored next time
+- **Multiple windows** (`Ctrl+N`): drag a tab out of the tab strip to move it into its own window, and drag it back onto another window's tab strip to put it back; all windows are restored next time
+- **Taskbar menu**: right-click Lynxi in the taskbar for *New tab*, *New window* and *New private window*
 - **Default browser**: Lynxi registers itself with Windows (Settings → Apps → Default apps) and opens links from your other apps; a second launch hands its links to the running Lynxi instead of opening a copy
 - **Command palette** (`F2`): find any command or tab (open, on your other PC, or tidied away) by typing
 - **Tab search** (`⌄` button or `Ctrl+Shift+A`), **rename a tab**, **tidy old tabs** automatically (option), **pinned tabs**, **colored tab groups** (rename, recolor, collapse)
