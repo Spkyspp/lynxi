@@ -269,20 +269,15 @@ fn setup_context_menu(
                 let Some(args) = args else { return Ok(()) };
                 let lang = crate::i18n::resolve(&store.lock().unwrap().settings.language);
                 let target = args.ContextMenuTarget()?;
+                // Lien trouvé par la page : utilisé une seule fois (un clic dans un cadre n'en envoie pas).
+                let found = CONTEXT_LINK.with(|l| l.borrow_mut().take()).filter(|l| l.0 == tab).map(|l| l.1).unwrap_or_default();
                 let mut has_link = BOOL::default();
-                target.HasLinkUri(&mut has_link)?;
-                if has_link.as_bool() {
-                    return add_link_items(&env, &args, &pwstr(|p| target.LinkUri(p)), &lang, tab, &proxy);
-                }
-                let mut main_frame = BOOL::default();
-                target.IsRequestedForMainFrame(&mut main_frame)?;
-                if !main_frame.as_bool() {
-                    return Ok(());
-                }
-                let url = CONTEXT_LINK.with(|l| l.borrow().clone()).filter(|l| l.0 == tab).map(|l| l.1).unwrap_or_default();
-                let res = add_link_items(&env, &args, &url, &lang, tab, &proxy);
+                let _ = target.HasLinkUri(&mut has_link);
+                let link = if has_link.as_bool() { pwstr(|p| target.LinkUri(p)) } else { String::new() };
+                let url = if link.is_empty() { &found } else { &link };
+                let res = add_link_items(&env, &args, url, &lang, tab, &proxy);
                 if cfg!(debug_assertions) {
-                    eprintln!("menu contextuel sans lien, trouvé par la page : « {url} », {res:?}");
+                    eprintln!("menu contextuel : lien « {link} » ({}), trouvé par la page « {found} », {res:?}", has_link.as_bool());
                 }
                 Ok(())
             })),

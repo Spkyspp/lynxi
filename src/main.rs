@@ -182,14 +182,13 @@ const KEYS_JS: &str = r#"(() => {
   // par-dessus une miniature (aperçu de YouTube…) cache son lien à WebView2 : on le cherche dessous.
   // Envoyé dès que le bouton est enfoncé : le menu ne s'ouvre qu'au relâchement.
   const ctxLink = (e) => {
-    if (!e.isTrusted || (e.type === "mousedown" && e.button !== 2)) return;
+    if (!e.isTrusted || e.button !== 2) return;
     const under = document.elementsFromPoint(e.clientX, e.clientY);
     const link = (n) => n && n.closest && n.closest("a[href]");
     const a = e.composedPath().map(link).find(Boolean) || (under.some((n) => n.tagName === "VIDEO") && under.map(link).find(Boolean));
     send("ctxlink:" + ((a && typeof a.href === "string" && a.href) || ""));
   };
   addEventListener("mousedown", ctxLink, true);
-  addEventListener("contextmenu", ctxLink, true);
   // Écran partagé : signale quel côté a été cliqué.
   addEventListener("pointerdown", () => send("focused"), true);
   // Icône du site, pour l'onglet.
