@@ -15,7 +15,8 @@
   <a href="https://github.com/Spkyspp/lynxi/releases/latest"><b>Download</b></a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
-  <a href="#what-lynxi-connects-to">Privacy&nbsp;details</a> ·
+  <a href="PRIVACY.md">Privacy&nbsp;policy</a> ·
+  <a href="#code-signing-policy">Code&nbsp;signing&nbsp;policy</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
   <a href="#building">Build&nbsp;it&nbsp;yourself</a> ·
   <a href="https://github.com/Spkyspp/lynxi/issues"><b>Report&nbsp;a&nbsp;bug</b></a>
@@ -61,12 +62,22 @@ Free, open source, no ads, no account, no telemetry.
 ## Download
 
 1. Download **Lynxi-Setup.exe** from the **[latest release](https://github.com/Spkyspp/lynxi/releases/latest)**.
-2. Run it. Windows will probably show **"Windows protected your PC"**: click **More info**, then **Run anyway**. This warning appears because the installer isn't signed with a paid code-signing certificate — Lynxi is open source, and every installer is built publicly by [GitHub Actions](https://github.com/Spkyspp/lynxi/actions) from this repository.
+2. Run it. Windows will probably show **"Windows protected your PC"**: click **More info**, then **Run anyway**. This warning appears because the installer doesn't have a code-signing certificate yet (see the [code signing policy](#code-signing-policy)). Lynxi is open source, and every installer is built publicly by [GitHub Actions](https://github.com/Spkyspp/lynxi/actions) from this repository.
 3. That's it. Lynxi updates itself: once a day it checks for a new version and asks before installing it (you can turn this off in Settings → About). Every update is signed with the maintainer's offline Ed25519 key, and Lynxi refuses any installer whose signature doesn't match.
 
 **Requirements**: Windows 10 or 11 (64-bit) with Microsoft Edge WebView2, which is already installed on almost every PC (the installer offers to install it otherwise).
 
 To make Lynxi your default browser: Settings → *Make default*, or Windows Settings → Apps → Default apps → Lynxi.
+
+### Code signing policy
+
+Lynxi is applying to the SignPath Foundation program for open source projects. Current releases are **not signed with its certificate yet**. Once the project is accepted, releases will be signed under these terms:
+
+> Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Authors, reviewers and approvers**: [Spkyspp](https://github.com/Spkyspp)
+- **Privacy policy**: [PRIVACY.md](PRIVACY.md)
+- **Full policy**: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)
 
 ## Features
 
@@ -170,19 +181,22 @@ Click a category to expand it.
 
 ## What Lynxi connects to
 
-Lynxi has **no telemetry, no analytics and no account**. Besides the sites you visit, it only connects to:
+Lynxi has **no telemetry, no analytics and no account**. Besides the sites you visit, it only connects to the services below. The [privacy policy](PRIVACY.md) has the details and how to turn each one off.
 
 | When | To | What is sent |
 |---|---|---|
-| You type in the address bar (*search suggestions*, can be turned off) | your search engine (Google by default, or Bing, DuckDuckGo, Qwant) | what you type |
+| You type a search in the address bar, except in private tabs (*search suggestions*, can be turned off) | your search engine (Google by default, or Bing, DuckDuckGo, Qwant) | what you type |
 | You visit a site | your secure DNS provider (Quad9 by default, or Cloudflare, Mullvad, AdGuard) | the site's domain name, encrypted |
 | Once a day (*filter lists*, while the blocker is on) | `raw.githubusercontent.com` (EasyList, uBlock Origin and AdGuard lists on GitHub) | nothing but the request |
+| About every 8 hours (*block dangerous sites*, can be turned off) | `raw.githubusercontent.com` (HaGeZi's and uBlock Origin's lists on GitHub) | nothing but the request; sites are compared on your PC |
 | Once a day (*automatic updates*, can be turned off) | `api.github.com` (this repository's releases) | nothing but the request |
 | You click *Check* in Passwords | `api.pwnedpasswords.com` (Have I Been Pwned) | the first 5 characters of each password's SHA-1 hash — never the password |
 | You ask to translate a page | Google Translate | the page's address |
 | You first use *Download video* (after you agree), then at most once a day | `github.com` (official releases of yt-dlp, FFmpeg and Deno) | nothing but the request; every program is checked against a signature or a pinned checksum before it runs |
 | You install an extension | the Chrome Web Store (`clients2.google.com`) | the extension's ID |
 | You open a *tab in another country* | the Tor network | your traffic, through Tor |
+| You turn on *SmartScreen* (off by default) | Microsoft | information about the sites and files you open |
+| You choose to report a problem | `github.com` | the report shown to you first |
 
 The Microsoft Edge WebView2 engine itself may send diagnostic data to Microsoft depending on your Windows privacy settings (Settings → Privacy & security → Diagnostics & feedback).
 
