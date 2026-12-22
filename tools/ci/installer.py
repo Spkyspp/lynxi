@@ -64,18 +64,20 @@ def children(h):
     return out
 
 
-def until(f, seconds=20):
+def until(f, seconds=20, main=None):
     end = time.time() + seconds
     while time.time() < end:
         r = f()
         if r:
             return r
         time.sleep(0.1)
-    raise SystemExit(f"timeout: {f.__name__ if hasattr(f, '__name__') else f}")
+    if main:
+        shot(main, "stuck")
+    raise SystemExit("timeout, see the last lines and the image « stuck »")
 
 
 def press(h):
-    u.PostMessageW(u.GetDlgItem(h, 1), 0x00F5, 0, 0)  # BM_CLICK sur Suivant / OK
+    u.PostMessageW(h, 0x0111, 1, u.GetDlgItem(h, 1))  # WM_COMMAND : clic sur Suivant / OK
 
 
 def shot(h, name):
@@ -107,6 +109,7 @@ def start(lang):
     press(d)
     main = until(lambda: next((h for h in dialogs(p.pid) if u.GetDlgItem(h, 1) and h != d), None))
     time.sleep(0.5)
+    shot(main, f"welcome-{LANGS.index(lang):02}")
     press(main)  # Bienvenue
     until(lambda: any(cls(c).startswith("RichEdit") for c in children(main)))
     return p, main
@@ -123,15 +126,18 @@ def install(lang, tick, name):
         for x in b:
             assert u.SendMessageW(x, 0x00F0, 0, None) == 1, "box not ticked at first"
             if not tick:
-                u.PostMessageW(x, 0x00F5, 0, 0)
+                u.SendMessageW(x, 0x00F5, 0, None)  # BM_CLICK
+            assert u.SendMessageW(x, 0x00F0, 0, None) == int(tick), "box did not change"
         time.sleep(0.5)
         shot(main, name)
         press(main)
         time.sleep(0.8)
-    press(main)  # Composants
+    shot(main, name + "-components")
+    press(main)
     time.sleep(0.8)
-    press(main)  # Dossier → Installer
-    until(lambda: (APP / "Desinstaller.exe").exists(), 60)
+    shot(main, name + "-folder")
+    press(main)  # Installer
+    until(lambda: (APP / "Desinstaller.exe").exists(), 60, main)
     time.sleep(3)
     p.kill()  # dernière page : fermée sans lancer Lynxi
     return bool(b)

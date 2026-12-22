@@ -1,4 +1,5 @@
-; Installateur Lynxi (NSIS)
+﻿; Installateur Lynxi (NSIS)
+; Garder ce fichier en UTF-8 avec BOM : sans elle, makensis sous Windows abîme les accents et les autres alphabets.
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
