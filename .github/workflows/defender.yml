@@ -1,0 +1,33 @@
+name: Defender
+
+# À la main (onglet Actions) : fait analyser Lynxi par Windows Defender, avec ses définitions du jour, pour savoir
+# si une version est signalée et sous quel nom, avant que les utilisateurs ne le découvrent.
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Versions à analyser, brouillons compris (séparées par des espaces)"
+        type: string
+        required: true
+
+permissions:
+  contents: write # lire les brouillons de version
+
+jobs:
+  scan:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          foreach ($t in $env:TAGS.Split(" ", [StringSplitOptions]::RemoveEmptyEntries)) {
+            gh release download $t -R $env:GITHUB_REPOSITORY -p Lynxi-Setup.exe -D "scan\$t"
+            7z x -y "-oscan\$t\files" "scan\$t\Lynxi-Setup.exe" | Out-Null
+          }
+      - name: Scan with Windows Defender
+        shell: pwsh
+        run: tools/ci/defender.ps1 scan
