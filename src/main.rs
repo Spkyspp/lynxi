@@ -419,6 +419,8 @@ pub enum UserEvent {
     #[cfg_attr(not(windows), allow(dead_code))]
     ClipboardTrap(String),       // commande piégée retirée du presse-papiers
     #[cfg_attr(not(windows), allow(dead_code))]
+    PopupClosed(u32),            // petite fenêtre fermée : (onglet qui l'avait ouverte)
+    #[cfg_attr(not(windows), allow(dead_code))]
     AppLink(String),             // lien vers un programme dangereux refusé (adresse)
     Clean(u32, String),          // lien propre : (onglet, adresse sans pistage à ouvrir à la place)
     Cosmetic(u32, String),       // une page demande les règles esthétiques du bloqueur (JSON)
@@ -4575,7 +4577,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let tab = match &ev {
             E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
             | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
-            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _)
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id)
             | E::Cosmetic(id, _) | E::Picked(id, _) | E::Media(id, _) => Some(*id),
             _ => None,
         };
@@ -5613,6 +5615,17 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     (self.tr("La remettre (je sais ce que c'est)", &[]), "cliprestore".to_string(), false),
                 ];
                 self.show_info(text, buttons, None);
+            }
+            UserEvent::PopupClosed(id) => {
+                let view = if id >= PANEL_BASE { self.panel_views.get(&(id - PANEL_BASE)) } else { self.tab(id).and_then(|t| t.view.as_ref()) };
+                if let Some(v) = view {
+                    #[cfg(windows)]
+                    win::watch_again(v);
+                    // Le clavier revient à la page : sinon, même Ctrl+L ne ferait rien avant un clic.
+                    if id >= PANEL_BASE || id == self.active {
+                        let _ = v.focus();
+                    }
+                }
             }
             UserEvent::AppLink(url) => {
                 let scheme = url.split(':').next().unwrap_or("").chars().take(40).collect::<String>();

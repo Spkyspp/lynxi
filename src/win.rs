@@ -797,7 +797,7 @@ thread_local! {
     /// Texte que l'utilisateur a choisi de remettre : plus jamais retiré.
     static CLIP_OK: RefCell<String> = const { RefCell::new(String::new()) };
     /// Petites fenêtres ouvertes par des sites (connexion Google…), par poignée de fenêtre.
-    static POPUPS: RefCell<HashMap<isize, wry::WebView>> = RefCell::new(HashMap::new());
+    static POPUPS: RefCell<HashMap<isize, SmallWindow>> = RefCell::new(HashMap::new());
 }
 
 /// Surveille ce que les sites mettent dans le presse-papiers : une commande piégée (« colle ça dans Exécuter pour
@@ -889,6 +889,14 @@ fn clipboard_changed() {
 
 // ----- Petites fenêtres -----
 
+struct SmallWindow {
+    /// Gardée ouverte tant que la fenêtre existe.
+    _view: wry::WebView,
+    /// Onglet qui l'a ouverte.
+    opener: u32,
+    proxy: EventLoopProxy<UserEvent>,
+}
+
 /// Fenêtre simple de Windows : les petites fenêtres des sites et l'écoute du presse-papiers.
 unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32), parent: Option<windows::Win32::Foundation::HWND>) -> Option<windows::Win32::Foundation::HWND> {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -913,9 +921,13 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
             }
             WM_CLOSE => {
                 // La vue d'abord (hors de l'emprunt : sa fermeture envoie des messages à la fenêtre).
-                let view = POPUPS.with(|p| p.borrow_mut().remove(&(h.0 as isize)));
-                drop(view);
+                let popup = POPUPS.with(|p| p.borrow_mut().remove(&(h.0 as isize)));
+                let from = popup.as_ref().map(|p| (p.opener, p.proxy.clone()));
+                drop(popup);
                 let _ = DestroyWindow(h);
+                if let Some((opener, proxy)) = from {
+                    let _ = proxy.send_event(UserEvent::PopupClosed(opener));
+                }
                 return LRESULT(0);
             }
             _ => {}
@@ -1019,8 +1031,8 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
         let _ = setup_permissions(&view, id, private, tor, proxy.clone(), store.clone());
         let _ = setup_adblock(&view, id, proxy.clone(), store.clone());
         let _ = setup_app_links(&wv, proxy.clone());
-        let _ = setup_downloads(&wv, id, private, tor, proxy, store);
-        POPUPS.with(|p| p.borrow_mut().insert(hwnd.0 as isize, view));
+        let _ = setup_downloads(&wv, id, private, tor, proxy.clone(), store);
+        POPUPS.with(|p| p.borrow_mut().insert(hwnd.0 as isize, SmallWindow { _view: view, opener, proxy }));
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         Some(wv)
@@ -1110,8 +1122,51 @@ pub fn clear_saved(view: &wry::WebView, passwords: bool, autofill: bool) {
     }
 }
 
+/// Demande à WebView2 de montrer à Lynxi les requêtes de cette vue (sauf vidéos et polices, pour ne pas ralentir la
+/// lecture).
+unsafe fn watch_requests(wv: &ICoreWebView2) -> windows_core::Result<()> {
+    for ctx in [
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
+    ] {
+        // L'ancien appel ne voit pas les requêtes des cadres d'autres sites (lecteurs intégrés, pubs) :
+        // celui-ci les couvre. WebView2 trop ancien pour lui : l'ancien appel, comme avant.
+        let all_frames = wv.cast::<ICoreWebView2_22>().and_then(|w| {
+            // Retiré puis remis : remis seul, un filtre que WebView2 croit déjà en place ne changerait rien.
+            let _ = w.RemoveWebResourceRequestedFilterWithRequestSourceKinds(w!("*"), ctx, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT);
+            w.AddWebResourceRequestedFilterWithRequestSourceKinds(w!("*"), ctx, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT)
+        });
+        if all_frames.is_err() {
+            wv.AddWebResourceRequestedFilter(w!("*"), ctx)?;
+        }
+    }
+    Ok(())
+}
+
+/// Quand une petite fenêtre se ferme, WebView2 cesse de montrer à Lynxi les requêtes de l'onglet qui l'a ouverte :
+/// plus de bloqueur, plus de sites dangereux arrêtés, plus de pages internes. On le lui redemande.
+pub fn watch_again(view: &wry::WebView) {
+    let wv = view.webview();
+    unsafe {
+        // Celui des pages internes (posé par wry à la création de la vue).
+        if let Ok(w) = wv.cast::<ICoreWebView2_22>() {
+            let (all, kinds) = (COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL);
+            let _ = w.RemoveWebResourceRequestedFilterWithRequestSourceKinds(w!("http://lynxi.*"), all, kinds);
+            let _ = w.AddWebResourceRequestedFilterWithRequestSourceKinds(w!("http://lynxi.*"), all, kinds);
+        }
+        let _ = watch_requests(&wv);
+    }
+}
+
 /// Bloqueur : intercepte les requêtes (scripts, images, iframes…) vers les domaines de pub.
-/// Les vidéos et les polices ne passent pas par le filtre, pour ne pas ralentir la lecture.
 fn setup_adblock(
     view: &wry::WebView,
     tab: u32,
@@ -1124,27 +1179,7 @@ fn setup_adblock(
     let main_nav = Rc::new(RefCell::new(String::new()));
     let gpc = store.lock().unwrap().settings.gpc;
     unsafe {
-        for ctx in [
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
-            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
-        ] {
-            // L'ancien appel ne voit pas les requêtes des cadres d'autres sites (lecteurs intégrés, pubs) :
-            // celui-ci les couvre. WebView2 trop ancien pour lui : l'ancien appel, comme avant.
-            let all_frames = wv.cast::<ICoreWebView2_22>().and_then(|w| {
-                w.AddWebResourceRequestedFilterWithRequestSourceKinds(w!("*"), ctx, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT)
-            });
-            if all_frames.is_err() {
-                wv.AddWebResourceRequestedFilter(w!("*"), ctx)?;
-            }
-        }
+        watch_requests(&wv)?;
 
         // Nouvelle page : on remet le compteur à zéro et on retient son adresse
         // (une page que l'utilisateur ouvre lui-même n'est jamais bloquée).

@@ -41,7 +41,10 @@ foreach ($f in Get-ChildItem $dir -Recurse -File -Filter Lynxi-Setup.exe) {
   $to = Join-Path $env:TEMP ("lynxi-" + [guid]::NewGuid().ToString("N"))
   try {
     # Sans « -Wait » : l'installateur lance Lynxi à la fin, et « -Wait » attendrait aussi que Lynxi se ferme.
-    $s = Start-Process $f.FullName -ArgumentList "/S", "/D=$to" -PassThru -ErrorAction Stop
+    # Sans l'explorateur (UseShellExecute) : la question « Voulez-vous ouvrir ce fichier ? » attendrait un clic.
+    $i = [Diagnostics.ProcessStartInfo]::new($f.FullName, "/S /D=$to")
+    $i.UseShellExecute = $false
+    $s = [Diagnostics.Process]::Start($i)
     if (-not $s.WaitForExit(180000)) { $bad++; Write-Host "install: still running after 3 minutes" }
     Start-Sleep 40
     Write-Host "install $($f.FullName.Substring($dir.Length)): $(if (Test-Path "$to\lynxi.exe") { "ok" } else { $bad++; "lynxi.exe is missing" }), Lynxi $(if (Get-Process lynxi -ErrorAction SilentlyContinue) { "running" } else { "not running" })"
