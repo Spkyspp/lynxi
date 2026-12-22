@@ -2212,7 +2212,30 @@ impl App {
         id
     }
 
+    /// Adresse à charger vraiment. Une page demandée par Lynxi lui-même (adresse tapée, nouvel onglet, session) peut
+    /// partir vers le site avant que `with_navigation_handler` ne l'arrête : le tri se fait donc aussi avant.
+    fn vet(&mut self, id: u32, url: String) -> String {
+        if threats::blocked_url(&url) {
+            self.store.lock().unwrap().record_threat();
+            return format!("{}?u={}", internal_url("danger"), pages::percent_encode(&url));
+        }
+        let Some(rest) = url.strip_prefix("http://").filter(|_| !is_local_host(&url)) else { return url };
+        {
+            let mut s = self.store.lock().unwrap();
+            if !s.settings.https_only || s.http_ok.contains(&adblock::host_of(&url)) {
+                return url;
+            }
+            s.record_upgrade();
+        }
+        let https = format!("https://{rest}");
+        if let Some(t) = self.tab_mut(id) {
+            t.upgraded = Some(url);
+        }
+        https
+    }
+
     fn create_view(&mut self, id: u32, target: String, private: bool) -> Option<WebView> {
+        let target = self.vet(id, target);
         let bounds = self.content_rect();
         // Onglet « autre pays » : contexte séparé qui passe par Tor.
         let country = self.tab(id).and_then(|t| t.country.clone());
@@ -3251,10 +3274,11 @@ impl App {
     fn open_target(&mut self, target: &str) {
         self.close_suggest();
         let _ = self.toolbar.evaluate_script("doneEditing()");
+        let target = self.vet(self.active, target.to_string());
         if let Some(t) = self.current() {
             adblock::expect_navigation(t.id);
             if let Some(v) = &t.view {
-                let _ = v.load_url(target);
+                let _ = v.load_url(&target);
                 let _ = v.focus();
             }
         }
@@ -5007,6 +5031,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         if target.is_empty() {
             return;
         }
+        let target = self.vet(self.active, target);
         if let Some(t) = self.current() {
             adblock::expect_navigation(t.id);
             if let Some(v) = &t.view { let _ = v.load_url(&target); }
@@ -6738,8 +6763,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 let Some(t) = self.current() else { return };
                 let same_mode = if dl.tor { t.country.is_some() } else { !dl.private || t.private };
                 if same_mode {
+                    let url = self.vet(self.active, dl.url.clone());
+                    let Some(t) = self.current() else { return };
                     adblock::expect_navigation(t.id);
-                    if let Some(v) = &t.view { let _ = v.load_url(&dl.url); }
+                    if let Some(v) = &t.view { let _ = v.load_url(&url); }
                 } else if dl.private && !dl.tor {
                     self.open_tab(Some(dl.url.clone()), true, Some(self.active));
                 } else {

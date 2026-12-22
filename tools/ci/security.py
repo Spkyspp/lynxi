@@ -50,6 +50,12 @@ class H(http.server.BaseHTTPRequestHandler):
             print(f"  bad site contacted {time.time() - began:.1f}s after start", dict(self.headers), flush=True)
         path, extra = self.path.split("?")[0], {}
         kind, body = "text/html; charset=utf-8", b"ok"
+        if path == "/vers-piege":
+            self.send_response(302)
+            self.send_header("Location", f"http://{BAD}:{PORT}/redirection")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path in ("/photo.jpg", "/virus-setup.exe"):
             kind, body = "application/octet-stream", bytes(pe)
             extra = {"Content-Disposition": f'attachment; filename="{path[1:]}"'}
@@ -132,6 +138,14 @@ def click(main):
     u.mouse_event(4, 0, 0, 0, 0)
 
 
+def press(*keys):
+    for key in keys:
+        u.keybd_event(key, 0, 0, 0)
+    for key in reversed(keys):
+        u.keybd_event(key, 0, 2, 0)
+    time.sleep(0.03)
+
+
 def start(url):
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     time.sleep(1.5)
@@ -160,6 +174,12 @@ wait(windows, 40)
 time.sleep(12)
 shot("site-dangereux", True)
 check("dangerous site is not opened", not from_bad(), str(from_bad()))
+
+start(f"http://127.0.0.1:{PORT}/vers-piege")
+wait(lambda: hits, 40)
+time.sleep(5)
+check("redirection to a dangerous site is stopped", bool(hits) and not from_bad(), str(from_bad()))
+shot("redirection", True)
 
 start(f"http://127.0.0.1:{PORT}/")
 check("normal page opens", bool(wait(lambda: said("ready"), 40)))
@@ -205,8 +225,7 @@ check("small window to a dangerous site is not opened", said("step6") and not fr
 shot("fenetre-dangereuse", True)
 # La page d'avertissement s'est ouverte dans un onglet : retour à la page d'essai (Ctrl+W ferme cet onglet).
 u.SetForegroundWindow(main[0])
-for key, up in ((0x11, 0), (0x57, 0), (0x57, 2), (0x11, 2)):
-    u.keybd_event(key, 0, up, 0)
+press(0x11, 0x57)
 time.sleep(2)
 click(main)
 time.sleep(4)
@@ -216,6 +235,25 @@ click(main)
 time.sleep(4)
 check("link to a dangerous site is not opened", said("step8") and not from_bad(), str(from_bad()))
 shot("lien-dangereux", True)
+
+# Adresse tapée dans la barre : d'abord une adresse normale (le clavier marche), puis la dangereuse.
+def typed(path, host):
+    u.SetForegroundWindow(main[0])
+    press(0x11, 0x4C)
+    time.sleep(0.5)
+    subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard 'http://{host}:{PORT}{path}'"])
+    press(0x11, 0x56)
+    time.sleep(0.5)
+    press(0x0D)
+    time.sleep(4)
+
+
+typed("/tapee", "127.0.0.1")
+check("typed address opens", any("/tapee" in h for h in hits))
+hits.clear()
+typed("/tapee", BAD)
+shot("adresse-tapee", True)
+check("typed address of a dangerous site is not opened", not from_bad(), str(from_bad()))
 running = lambda: subprocess.run('tasklist /FI "IMAGENAME eq lynxi.exe"', shell=True, capture_output=True, text=True).stdout
 check("Lynxi is still running", "lynxi.exe" in running().lower())
 tasks = subprocess.run("tasklist", shell=True, capture_output=True, text=True).stdout.lower()
