@@ -97,6 +97,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Une version signalée par l'antivirus de Windows ne doit jamais arriver chez les utilisateurs.
       - name: Scan with Windows Defender
+        timeout-minutes: 30
         shell: pwsh
         run: |
           7z x -y -oscan\files installer\Lynxi-Setup.exe | Out-Null

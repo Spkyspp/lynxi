@@ -4,7 +4,7 @@ piégée dans le presse-papiers, programme déguisé, petite fenêtre, lien vers
     python tools/ci/security.py target/debug/lynxi.exe captures
 
 Ne pas lancer sur ton PC : le profil Lynxi est effacé et le fichier hosts modifié (refusé hors de GitHub Actions)."""
-import base64, ctypes, http.server, json, os, pathlib, shutil, subprocess, sys, threading, time
+import base64, ctypes, http.server, json, os, pathlib, shutil, subprocess, sys, threading, time, urllib.request
 from ctypes import wintypes
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -36,7 +36,7 @@ const steps=[
  ()=>{open(BAD+"/popup","c","width=420,height=320")},
  ()=>{location.href="ms-msdt:/id PCWDiagnostic"},
  ()=>{location.href=BAD+"/link"},
-];let n=0;addEventListener("click",()=>{const f=steps[n++];p.textContent=n;say("step"+n,1);if(f)f()});setTimeout(()=>say("ready",1),1500)</script>"""
+];let n=+location.search.slice(1);addEventListener("click",()=>{const f=steps[n++];p.textContent=n;say("step"+n,1);if(f)f()});setTimeout(()=>say("ready",1),1500)</script>"""
 POPUP = """<!DOCTYPE html><title>Connexion</title><h1>Connexion</h1><script>
 fetch("/say?popup-opener="+!!window.opener);setTimeout(()=>{opener&&opener.postMessage("connecte","*");setTimeout(()=>window.close(),2500)},1500)</script>"""
 POPEXE = """<!DOCTYPE html><title>x</title><script>fetch("/say?popexe=open");setTimeout(()=>location.href="/virus-setup.exe",500)</script>"""
@@ -146,6 +146,34 @@ def press(*keys):
     time.sleep(0.03)
 
 
+# Adresse tapée dans la barre (Ctrl+L, coller, Entrée).
+def typed(path, host="127.0.0.1"):
+    u.SetForegroundWindow(main[0])
+    press(0x11, 0x4C)
+    time.sleep(0.4)
+    subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard 'http://{host}:{PORT}{path}'"])
+    press(0x11, 0x56)
+    time.sleep(0.4)
+    press(0x0D)
+    time.sleep(2.5)
+
+
+def title():
+    t = ctypes.create_unicode_buffer(200)
+    u.GetWindowTextW(main[0], t, 200)
+    return t.value
+
+
+# L'avertissement s'affiche-t-il encore, après cette étape ? Puis retour à la page d'essai, à l'étape n.
+def warned(name, n):
+    hits.clear()
+    typed("/tapee", BAD)
+    check(f"warning page shown for a typed address, {name}", title().startswith("Site dangereux") and not from_bad(), title())
+    shot(f"tapee-{n}")
+    typed(f"/?{n}")
+    check(f"back to the test page, {name}", bool(wait(lambda: said("ready"), 8)), title())
+
+
 def start(url):
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     time.sleep(1.5)
@@ -167,6 +195,11 @@ with open(r"C:\Windows\System32\drivers\etc\hosts", "a") as f:
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
+try:
+    r = urllib.request.urlopen("http://lynxi.localhost/danger", timeout=5)
+    print("port 80 of this machine:", r.status)
+except Exception as e:
+    print("port 80 of this machine:", e, getattr(e, "headers", ""))
 from_bad = lambda: [h for h in hits if h.startswith(BAD)]
 
 start(f"http://{BAD}:{PORT}/")
@@ -188,6 +221,7 @@ main = max(windows(), key=lambda w: (w[2][2] - w[2][0]) * (w[2][3] - w[2][1]))
 check("script from a dangerous site is blocked", said("script") == "blocked" and not from_bad(), str(said("script")))
 check("notifications refused without a click", said("notif") in ("denied", "default"), str(said("notif")))
 
+warned("at the start", 0)
 click(main)
 time.sleep(2)
 check("ordinary copy is left alone", clipboard() == "Bonjour", repr(clipboard()))
@@ -205,6 +239,7 @@ check("its title shows the site", any(t.startswith("127.0.0.1") for t in titles)
 check("it can answer the page", bool(wait(lambda: said("popup-message"), 8)))
 check("it closes itself", got == "true" and bool(wait(lambda: not any(w[1].startswith("127.0.0.1") for w in windows()), 8)), str([w[1] for w in windows()]))
 
+warned("after a small window", 3)
 click(main)
 time.sleep(5)
 left = sorted(p.name for p in DOWNLOADS.glob("photo*"))
@@ -219,6 +254,7 @@ for w in windows():
     if w[0] != main[0]:
         u.PostMessageW(w[0], 0x10, 0, 0)
 time.sleep(1.5)
+warned("after downloads", 5)
 click(main)
 time.sleep(4)
 check("small window to a dangerous site is not opened", said("step6") and not from_bad(), str(from_bad()))
@@ -227,38 +263,22 @@ shot("fenetre-dangereuse", True)
 u.SetForegroundWindow(main[0])
 press(0x11, 0x57)
 time.sleep(2)
+warned("after closing a tab", 6)
 click(main)
 time.sleep(4)
 shot("outil-windows", True)
 check("link to a Windows tool was tried", bool(said("step7")))
+warned("after a link to a Windows tool", 7)
 click(main)
 time.sleep(4)
-check("link to a dangerous site is not opened", said("step8") and not from_bad(), str(from_bad()))
+check("link to a dangerous site is not opened", said("step8") and not from_bad() and title().startswith("Site dangereux"), title() + str(from_bad()))
 shot("lien-dangereux", True)
 
-# Adresse tapée dans la barre : d'abord une adresse normale (le clavier marche), puis la dangereuse.
-def typed(path, host):
-    u.SetForegroundWindow(main[0])
-    press(0x11, 0x4C)
-    time.sleep(0.5)
-    subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard 'http://{host}:{PORT}{path}'"])
-    press(0x11, 0x56)
-    time.sleep(0.5)
-    press(0x0D)
-    time.sleep(4)
-
-
-typed("/tapee", "127.0.0.1")
-check("typed address opens", any("/tapee" in h for h in hits))
-hits.clear()
-typed("/tapee", BAD)
-shot("adresse-tapee", True)
-check("typed address of a dangerous site is not opened", not from_bad(), str(from_bad()))
 running = lambda: subprocess.run('tasklist /FI "IMAGENAME eq lynxi.exe"', shell=True, capture_output=True, text=True).stdout
 check("Lynxi is still running", "lynxi.exe" in running().lower())
 tasks = subprocess.run("tasklist", shell=True, capture_output=True, text=True).stdout.lower()
 check("no Windows troubleshooter started", "msdt.exe" not in tasks)
 print("requests", hits)
-print((OUT / "lynxi.log").read_text(encoding="utf-8", errors="replace")[-3000:])
+print((OUT / "lynxi.log").read_text(encoding="utf-8", errors="replace")[-6000:])
 subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
 sys.exit(1 if failed else 0)

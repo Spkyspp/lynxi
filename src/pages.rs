@@ -131,6 +131,8 @@ pub fn handler(
 ) -> impl Fn(wry::WebViewId, Request<Vec<u8>>) -> Resp + Send + Sync + 'static {
     move |_id, req| {
         let path = req.uri().path().trim_start_matches('/').to_string();
+        #[cfg(debug_assertions)]
+        eprintln!("page interne : {path}");
 
         // Fichiers du lecteur PDF (PDF.js).
         if let Some(f) = path.strip_prefix("pdfjs/") {

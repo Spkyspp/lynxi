@@ -40,10 +40,14 @@ foreach ($f in Get-ChildItem $dir -Recurse -File -Filter Lynxi-Setup.exe) {
   Set-Content -Path $f.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://github.com/Spkyspp/lynxi/releases"
   $to = Join-Path $env:TEMP ("lynxi-" + [guid]::NewGuid().ToString("N"))
   try {
-    Start-Process $f.FullName -ArgumentList "/S", "/D=$to" -Wait -ErrorAction Stop
-    Start-Sleep 20
-    Write-Host "install $($f.FullName.Substring($dir.Length)): $(if (Test-Path "$to\lynxi.exe") { "ok" } else { $bad++; "lynxi.exe is missing" })"
+    # Sans « -Wait » : l'installateur lance Lynxi à la fin, et « -Wait » attendrait aussi que Lynxi se ferme.
+    $s = Start-Process $f.FullName -ArgumentList "/S", "/D=$to" -PassThru -ErrorAction Stop
+    if (-not $s.WaitForExit(180000)) { $bad++; Write-Host "install: still running after 3 minutes" }
+    Start-Sleep 40
+    Write-Host "install $($f.FullName.Substring($dir.Length)): $(if (Test-Path "$to\lynxi.exe") { "ok" } else { $bad++; "lynxi.exe is missing" }), Lynxi $(if (Get-Process lynxi -ErrorAction SilentlyContinue) { "running" } else { "not running" })"
   } catch { $bad++; Write-Host "install $($f.FullName.Substring($dir.Length)): refused ($_)" }
+  Stop-Process -Name lynxi, msedgewebview2 -Force -ErrorAction SilentlyContinue
+  Start-Sleep 2
 }
 $found = Get-MpThreatDetection
 if ($found) {
