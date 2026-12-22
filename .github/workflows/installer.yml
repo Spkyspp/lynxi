@@ -1,0 +1,35 @@
+name: Installer
+
+# À la main (onglet Actions) : parcourt l'installateur sous Windows, dans chaque langue, puis vérifie que Lynxi
+# suit les choix de confidentialité et qu'une mise à jour silencieuse n'y touche pas.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Lynxi
+        run: cargo build --locked
+      - name: Build installer (without Tor)
+        shell: pwsh
+        run: |
+          $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
+          & $nsis /V2 "/DEXE_DIR=..\target\debug" installer\lynxi.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Go through the installer
+        timeout-minutes: 15
+        run: python tools/ci/installer.py installer/Lynxi-Setup.exe captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: captures
+          retention-days: 7

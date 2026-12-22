@@ -1791,6 +1791,15 @@ pub fn allow_foreground() {
     }
 }
 
+/// Case cochée ou non dans l'installateur (None : la question n'a pas été posée).
+pub fn setup_choice(name: windows_core::PCWSTR) -> Option<bool> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut v = 0u32;
+    let mut size = 4u32;
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Lynxi"), name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut _), Some(&mut size)) };
+    r.is_ok().then_some(v != 0)
+}
+
 /// Lynxi est-il le navigateur par défaut (liens https) ?
 pub fn is_default_browser() -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};

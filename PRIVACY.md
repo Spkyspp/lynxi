@@ -1,5 +1,7 @@
 # Privacy policy
 
+<!-- Plain-text version shown by the installer: installer/privacy.txt. Change both together. -->
+
 _Last updated: December 22, 2026. Applies to Lynxi 0.20.0 and later, until this page says otherwise._
 
 **The Lynxi project collects nothing about you.** Lynxi has no account, no telemetry, no analytics and no
@@ -18,6 +20,9 @@ also sees your IP address.
 | Once a day | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) (`raw.githubusercontent.com`), for the ad blocker's filter lists | the request and Lynxi's version number | Settings → *Block ads and trackers* |
 | About every 8 hours | GitHub (`raw.githubusercontent.com`), for the lists of dangerous sites | the request and Lynxi's version number. Sites are compared with the lists **on your PC** | Settings → *Block dangerous sites* |
 | Shortly after startup, then once a day | GitHub (`api.github.com`), to look for a new version | the request and Lynxi's version number. An update is downloaded only if you accept it | Settings → *Automatic updates* |
+
+Starting with version 0.20.1, the installer shows this policy and lets you turn off search suggestions and
+secure DNS before Lynxi first starts.
 
 ## Only when you ask for it
 

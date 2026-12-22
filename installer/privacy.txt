@@ -1,0 +1,51 @@
+LYNXI PRIVACY POLICY
+
+The Lynxi project collects nothing about you. Lynxi has no account, no telemetry, no analytics and no server of its own. Your browsing data stays on your PC.
+
+A web browser does have to talk to other computers to work. This text lists every service Lynxi contacts besides the sites you visit. As with any connection, each service also sees your IP address.
+
+Full policy, with links to the policy of each service:
+https://github.com/Spkyspp/lynxi/blob/main/PRIVACY.md
+
+
+ON BY DEFAULT
+
+- Search suggestions: when you type a search in the address bar (never in private tabs), the text and your interface language are sent to your search engine (Google by default, or Bing, DuckDuckGo, Qwant). DuckDuckGo does not receive the language.
+  You can turn this off on the next page if Lynxi is new on this PC, or later in Settings > Search engine suggestions.
+
+- Secure DNS: when you open a site, its domain name is sent, encrypted, to your secure DNS provider (Quad9 by default, or Cloudflare, Mullvad, AdGuard). If the provider can't be reached, your connection's usual DNS is used.
+  You can turn this off on the next page if Lynxi is new on this PC, or later in Settings > Secure DNS.
+
+- Filter lists of the ad blocker: downloaded from GitHub once a day. Only the request and Lynxi's version number are sent.
+  To turn this off: Settings > Block ads and trackers.
+
+- Lists of dangerous sites: downloaded from GitHub about every 8 hours. Only the request and Lynxi's version number are sent. Sites are compared with the lists on your PC.
+  To turn this off: Settings > Block dangerous sites.
+
+- Updates: shortly after startup, then once a day, Lynxi asks GitHub for the latest version. Only the request and Lynxi's version number are sent. An update is downloaded only if you accept it.
+  To turn this off: Settings > Automatic updates.
+
+
+ONLY WHEN YOU ASK FOR IT
+
+- Password check: the first 5 characters of each password's SHA-1 hash are sent to Have I Been Pwned, never the password.
+- Page translation: the page's address is sent to Google Translate.
+- Video downloads: yt-dlp, FFmpeg and Deno are downloaded from GitHub after you agree. yt-dlp then connects to the site the video comes from.
+- Extensions: the extension's ID and the browser engine's version are sent to the Chrome Web Store.
+- Tab in another country: that tab's traffic goes through the Tor network.
+- Microsoft SmartScreen (off by default): Microsoft receives information about the sites and files you open.
+- Problem reports: the report Lynxi shows you first (versions of Lynxi, Windows and WebView2, processor type, language, last error) goes to GitHub. If you submit the issue, it is public. Crash reports are never sent on their own.
+
+
+WHAT STAYS ON YOUR PC
+
+Bookmarks, history, cookies, open tabs, notes, settings and passwords are stored in %LOCALAPPDATA%\Lynxi. Passwords and two-step verification keys are encrypted with Windows DPAPI. The other files are protected by your Windows account but not encrypted by Lynxi.
+
+Import from another browser happens only when you ask, and is read and written only on your PC. Sync (off by default) writes a file encrypted with your passphrase to a folder you choose.
+
+You can delete this data in Lynxi at any time. The uninstaller also offers to delete all of it.
+
+
+THIRD-PARTY COMPONENTS
+
+Microsoft Edge WebView2 displays the pages. It may send diagnostic data to Microsoft depending on your Windows settings. Sites and extensions follow their own privacy policies.

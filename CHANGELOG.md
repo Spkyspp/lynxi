@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.1]
+
+### Privacy choices in the installer
+- **The installer now shows the privacy policy**, then lets you turn off the two features that send data to other services while you browse: search suggestions (your search engine) and secure DNS (Quad9). Both can be changed later in Settings.
+- If you already use Lynxi, nothing changes: your settings are kept, and automatic updates don't ask anything.
+- The [privacy policy](https://github.com/Spkyspp/lynxi/blob/main/PRIVACY.md) and the [code signing policy](https://github.com/Spkyspp/lynxi/blob/main/CODE_SIGNING_POLICY.md) now have their own pages.
+
 ## [0.20.0]
 
 ### Virus and scam protection

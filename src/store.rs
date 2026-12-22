@@ -307,6 +307,19 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Choix de confidentialité de l'installateur (None : pas demandé, la valeur par défaut reste).
+    #[cfg(any(windows, test))]
+    fn apply_setup(&mut self, suggest: Option<bool>, secure_dns: Option<bool>) {
+        if suggest == Some(false) {
+            self.suggest = false;
+        }
+        if secure_dns == Some(false) {
+            self.doh = "off".into();
+        }
+    }
+}
+
 /// Article gardé dans la liste de lecture.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ReadingItem {
@@ -648,6 +661,11 @@ impl Store {
         }
         let next_download = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         let mut settings: Settings = load(&dir.join("settings.json"));
+        // Aucun réglage enregistré (premier lancement, nouveau profil) : choix faits dans l'installateur.
+        #[cfg(windows)]
+        if !dir.join("settings.json").exists() {
+            settings.apply_setup(crate::win::setup_choice(windows_core::w!("SearchSuggestions")), crate::win::setup_choice(windows_core::w!("SecureDns")));
+        }
         // Moteur de recherche retiré (Wikipédia) ou inconnu : Google.
         if !crate::ENGINES.iter().any(|e| e.id == settings.engine) {
             settings.engine = "google".into();
@@ -1235,6 +1253,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choix_de_l_installateur() {
+        let mut s = Settings::default();
+        s.apply_setup(None, None);
+        assert!(s.suggest && s.doh == "quad9");
+        s.apply_setup(Some(true), Some(true));
+        assert!(s.suggest && s.doh == "quad9");
+        s.apply_setup(Some(false), Some(false));
+        assert!(!s.suggest && s.doh == "off");
+    }
 
     #[test]
     fn fichiers_de_donnees() {
