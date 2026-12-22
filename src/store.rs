@@ -418,6 +418,12 @@ pub struct Download {
     /// Vidéo : son seul (MP3).
     #[serde(default)]
     pub video_audio: bool,
+    /// Vidéo : numéro dans la page si elle en contient plusieurs (0 sinon).
+    #[serde(default)]
+    pub video_item: u32,
+    /// Vidéo : page qui a demandé le flux quand `url` est ce flux (vide : `url` est la page).
+    #[serde(default)]
+    pub video_referer: String,
     /// Morceaux téléchargés en parallèle (début, position, fin, en fraction du total) : barre segmentée.
     #[serde(default)]
     pub parts: Vec<[f32; 3]>,
@@ -1092,6 +1098,8 @@ impl Store {
                 tor,
                 video: String::new(),
                 video_audio: false,
+                video_item: 0,
+                video_referer: String::new(),
                 parts: Vec::new(),
             },
         );
@@ -1138,10 +1146,12 @@ impl Store {
     }
 
     /// Marque un téléchargement comme vidéo (yt-dlp) : formats choisis, son seul ?
-    pub fn set_download_video(&mut self, id: u32, format: String, audio: bool, file: String) {
+    pub fn set_download_video(&mut self, id: u32, format: String, audio: bool, file: String, item: u32, referer: String) {
         if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id) {
             d.video = format;
             d.video_audio = audio;
+            d.video_item = item;
+            d.video_referer = referer;
             d.file = file;
         }
         self.save_downloads();

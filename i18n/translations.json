@@ -1,6 +1,42 @@
 {
   "languages": [["fr", "Français"], ["en", "English"], ["es", "Español"], ["de", "Deutsch"], ["it", "Italiano"], ["pt", "Português"], ["ru", "Русский"], ["zh", "中文（简体）"], ["ja", "日本語"], ["hi", "हिन्दी"], ["ar", "العربية"]],
   "strings": {
+    "Vidéo {0}": {
+      "en": "Video {0}",
+      "es": "Vídeo {0}",
+      "de": "Video {0}",
+      "it": "Video {0}",
+      "pt": "Vídeo {0}",
+      "ru": "Видео {0}",
+      "zh": "视频 {0}",
+      "ja": "動画 {0}",
+      "hi": "वीडियो {0}",
+      "ar": "الفيديو {0}"
+    },
+    "Ouvrir le lien dans un nouvel onglet": {
+      "en": "Open link in new tab",
+      "es": "Abrir enlace en una pestaña nueva",
+      "de": "Link in neuem Tab öffnen",
+      "it": "Apri link in una nuova scheda",
+      "pt": "Abrir link em uma nova aba",
+      "ru": "Открыть ссылку в новой вкладке",
+      "zh": "在新标签页中打开链接",
+      "ja": "リンクを新しいタブで開く",
+      "hi": "लिंक नए टैब में खोलें",
+      "ar": "فتح الرابط في لسان جديد"
+    },
+    "Ouvrir le lien dans une nouvelle fenêtre": {
+      "en": "Open link in new window",
+      "es": "Abrir enlace en una ventana nueva",
+      "de": "Link in neuem Fenster öffnen",
+      "it": "Apri link in una nuova finestra",
+      "pt": "Abrir link em uma nova janela",
+      "ru": "Открыть ссылку в новом окне",
+      "zh": "在新窗口中打开链接",
+      "ja": "リンクを新しいウィンドウで開く",
+      "hi": "लिंक नई विंडो में खोलें",
+      "ar": "فتح الرابط في نافذة جديدة"
+    },
     "Nouvel onglet": {
       "en": "New tab",
       "es": "Nueva pestaña",

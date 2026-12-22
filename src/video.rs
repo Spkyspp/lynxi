@@ -829,6 +829,9 @@ pub struct Choice {
     /// Conteneur du fichier final quand Lynxi assemble les flux (« mp4 » ou « mkv »).
     #[serde(default)]
     pub ext: String,
+    /// Numéro de la vidéo dans une page qui en contient plusieurs (0 : la page n'en a qu'une).
+    #[serde(default)]
+    pub item: u32,
 }
 
 /// Un flux (image ou son) téléchargeable directement : adresse https, taille exacte connue.
@@ -868,6 +871,10 @@ pub struct Info {
     /// Identifiant de la vidéo sur le site (pour le nom du fichier).
     pub id: String,
     pub url: String,
+    /// Page qui a demandé ce flux (vide : `url` est la page elle-même).
+    pub referer: String,
+    /// Plusieurs vidéos dans la page : une ligne pour chacune (`Choice::item`).
+    pub several: bool,
     pub choices: Vec<Choice>,
 }
 
@@ -934,8 +941,7 @@ pub fn choices(info: &Value) -> Vec<Choice> {
     let formats: Vec<&Value> = formats
         .into_iter()
         .filter(|f| {
-            safe_id(s(f, "format_id"))
-                && !f.get("has_drm").and_then(|v| v.as_bool()).unwrap_or(false)
+            !f.get("has_drm").and_then(|v| v.as_bool()).unwrap_or(false)
                 && s(f, "protocol") != "mhtml"
         })
         .collect();
@@ -960,17 +966,22 @@ pub fn choices(info: &Value) -> Vec<Choice> {
         if seen.contains(&(height, high_fps, hdr)) {
             continue;
         }
-        let id = s(f, "format_id");
+        // Identifiant avec des caractères spéciaux (« video=4000000 ») : le format est désigné par sa hauteur.
+        let id = Some(s(f, "format_id")).filter(|i| safe_id(i)).map(String::from);
         let muxed = has(ac);
         let (format, size, streams, ext) = match (muxed, best_audio) {
             (false, Some(a)) => (
-                format!("{id}+{}/bv*[height<={height}]+ba/b[height<={height}]/b", s(a, "format_id")),
+                format!(
+                    "{}+{}/bv*[height<={height}]+ba/b[height<={height}]/b",
+                    id.unwrap_or_else(|| format!("bv*[height={height}]")),
+                    Some(s(a, "format_id")).filter(|i| safe_id(i)).unwrap_or("ba")
+                ),
                 fmt_size(f, duration) + fmt_size(a, duration),
                 stream_of(f).zip(stream_of(a)).map(|(v, a)| vec![v, a]).unwrap_or_default(),
                 merged_ext(vc, s(a, "acodec")).to_string(),
             ),
             _ => (
-                format!("{id}/b[height<={height}]/b"),
+                format!("{}/b[height<={height}]/b", id.unwrap_or_else(|| format!("b[height={height}]"))),
                 fmt_size(f, duration),
                 stream_of(f).filter(|_| muxed).map(|v| vec![v]).unwrap_or_default(),
                 s(f, "ext").to_string(),
@@ -984,7 +995,7 @@ pub fn choices(info: &Value) -> Vec<Choice> {
         if hdr {
             label.push_str(" HDR");
         }
-        out.push(Choice { label, height, fps, hdr, codec: codec_name(vc).into(), size, format, audio: false, streams, ext });
+        out.push(Choice { label, height, fps, hdr, codec: codec_name(vc).into(), size, format, audio: false, streams, ext, item: 0 });
     }
     // Du meilleur au moins bon : hauteur, puis images par seconde ; à qualité égale, SDR d'abord
     // (lisible partout), la version HDR juste après.
@@ -997,7 +1008,7 @@ pub fn choices(info: &Value) -> Vec<Choice> {
     }
     // Site qui ne décrit pas ses formats : on laisse yt-dlp prendre le meilleur.
     if out.is_empty() && formats.iter().any(|f| s(f, "vcodec") != "none") {
-        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "bv*+ba/b".into(), audio: false, streams: vec![], ext: String::new() });
+        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "bv*+ba/b".into(), audio: false, streams: vec![], ext: String::new(), item: 0 });
     }
     if let Some(a) = audio.last() {
         out.push(Choice {
@@ -1011,20 +1022,115 @@ pub fn choices(info: &Value) -> Vec<Choice> {
             audio: true,
             streams: vec![],
             ext: String::new(),
+            item: 0,
         });
     } else if !out.is_empty() {
-        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "ba/b".into(), audio: true, streams: vec![], ext: String::new() });
+        out.push(Choice { label: String::new(), height: 0, fps: 0, hdr: false, codec: String::new(), size: 0, format: "ba/b".into(), audio: true, streams: vec![], ext: String::new(), item: 0 });
     }
     out
 }
 
-/// Lit la page avec yt-dlp et renvoie les qualités proposées.
-pub fn probe(url: &str) -> Result<Info, String> {
+// ---------- Flux vus passer dans l'onglet ----------
+
+/// Flux vidéo (HLS ou DASH) demandé par une page ou un de ses cadres, et la page qui l'a demandé.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    pub url: String,
+    pub referer: String,
+}
+
+/// Flux récents de chaque onglet (en mémoire seulement) : ils servent quand yt-dlp ne connaît pas la page.
+static MEDIA: Mutex<Option<HashMap<u32, Vec<Media>>>> = Mutex::new(None);
+
+fn is_manifest(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    allowed_url(url) && (path.ends_with(".m3u8") || path.ends_with(".mpd"))
+}
+
+/// Une requête de l'onglet : retenue si c'est la description d'un flux vidéo.
+pub fn saw_request(tab: u32, url: &str, referer: &str) {
+    if !is_manifest(url) || !allowed_url(referer) {
+        return;
+    }
+    let mut m = MEDIA.lock().unwrap_or_else(|e| e.into_inner());
+    let list = m.get_or_insert_with(HashMap::new).entry(tab).or_default();
+    if list.iter().any(|x| x.url == url) {
+        return;
+    }
+    list.push(Media { url: url.into(), referer: referer.into() });
+    if list.len() > 60 {
+        list.remove(0);
+    }
+}
+
+/// Nouvelle page dans l'onglet (ou onglet fermé) : ses flux sont oubliés.
+pub fn forget_media(tab: u32) {
+    if let Some(m) = MEDIA.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        m.remove(&tab);
+    }
+}
+
+/// Flux à essayer pour la vidéo voulue. `poster` : son image d'attente, qui porte souvent le même
+/// numéro que le flux. `feed` : la vidéo est dans un fil où d'autres sont chargées aussi ; sans numéro
+/// commun, on ne devine pas (ce serait peut-être une autre vidéo).
+pub fn media_for(tab: u32, poster: &str, feed: bool) -> Vec<Media> {
+    let m = MEDIA.lock().unwrap_or_else(|e| e.into_inner());
+    let list = m.as_ref().and_then(|m| m.get(&tab)).cloned().unwrap_or_default();
+    pick_media(&list, poster, feed)
+}
+
+/// Flux essayés au plus, dans l'ordre où la page les a demandés (la liste des qualités vient en premier).
+const MAX_MEDIA: usize = 4;
+
+fn pick_media(list: &[Media], poster: &str, feed: bool) -> Vec<Media> {
+    let ids: Vec<&str> = poster
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() >= 8 && t.chars().filter(|c| c.is_ascii_digit()).count() >= 4)
+        .collect();
+    let same: Vec<Media> = list.iter().filter(|m| ids.iter().any(|id| m.url.contains(id))).take(MAX_MEDIA).cloned().collect();
+    if !same.is_empty() || feed {
+        return same;
+    }
+    list[list.len().saturating_sub(MAX_MEDIA)..].to_vec()
+}
+
+/// Lit la page avec yt-dlp et renvoie les qualités proposées. Si yt-dlp ne sait pas lire la page,
+/// les flux qu'elle a demandés (`media`) sont essayés ; la vidéo prend alors le titre de l'onglet.
+pub fn probe(url: &str, media: &[Media], title: &str) -> Result<Info, String> {
+    let err = match probe_page(url) {
+        Err(e) if !matches!(e.as_str(), "drm" | "live" | "tools") => e,
+        r => return r,
+    };
+    let mut best: Option<Info> = None;
+    for m in media {
+        let info = match probe_once(&m.url, &m.referer) {
+            Ok(i) => i,
+            Err(e) if e == "drm" || e == "live" => return Err(e),
+            Err(_) => continue,
+        };
+        let qualities = |i: &Info| i.choices.iter().filter(|c| !c.audio && c.height > 0).count();
+        if best.as_ref().is_none_or(|b| qualities(&info) > qualities(b)) {
+            best = Some(info);
+        }
+        if best.as_ref().is_some_and(|b| qualities(b) > 1) {
+            break;
+        }
+    }
+    let Some(mut info) = best else { return Err(err) };
+    let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
+    if !title.trim().is_empty() {
+        info.title = title;
+    }
+    info.id = String::new();
+    Ok(info)
+}
+
+fn probe_page(url: &str) -> Result<Info, String> {
     if !allowed_url(url) {
         return Err("unsupported".into());
     }
     ready(UPDATE_EVERY)?;
-    match probe_once(url) {
+    match probe_once(url, "") {
         Ok(i) => Ok(i),
         Err(e) if e != "playlist" && e != "drm" && e != "nothing" => {
             // YouTube change souvent : on essaie avec une version plus récente de yt-dlp.
@@ -1032,7 +1138,7 @@ pub fn probe(url: &str) -> Result<Info, String> {
                 let before = load_state().ytdlp_sha256;
                 ready(0)?;
                 if load_state().ytdlp_sha256 != before {
-                    return probe_once(url);
+                    return probe_once(url, "");
                 }
             }
             Err(e)
@@ -1041,8 +1147,23 @@ pub fn probe(url: &str) -> Result<Info, String> {
     }
 }
 
-fn probe_once(url: &str) -> Result<Info, String> {
+/// En-têtes attendus par les sites qui ne donnent leurs flux qu'à leur propre page.
+fn referer_args(c: &mut Command, referer: &str) {
+    if allowed_url(referer) {
+        c.arg("--add-headers").arg(format!("Referer:{referer}"));
+        let origin: String = referer.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+        c.arg("--add-headers").arg(format!("Origin:{origin}"));
+    }
+}
+
+/// Vidéos proposées au plus quand une page (ou un message) en contient plusieurs ; au-delà, c'est une
+/// liste de lecture.
+const MAX_ITEMS: usize = 8;
+
+fn probe_once(url: &str, referer: &str) -> Result<Info, String> {
     let mut c = base_command();
+    referer_args(&mut c, referer);
+    c.arg("--playlist-items").arg(format!("1:{}", MAX_ITEMS + 1));
     c.args(["-J", "--no-warnings", "--"]).arg(url);
     let mut p = Proc::spawn(c)?;
     let killer = p.killer();
@@ -1074,24 +1195,59 @@ fn probe_once(url: &str) -> Result<Info, String> {
     let _ = p.child.wait();
     done.store(true, Ordering::Relaxed);
     err.push_str(&errt.join().unwrap_or_default());
+    // En cas d'erreur, yt-dlp écrit « null » (ou rien).
     let v: Value = match serde_json::from_slice(&out) {
-        Ok(v) => v,
-        Err(_) => return Err(if err.contains("Unsupported URL") { "nothing".into() } else { error_line(&err) }),
+        Ok(v @ Value::Object(_)) => v,
+        _ => return Err(if err.contains("Unsupported URL") || err.contains("No video could be found") { "nothing".into() } else { error_line(&err) }),
     };
-    if s(&v, "_type") == "playlist" {
+    read_info(&v, url, referer)
+}
+
+/// Qualités proposées d'après la réponse de yt-dlp : une vidéo, ou une page qui en contient quelques-unes.
+fn read_info(v: &Value, url: &str, referer: &str) -> Result<Info, String> {
+    if s(v, "_type") != "playlist" {
+        return read_video(v, url, referer);
+    }
+    let entries: Vec<(u32, &Value)> = v
+        .get("entries")
+        .and_then(|e| e.as_array())
+        .map(|a| a.iter().enumerate().filter(|(_, e)| e.is_object()).map(|(i, e)| (i as u32 + 1, e)).collect())
+        .unwrap_or_default();
+    if entries.len() > MAX_ITEMS || s(v, "extractor_key").starts_with("Youtube") {
         return Err("playlist".into());
     }
+    let mut videos = Vec::new();
+    let mut err = "nothing".to_string();
+    for (n, e) in entries {
+        match read_video(e, url, referer) {
+            Ok(mut i) => {
+                i.choices.iter_mut().for_each(|c| c.item = n);
+                videos.push(i);
+            }
+            Err(e) => err = e,
+        }
+    }
+    if videos.len() < 2 {
+        return videos.pop().ok_or(err);
+    }
+    // Plusieurs vidéos : la meilleure qualité de chacune.
+    let title = Some(s(v, "title")).filter(|t| !t.is_empty()).map(String::from).unwrap_or_else(|| videos[0].title.clone());
+    let choices = videos.into_iter().filter_map(|i| i.choices.into_iter().next()).collect();
+    Ok(Info { title: title.chars().filter(|c| !c.is_control()).take(200).collect(), id: String::new(), url: url.into(), referer: referer.into(), several: true, choices })
+}
+
+fn read_video(v: &Value, url: &str, referer: &str) -> Result<Info, String> {
     if v.get("is_live").and_then(|v| v.as_bool()).unwrap_or(false) {
         return Err("live".into());
     }
-    let list = choices(&v);
+    let list = choices(v);
     if list.is_empty() {
         let drm = v.get("formats").and_then(|f| f.as_array()).map(|a| a.iter().any(|f| f.get("has_drm").and_then(|d| d.as_bool()).unwrap_or(false))).unwrap_or(false);
         return Err(if drm { "drm" } else { "nothing" }.into());
     }
-    let title = s(&v, "title").chars().filter(|c| !c.is_control()).take(200).collect();
-    let id = s(&v, "id").to_string();
-    Ok(Info { title, id: if safe_id(&id) { id } else { String::new() }, url: url.to_string(), choices: list })
+    let title = s(v, "title").chars().filter(|c| !c.is_control()).take(200).collect();
+    let id = s(v, "id").to_string();
+    Ok(Info { title, id: if safe_id(&id) { id } else { String::new() }, url: url.into(), referer: referer.into(), several: false, choices: list })
 }
 
 // ---------- Téléchargement ----------
@@ -1114,6 +1270,11 @@ static JOBS: Mutex<Option<HashMap<u32, Job>>> = Mutex::new(None);
 pub struct Request {
     pub id: u32,
     pub url: String,
+    /// Page qui a demandé ce flux, et nom du fichier final ; vides quand `url` est la page de la vidéo.
+    pub referer: String,
+    pub name: String,
+    /// Numéro de la vidéo dans la page (voir Choice::item).
+    pub item: u32,
     /// Dossier où ranger le fichier final.
     pub dir: PathBuf,
     /// Sélecteur de formats (Choice::format).
@@ -1252,7 +1413,20 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, inner: &Mu
     c.args(["--progress-template", "postprocess:[lynxi-pp] %(progress.postprocessor)s"]);
     c.args(["--print", "after_move:[lynxi-file] %(id)s|%(filepath)s"]);
     c.arg("-P").arg(&req.dir).arg("-P").arg(format!("temp:{}", tmp.display()));
-    c.args(["-o", "%(title).150B [%(id)s].%(ext)s"]);
+    referer_args(&mut c, &req.referer);
+    if req.item > 0 {
+        c.arg("--playlist-items").arg(req.item.to_string());
+    }
+    if req.name.is_empty() {
+        c.args(["-o", "%(title).150B [%(id)s].%(ext)s"]);
+    } else {
+        // Un flux n'a pas de vrai titre (« master ») : le fichier prend celui de l'onglet.
+        let clean = file_name(&req.name, false);
+        let stem = clean.strip_suffix(".mp4").unwrap_or(&clean);
+        let taken = |s: &str| ["mp4", "mkv", "webm", "mp3"].iter().any(|e| req.dir.join(format!("{s}.{e}")).exists());
+        let stem = std::iter::once(stem.to_string()).chain((1..1000).map(|n| format!("{stem} ({n})"))).find(|s| !taken(s)).unwrap_or_default();
+        c.arg("-o").arg(format!("{}.%(ext)s", stem.replace('%', "%%")));
+    }
     c.args(["-N", "4"]);
     if req.limit > 0 {
         c.arg("--limit-rate").arg(req.limit.to_string());
@@ -1359,8 +1533,8 @@ fn run_accelerated(
     let (choice, title, vid) = match &req.choice {
         Some(c) if !c.0.streams.is_empty() => c.clone(),
         Some(_) => return Ok(None),
-        None => match probe_once(&req.url) {
-            Ok(info) => match info.choices.into_iter().find(|c| c.format == req.format && !c.audio) {
+        None => match probe_once(&req.url, &req.referer) {
+            Ok(info) => match info.choices.into_iter().find(|c| c.format == req.format && c.item == req.item && !c.audio) {
                 Some(c) => (c, info.title, info.id),
                 None => return Ok(None),
             },
@@ -1384,7 +1558,7 @@ fn run_accelerated(
             let areq = crate::accel::Request {
                 id: req.id,
                 path: path.clone(),
-                referrer: String::new(),
+                referrer: req.referer.clone(),
                 user_agent: st.user_agent.clone(),
                 cookies: String::new(),
                 connections: req.connections,
@@ -1614,11 +1788,15 @@ mod tests {
             audio: false,
             streams: vec![st],
             ext: "mp4".into(),
+            item: 0,
         };
         let title = "QUI CONNAÎT ça ? — 日本語 🎵".to_string();
         let req = Request {
             id: 5,
             url: "https://www.youtube.com/watch?v=abc".into(),
+            referer: String::new(),
+            name: String::new(),
+            item: 0,
             dir: dir.clone(),
             format: choice.format.clone(),
             audio: false,
@@ -1792,5 +1970,47 @@ mod tests {
         }
         assert!(unzip_one(&zp, "absent", &dir.join("out")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Une page (ou un message) avec quelques vidéos propose chacune ; une vraie liste de lecture est refusée.
+    #[test]
+    fn plusieurs_videos() {
+        let f = |id: &str| serde_json::json!({ "id": id, "title": id, "formats": [{ "format_id": "http-1", "vcodec": "avc1", "acodec": "mp4a", "height": 720, "ext": "mp4" }] });
+        let list = |n: usize| serde_json::json!({ "_type": "playlist", "title": "Message", "entries": (0..n).map(|i| f(&format!("v{i}"))).collect::<Vec<_>>() });
+        let one = read_info(&list(1), "https://a.fr/1", "").unwrap();
+        assert!(!one.several && one.title == "v0" && one.choices.iter().all(|c| c.item == 1));
+        let two = read_info(&list(2), "https://a.fr/1", "").unwrap();
+        assert!(two.several && two.title == "Message");
+        assert_eq!(two.choices.iter().map(|c| c.item).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(read_info(&list(MAX_ITEMS + 1), "https://a.fr/1", "").unwrap_err(), "playlist");
+        let mut yt = list(2);
+        yt["extractor_key"] = "YoutubeTab".into();
+        assert_eq!(read_info(&yt, "https://a.fr/1", "").unwrap_err(), "playlist");
+    }
+
+    /// Des identifiants de format inhabituels ne font plus disparaître la vidéo.
+    #[test]
+    fn formats_aux_noms_speciaux() {
+        let v = serde_json::json!({ "formats": [
+            { "format_id": "audio_eng=128000", "vcodec": "none", "acodec": "mp4a", "ext": "m4a" },
+            { "format_id": "video=4000000", "vcodec": "avc1", "acodec": "none", "height": 1080, "ext": "mp4" } ] });
+        let c = &choices(&v)[0];
+        assert_eq!((c.height, c.format.as_str()), (1080, "bv*[height=1080]+ba/bv*[height<=1080]+ba/b[height<=1080]/b"));
+    }
+
+    #[test]
+    fn flux_de_l_onglet() {
+        let tab = 987_654;
+        saw_request(tab, "https://v.fr/1234567890/a.m3u8?t=1", "https://a.fr/");
+        saw_request(tab, "https://v.fr/9999999999/b.M3U8", "https://a.fr/");
+        saw_request(tab, "https://v.fr/9999999999/b.M3U8", "https://a.fr/");
+        saw_request(tab, "https://v.fr/seg1.ts", "https://a.fr/");
+        saw_request(tab, "file:///C:/x.m3u8", "https://a.fr/");
+        assert_eq!(media_for(tab, "", false).len(), 2);
+        // Dans un fil, seulement le flux qui a le même numéro que l'image de la vidéo.
+        assert_eq!(media_for(tab, "https://img.fr/9999999999/img/x.jpg", true)[0].url, "https://v.fr/9999999999/b.M3U8");
+        assert!(media_for(tab, "https://img.fr/5555555555/x.jpg", true).is_empty());
+        forget_media(tab);
+        assert!(media_for(tab, "", false).is_empty());
     }
 }

@@ -245,6 +245,94 @@ fn setup_pdf(
     Ok(())
 }
 
+/// Clic droit sur un lien : « Ouvrir dans un nouvel onglet » et « dans une nouvelle fenêtre », gérés par Lynxi.
+/// WebView2 ne propose que sa propre « nouvelle fenêtre », et rien du tout quand une vidéo cache le lien
+/// (aperçu des miniatures de YouTube) : le script de la page (`__lxLink`) retrouve alors le lien dessous.
+fn setup_context_menu(
+    view: &wry::WebView,
+    tab: u32,
+    proxy: EventLoopProxy<UserEvent>,
+    store: Arc<Mutex<Store>>,
+) -> windows_core::Result<()> {
+    let wv = view.webview();
+    let mut token = 0i64;
+    unsafe {
+        let env = wv.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment9>()?;
+        wv.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(
+            &ContextMenuRequestedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                let lang = crate::i18n::resolve(&store.lock().unwrap().settings.language);
+                let target = args.ContextMenuTarget()?;
+                let mut has_link = BOOL::default();
+                target.HasLinkUri(&mut has_link)?;
+                if has_link.as_bool() {
+                    return add_link_items(&env, &args, &pwstr(|p| target.LinkUri(p)), &lang, tab, &proxy);
+                }
+                let mut main_frame = BOOL::default();
+                target.IsRequestedForMainFrame(&mut main_frame)?;
+                if !main_frame.as_bool() {
+                    return Ok(());
+                }
+                // Le menu attend la réponse de la page (Complete est appelé dans tous les cas).
+                let deferral = args.GetDeferral()?;
+                let (env, proxy, args, done) = (env.clone(), proxy.clone(), args.clone(), deferral.clone());
+                let asked = sender.ExecuteScript(
+                    w!("window.__lxLink ? window.__lxLink() : ''"),
+                    &ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
+                        let url: String = serde_json::from_str(&json).unwrap_or_default();
+                        let _ = add_link_items(&env, &args, &url, &lang, tab, &proxy);
+                        done.Complete()
+                    })),
+                );
+                if asked.is_err() {
+                    deferral.Complete()?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
+    }
+}
+
+/// Met les deux lignes de Lynxi en haut du menu, à la place de celle de WebView2.
+unsafe fn add_link_items(
+    env: &ICoreWebView2Environment9,
+    args: &ICoreWebView2ContextMenuRequestedEventArgs,
+    url: &str,
+    lang: &str,
+    tab: u32,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> windows_core::Result<()> {
+    if !crate::openable(url) {
+        return Ok(());
+    }
+    let items = args.MenuItems()?;
+    let mut n = 0u32;
+    items.Count(&mut n)?;
+    for i in (0..n).rev() {
+        let item = items.GetValueAtIndex(i)?;
+        if pwstr(|p| item.Name(p)).starts_with("openLinkIn") {
+            items.RemoveValueAtIndex(i)?;
+        }
+    }
+    let labels = [("Ouvrir le lien dans un nouvel onglet", false), ("Ouvrir le lien dans une nouvelle fenêtre", true)];
+    for (i, (label, window)) in labels.into_iter().enumerate() {
+        let label = windows_core::HSTRING::from(crate::i18n::tr(lang, label, &[]));
+        let item = env.CreateContextMenuItem(&label, None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
+        let (p, url) = (proxy.clone(), url.to_string());
+        let mut token = 0i64;
+        item.add_CustomItemSelected(
+            &CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                let _ = p.send_event(UserEvent::OpenLink(tab, url.clone(), window));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        items.InsertValueAtIndex(i as u32, &item)?;
+    }
+    Ok(())
+}
+
 /// Réglages communs au profil : protection contre le pistage et thème des sites.
 pub fn apply_profile(view: &wry::WebView, tracking: &str, scheme: &str) {
     unsafe {
@@ -442,6 +530,8 @@ pub fn setup(
         }
         setup_permissions(view, tab, private, tor, proxy.clone(), store.clone())?;
         setup_adblock(view, tab, proxy.clone(), store.clone())?;
+        // WebView2 trop ancien pour modifier son menu : il garde le sien.
+        let _ = setup_context_menu(view, tab, proxy.clone(), store.clone());
 
         // Téléchargements.
         let wv4: ICoreWebView2_4 = wv.cast()?;
@@ -736,6 +826,7 @@ fn setup_adblock(
                 }
                 *nav.borrow_mut() = uri;
                 adblock::reset_count(tab);
+                crate::video::forget_media(tab);
                 let _ = p.send_event(UserEvent::Blocked(tab, 0));
                 Ok(())
             })),
@@ -793,6 +884,8 @@ fn setup_adblock(
                     None => !adblock::same_site(&host, &source_host) && adblock::is_blocked(&host),
                 };
                 if !block {
+                    // Flux vidéo demandé par la page ou un lecteur intégré : gardé pour « Télécharger la vidéo ».
+                    crate::video::saw_request(tab, &uri, &source);
                     return Ok(());
                 }
                 {

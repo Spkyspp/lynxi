@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.3]
+
+### Fixes
+- **Right-click a video thumbnail to open it in a new tab.** When a preview was playing over the thumbnail, the right-click menu had no way to open the link. The menu now starts with *Open link in new tab* and *Open link in new window*, on every link and on video previews. The new tab stays private, in its container or in its "another country" (Tor) connection, like the tab it comes from.
+- A thumbnail preview no longer pops out as a floating video when you change tab.
+- Fix videos downloads.
+
 ## [0.19.2]
 
 ### Security review

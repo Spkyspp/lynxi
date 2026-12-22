@@ -178,6 +178,17 @@ const KEYS_JS: &str = r#"(() => {
     v.disablePictureInPicture = false;
     v.requestPictureInPicture().catch(() => send("pipfail"));
   };
+  // Lien sous la souris au dernier clic droit, pour le menu de Lynxi (win::setup_context_menu). Une vidéo posée
+  // par-dessus une miniature (aperçu de YouTube…) cache son lien à WebView2 : on le cherche dessous.
+  let ctxLink = "";
+  addEventListener("contextmenu", (e) => {
+    if (!e.isTrusted) return;
+    const under = document.elementsFromPoint(e.clientX, e.clientY);
+    const link = (n) => n && n.closest && n.closest("a[href]");
+    const a = e.composedPath().map(link).find(Boolean) || (under.some((n) => n.tagName === "VIDEO") && under.map(link).find(Boolean));
+    ctxLink = (a && typeof a.href === "string" && a.href) || "";
+  }, true);
+  Object.defineProperty(window, "__lxLink", { value: () => ctxLink, writable: false, configurable: false });
   // Écran partagé : signale quel côté a été cliqué.
   addEventListener("pointerdown", () => send("focused"), true);
   // Icône du site, pour l'onglet.
@@ -360,6 +371,8 @@ pub enum UserEvent {
     Load(u32, bool, String),     // (onglet, début du chargement ?, adresse)
     Title(u32, String),          // la page a changé de titre
     NewTab(u32, String),         // une page demande à ouvrir un lien dans un nouvel onglet
+    #[cfg_attr(not(windows), allow(dead_code))]
+    OpenLink(u32, String, bool), // lien choisi dans le menu du clic droit (true : dans une nouvelle fenêtre)
     PageFullscreen(u32, bool),   // une vidéo passe en plein écran
     FindResult(bool),            // résultat de la recherche dans la page
     Downloads,                   // un téléchargement a progressé
@@ -583,7 +596,34 @@ const VIDEO_BTN_JS: &str = r##"(() => {
   // Lu avant les scripts de la page : elle ne peut pas le remplacer pour lire ce qui est envoyé.
   const wv = window.chrome && window.chrome.webview;
   const post = wv && wv.postMessage ? wv.postMessage.bind(wv) : window.ipc.postMessage.bind(window.ipc);
-  let host = null, btn = null, timer = 0, raf = 0;
+  let host = null, btn = null, target = null, timer = 0, raf = 0;
+  // Page de la vidéo elle-même : dans un fil d'actualité, l'adresse de l'onglet n'est pas celle de la vidéo.
+  const POST = /\/(?:status|statuses|videos?|post|posts|p|reels?|tv|shorts|comments|clip|clips|pin|embed)\/[\w-]{4,}|\/watch\/?\?v=[\w-]+/i;
+  const postOf = (v) => {
+    const feed = document.querySelectorAll('article,[role="article"]').length > 1;
+    const pick = (box, dated) => {
+      const links = [...box.querySelectorAll("a[href]")].filter((a) => a.host === location.host && POST.test(a.pathname + a.search));
+      // Le lien de la date est celui du message ; sinon le premier (pas dans un article seul : ses liens mènent ailleurs).
+      const a = links.find((a) => a.querySelector("time")) || (dated ? null : links[0]);
+      if (!a) return "";
+      const status = a.pathname.match(/^.*?\/status(?:es)?\/\d+/);
+      return a.origin + (status ? status[0] : a.pathname + a.search);
+    };
+    const box = v.closest('article,[role="article"]');
+    if (box) return pick(box, !feed);
+    // Page d'une seule vidéo : son adresse suffit.
+    const many = document.querySelectorAll("video").length > 1;
+    if (POST.test(location.pathname + location.search) || (!many && location.pathname !== "/")) return "";
+    const size = v.getBoundingClientRect();
+    for (let e = v.parentElement, i = 0; e && e !== document.body && i < 15; e = e.parentElement, i++) {
+      // Plus grand que la carte de la vidéo : les liens seraient ceux d'autres vidéos.
+      const r = e.getBoundingClientRect();
+      if (e.querySelectorAll("video").length > 1 || r.height > size.height * 2.2 || r.width > size.width * 1.8) break;
+      const u = pick(e);
+      if (u) return u;
+    }
+    return "";
+  };
   const make = () => {
     host = document.createElement("lynxi-videodl");
     host.style.cssText = "all:initial;position:fixed;z-index:2147483647;left:0;top:0;display:none";
@@ -599,7 +639,9 @@ const VIDEO_BTN_JS: &str = r##"(() => {
     btn.addEventListener("pointerdown", (e) => e.stopPropagation());
     btn.addEventListener("click", (e) => {
       e.preventDefault(); e.stopPropagation(); hide();
-      if (e.isTrusted) post("key:__PAGEKEY__videodl");
+      if (!e.isTrusted || !target) return;
+      const many = document.querySelectorAll("video").length > 1;
+      post("key:__PAGEKEY__videopost:" + JSON.stringify({ u: postOf(target), p: target.poster || "", many }));
     });
     host.addEventListener("mouseenter", () => clearTimeout(timer));
     document.documentElement.appendChild(host);
@@ -615,6 +657,7 @@ const VIDEO_BTN_JS: &str = r##"(() => {
       return r.width >= 240 && r.height >= 135 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     });
     if (!v) { hide(); return; }
+    target = v;
     if (!host) make();
     if (!host.isConnected) document.documentElement.appendChild(host);
     const r = v.getBoundingClientRect();
@@ -664,6 +707,8 @@ const POPOUT_JS: &str = r##"(() => {
   };
   const real = (v) => {
     if (shortSite() || v.loop) return false;
+    // Aperçu qui se lance au survol d'une miniature YouTube : ce n'est pas la vidéo qu'on regarde.
+    if (v.closest("ytd-video-preview")) return false;
     if (v.videoWidth && v.videoHeight && v.videoWidth < v.videoHeight * 1.15) return false;
     if (Number.isFinite(v.duration) && v.duration > 0 && v.duration < 60) return false;
     return !snapFeed(v);
@@ -969,7 +1014,7 @@ struct App {
     /// Vidéo dont on propose les qualités : (onglet, description, onglet privé ?).
     video_pick: Option<(u32, video::Info, bool)>,
     /// Vidéo demandée pendant l'installation des outils : (onglet, adresse).
-    video_pending: Option<(u32, String)>,
+    video_pending: Option<(u32, String, Vec<video::Media>)>,
     /// Rapport du plantage de la dernière fois, à proposer de signaler.
     crash_report: Option<String>,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
@@ -1085,6 +1130,12 @@ fn with_engine_options<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBu
         let _ = args;
         builder
     }
+}
+
+/// Une page ne peut ouvrir que des pages web (pas de fichiers du PC, ni de data:/javascript:).
+pub fn openable(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    ["http://", "https://", "blob:http://", "blob:https://"].iter().any(|p| lower.starts_with(p))
 }
 
 /// Adresse locale (pas de passage forcé en HTTPS).
@@ -2098,6 +2149,25 @@ impl App {
         self.save_session();
     }
 
+    /// Ouvre un lien de l'onglet `opener` dans un nouvel onglet à côté de lui, ou dans une nouvelle fenêtre.
+    /// Le nouvel onglet garde ce qui protège celui d'où il vient : privé, conteneur, « autre pays »
+    /// (sans Tor, il s'ouvrirait avec la vraie adresse IP).
+    fn open_from(&mut self, opener: u32, url: String, window: bool) {
+        let private = self.tab(opener).map(|t| t.private).unwrap_or(false);
+        let country = self.tab(opener).and_then(|t| t.country.clone());
+        let opener = if opener >= PANEL_BASE { self.active } else { opener };
+        let id = self.add_tab(url, String::new(), private, Some(opener));
+        if let Some(t) = self.tab_mut(id) {
+            t.country = country;
+        }
+        if window {
+            self.win_reqs.push(WinReq::Move(id));
+        } else {
+            self.select(id);
+        }
+        self.save_session();
+    }
+
     /// Ajoute un onglet sans créer sa webview (elle sera créée quand on l'affichera).
     fn add_tab(&mut self, url: String, title: String, private: bool, after: Option<u32>) -> u32 {
         let id = self.next_id;
@@ -2225,7 +2295,9 @@ impl App {
                 let budget = std::cell::Cell::new((Instant::now(), 0u32));
                 move |req: wry::http::Request<String>| {
                 let body = req.body();
-                let command = page_command(body);
+                // Bouton « Télécharger » d'une vidéo, avec la page de cette vidéo (accepté seulement avec le secret).
+                let post = body.strip_prefix("key:").and_then(|k| k.strip_prefix(page_key())).and_then(|k| k.strip_prefix("videopost:"));
+                let command = if post.is_some() { Some("videodl") } else { page_command(body) };
                 if command.is_some_and(|k| HEAVY_KEYS.contains(&k)) {
                     let (since, n) = budget.get();
                     let (since, n) = if since.elapsed() > Duration::from_secs(4) { (Instant::now(), 0) } else { (since, n) };
@@ -2234,7 +2306,11 @@ impl App {
                     }
                     budget.set((since, n + 1));
                 }
-                if let Some(prefs) = body.strip_prefix("key:readerprefs:") {
+                if let Some(m) = post {
+                    if m.len() < 10_000 {
+                        let _ = p1.send_event(UserEvent::Key(id, format!("videopost:{m}")));
+                    }
+                } else if let Some(prefs) = body.strip_prefix("key:readerprefs:") {
                     let ok = prefs.split_once(':').map(|(t, s)| ["light", "sepia", "dark"].contains(&t) && s.parse::<u32>().is_ok());
                     if ok == Some(true) {
                         let _ = p1.send_event(UserEvent::Key(id, format!("readerprefs:{prefs}")));
@@ -2517,6 +2593,7 @@ impl App {
         let tab = self.tabs.remove(i);
         adblock::reset_count(id);
         if let Ok(mut b) = self.background_tabs.lock() { b.remove(&id); }
+        video::forget_media(id);
         if Self::main_profile(&tab) && tab.url.starts_with("http") {
             self.schedule_sweep();
         }
@@ -4946,6 +5023,12 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     self.page_moved(id, u);
                     return false;
                 }
+                if let Some(m) = cmd.strip_prefix("videopost:") {
+                    if id == self.active {
+                        self.video_post(m);
+                    }
+                    return false;
+                }
                 if let Some(m) = cmd.strip_prefix("pos:") {
                     self.media_position(id, m);
                     return false;
@@ -5088,11 +5171,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 self.sync();
             }
             UserEvent::NewTab(opener, url) => {
-                // Une page ne peut ouvrir que des pages web (pas de fichiers du PC, ni de data:/javascript:).
                 let lower = url.to_ascii_lowercase();
-                let allowed = ["http://", "https://", "blob:http://", "blob:https://"].iter().any(|p| lower.starts_with(p))
-                    || url.is_empty() || lower == "about:blank";
-                if !allowed {
+                if !openable(&url) && !url.is_empty() && lower != "about:blank" {
                     return false;
                 }
                 // Bloqueur : une page ne peut pas ouvrir de pub dans un nouvel onglet (pop-unders des sites
@@ -5122,18 +5202,14 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                         return false;
                     }
                 }
-                let private = self.tab(opener).map(|t| t.private).unwrap_or(false);
-                // Lien ouvert depuis un onglet « autre pays » : le nouvel onglet passe aussi par Tor
-                // (sinon il s'ouvrirait avec la vraie adresse IP).
-                let country = self.tab(opener).and_then(|t| t.country.clone());
-                let opener = if opener >= PANEL_BASE { self.active } else { opener };
                 let target = if url.is_empty() || lower == "about:blank" { internal_url("newtab") } else { url };
-                let id = self.add_tab(target, String::new(), private, Some(opener));
-                if let Some(t) = self.tab_mut(id) {
-                    t.country = country;
+                self.open_from(opener, target, false);
+            }
+            // Choisi par l'utilisateur dans le menu du clic droit : le bloqueur de pop-ups n'a pas à s'en mêler.
+            UserEvent::OpenLink(opener, url, window) => {
+                if openable(&url) {
+                    self.open_from(opener, url, window);
                 }
-                self.select(id);
-                self.save_session();
             }
             UserEvent::PageFullscreen(id, on) => {
                 if id == self.active {
@@ -6042,6 +6118,18 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
     /// Actions demandées par la page des téléchargements.
     /// « Télécharger la vidéo » (menu ⋮) : qualités proposées pour la vidéo de l'onglet actif.
     fn video_start(&mut self) {
+        self.video_of_tab(None, "", false);
+    }
+
+    /// Bouton « Télécharger » au survol d'une vidéo : la page de cette vidéo (u), son image d'attente (p)
+    /// et s'il y a d'autres vidéos autour (many).
+    fn video_post(&mut self, msg: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(msg) else { return };
+        let post = v["u"].as_str().filter(|u| !u.is_empty()).map(String::from);
+        self.video_of_tab(post, v["p"].as_str().unwrap_or(""), v["many"].as_bool() == Some(true));
+    }
+
+    fn video_of_tab(&mut self, post: Option<String>, poster: &str, many: bool) {
         let Some(t) = self.current() else { return };
         // Adresse lue dans la page à l'instant (YouTube change d'adresse sans recharger la page).
         let live = t.view.as_ref().and_then(|v| v.url().ok());
@@ -6056,7 +6144,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             self.show_info(text, vec![], Some(6));
             return;
         }
-        self.video_request(tab, url);
+        // La page annoncée par le bouton doit être sur le site de l'onglet.
+        let post = post.filter(|p| video::allowed_url(p) && adblock::same_site(&adblock::host_of(p), &adblock::host_of(&url)));
+        let media = video::media_for(tab, poster, many);
+        self.video_request(tab, post.unwrap_or(url), media);
     }
 
     /// Lien de vidéo collé dans la page Téléchargements.
@@ -6069,13 +6160,14 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             return;
         }
         let Some(tab) = self.current().filter(|t| t.country.is_none()).map(|t| t.id) else { return };
-        self.video_request(tab, url);
+        self.video_request(tab, url, Vec::new());
     }
 
-    fn video_request(&mut self, tab: u32, url: String) {
+    /// `media` : flux vus dans l'onglet, essayés si la page n'est pas reconnue.
+    fn video_request(&mut self, tab: u32, url: String, media: Vec<video::Media>) {
         let url = video::clean_url(&url);
         if !video::installed() {
-            self.video_pending = Some((tab, url));
+            self.video_pending = Some((tab, url, media));
             let mb = video::FIRST_DOWNLOAD_MB.to_string();
             let text = self.tr("Pour télécharger des vidéos, Lynxi utilise yt-dlp, FFmpeg et Deno, des programmes libres. Ils sont téléchargés une seule fois (environ {0} Mo) depuis leurs pages officielles, et vérifiés avant chaque utilisation.", &[&mb]);
             let buttons = vec![
@@ -6085,7 +6177,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             self.show_info(text, buttons, None);
             return;
         }
-        self.video_probe(tab, url);
+        self.video_probe(tab, url, media);
     }
 
     /// Taille lisible : « 350 Mo », « 1,2 Go ».
@@ -6099,12 +6191,13 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         format!("{n} {}", self.tr(unit, &[]))
     }
 
-    fn video_probe(&mut self, tab: u32, url: String) {
+    fn video_probe(&mut self, tab: u32, url: String, media: Vec<video::Media>) {
+        let title = self.tab(tab).map(|t| t.title.clone()).unwrap_or_default();
         let text = self.tr("Recherche des qualités disponibles…", &[]);
         self.show_info(text, vec![], None);
         let p = self.proxy.clone();
         std::thread::spawn(move || {
-            let msg = match video::probe(&url) {
+            let msg = match video::probe(&url, &media, &title) {
                 Ok(info) => video::Msg::Choices(info),
                 Err(e) => video::Msg::Failed(e),
             };
@@ -6145,8 +6238,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             }
             video::Msg::Installed => {
                 // On continue avec la vidéo demandée, si son onglet est encore là.
-                match self.video_pending.take().filter(|(t, _)| *t == tab && self.tab(tab).is_some()) {
-                    Some((_, url)) => self.video_probe(tab, url),
+                match self.video_pending.take().filter(|(t, ..)| *t == tab && self.tab(tab).is_some()) {
+                    Some((_, url, media)) => self.video_probe(tab, url, media),
                     None => self.close_info(),
                 }
             }
@@ -6183,6 +6276,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     } else {
                         format!("{} · {}", c.label, c.codec)
                     };
+                    let label = if info.several { format!("{} · {label}", self.tr("Vidéo {0}", &[&c.item.to_string()])) } else { label };
                     let size = if c.size > 0 { format!("~{}", self.human_size(c.size)) } else { String::new() };
                     items.push(json!({ "label": label, "sc": size, "cmd": format!("videopick:{i}") }));
                 }
@@ -6202,13 +6296,14 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let id = {
             let mut st = self.store.lock().unwrap();
             let id = st.start_download(info.url.clone(), dir.display().to_string(), c.size as i64, private, false);
-            st.set_download_video(id, c.format.clone(), c.audio, video::file_name(&info.title, c.audio));
+            st.set_download_video(id, c.format.clone(), c.audio, video::file_name(&info.title, c.audio), c.item, info.referer.clone());
             id
         };
         let limit = self.store.lock().unwrap().settings.dl_limit_kb as u64 * 1024;
         let connections = self.video_connections(private);
         let choice = Some((c.clone(), info.title.clone(), info.id.clone()));
-        let req = video::Request { id, url: info.url.clone(), dir, format: c.format, audio: c.audio, size: c.size, limit, connections, choice };
+        let name = if info.referer.is_empty() { String::new() } else { info.title.clone() };
+        let req = video::Request { id, url: info.url.clone(), referer: info.referer.clone(), name, item: c.item, dir, format: c.format, audio: c.audio, size: c.size, limit, connections, choice };
         video::start(req, self.video_notify());
         let text = self.tr("Téléchargement de « {0} » commencé.", &[&info.title]);
         let buttons = vec![(self.tr("Téléchargements", &[]), "downloads".to_string(), false)];
@@ -6230,6 +6325,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let req = video::Request {
             id: dl.id,
             url: dl.url.clone(),
+            name: if dl.video_referer.is_empty() { String::new() } else { dl.file.rsplit_once('.').map(|f| f.0).unwrap_or(&dl.file).to_string() },
+            referer: dl.video_referer.clone(),
+            item: dl.video_item,
             dir: std::path::PathBuf::from(&dl.path),
             format: dl.video.clone(),
             audio: dl.video_audio,
