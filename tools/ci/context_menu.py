@@ -12,6 +12,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true":
 
 EXE, OUT = os.path.abspath(sys.argv[1]), pathlib.Path(sys.argv[2])
 OUT.mkdir(parents=True, exist_ok=True)
+sys.stdout.reconfigure(encoding="utf-8")
 u = ctypes.windll.user32
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 hits = []
@@ -84,13 +85,13 @@ def shot(name):
         "[Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size);$i.Save('" + str(OUT / (name + ".png")) + "')"])
 
 
-def menu():
-    """Lignes du menu affiché (Windows UI Automation)."""
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
-        "$c=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,"
-        "[Windows.Automation.ControlType]::MenuItem);[Windows.Automation.AutomationElement]::RootElement.FindAll("
-        "[Windows.Automation.TreeScope]::Descendants,$c)|%{$_.Current.Name}"], capture_output=True, text=True, errors="replace")
-    return [x for x in r.stdout.splitlines() if x.strip()]
+def show_menu(x, y):
+    """Image du menu écrite dans le journal (base64), pour la voir sans télécharger les captures."""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Drawing;"
+        f"$i=New-Object Drawing.Bitmap 420,420;[Drawing.Graphics]::FromImage($i).CopyFromScreen({x - 60},{max(y - 120, 0)},0,0,$i.Size);"
+        "$m=New-Object IO.MemoryStream;$i.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg);[Convert]::ToBase64String($m.ToArray())"],
+        capture_output=True, text=True).stdout.strip()
+    print("  menu data:image/jpeg;base64," + out)
 
 
 def key(vk):
@@ -115,7 +116,8 @@ def run(name, band, button, port):
     time.sleep(1.5)
     shutil.rmtree(os.path.join(os.environ["LOCALAPPDATA"], "Lynxi"), ignore_errors=True)
     hits.clear()
-    subprocess.Popen([EXE, f"http://127.0.0.1:{port}/"])
+    log = open(OUT / (name + ".log"), "w+", encoding="utf-8", errors="replace")
+    subprocess.Popen([EXE, f"http://127.0.0.1:{port}/"], stdout=log, stderr=log)
     if not wait("/ready", 40):
         shot(name + "-start")
         return f"page never loaded, requests {hits}"
@@ -128,7 +130,7 @@ def run(name, band, button, port):
         click(x, y, 8, 16)
         time.sleep(1.5)
         shot(name + "-menu")
-        print(f"  menu {menu()}")
+        show_menu(x, y)
         key(0x28)  # flèche bas : première ligne du menu
         key(0x0D)
     else:
@@ -136,6 +138,7 @@ def run(name, band, button, port):
     got = wait("/shown", 8)
     time.sleep(0.5)
     shot(name + "-after")
+    print("".join("  | " + l for l in (OUT / (name + ".log")).read_text("utf-8", "replace").splitlines(True) if "menu" in l))
     print(f"  requests {hits}\n  windows before {before}\n  windows after  {windows()}")
     if not got:
         return "the link did not open"

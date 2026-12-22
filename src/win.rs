@@ -280,7 +280,10 @@ fn setup_context_menu(
                     return Ok(());
                 }
                 let url = CONTEXT_LINK.with(|l| l.borrow().clone()).filter(|l| l.0 == tab).map(|l| l.1).unwrap_or_default();
-                add_link_items(&env, &args, &url, &lang, tab, &proxy)?;
+                let res = add_link_items(&env, &args, &url, &lang, tab, &proxy);
+                if cfg!(debug_assertions) {
+                    eprintln!("menu contextuel sans lien, trouvé par la page : « {url} », {res:?}");
+                }
                 Ok(())
             })),
             &mut token,
@@ -323,6 +326,11 @@ unsafe fn add_link_items(
             &mut token,
         )?;
         items.InsertValueAtIndex(i as u32, &item)?;
+    }
+    if cfg!(debug_assertions) {
+        let _ = items.Count(&mut n);
+        let names: Vec<String> = (0..n).filter_map(|i| items.GetValueAtIndex(i).ok()).map(|i| pwstr(|p| i.Label(p))).collect();
+        eprintln!("menu contextuel : {names:?}");
     }
     Ok(())
 }
@@ -525,7 +533,10 @@ pub fn setup(
         setup_permissions(view, tab, private, tor, proxy.clone(), store.clone())?;
         setup_adblock(view, tab, proxy.clone(), store.clone())?;
         // WebView2 trop ancien pour modifier son menu : il garde le sien.
-        let _ = setup_context_menu(view, tab, proxy.clone(), store.clone());
+        let menu = setup_context_menu(view, tab, proxy.clone(), store.clone());
+        if cfg!(debug_assertions) {
+            eprintln!("menu contextuel : {menu:?}");
+        }
 
         // Téléchargements.
         let wv4: ICoreWebView2_4 = wv.cast()?;
