@@ -891,7 +891,7 @@ fn clipboard_changed() {
 
 struct SmallWindow {
     /// Gardée ouverte tant que la fenêtre existe.
-    _view: wry::WebView,
+    view: wry::WebView,
     /// Onglet qui l'a ouverte.
     opener: u32,
     proxy: EventLoopProxy<UserEvent>,
@@ -914,6 +914,13 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
                 }
                 return LRESULT(0);
             }
+            // La petite fenêtre a elle-même demandé une fenêtre (voir watch_again).
+            WM_APP => {
+                if let Some(wv) = POPUPS.with(|p| p.borrow().get(&(h.0 as isize)).map(|p| p.view.webview())) {
+                    watch_again(&wv);
+                }
+                return LRESULT(0);
+            }
             WM_TIMER => {
                 let _ = KillTimer(Some(h), 1);
                 clipboard_changed();
@@ -926,7 +933,7 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
                 drop(popup);
                 let _ = DestroyWindow(h);
                 if let Some((opener, proxy)) = from {
-                    let _ = proxy.send_event(UserEvent::PopupClosed(opener));
+                    let _ = proxy.send_event(UserEvent::PopupClosed(opener, true));
                 }
                 return LRESULT(0);
             }
@@ -1008,6 +1015,7 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
             })
             .with_new_window_req_handler(move |u, _| {
                 let _ = px2.send_event(UserEvent::NewTab(opener, u));
+                let _ = PostMessageW(Some(HWND(hwnd.0)), WM_APP, WPARAM(0), LPARAM(0));
                 wry::NewWindowResponse::Deny
             })
             .build(&raw);
@@ -1032,7 +1040,7 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
         let _ = setup_adblock(&view, id, proxy.clone(), store.clone());
         let _ = setup_app_links(&wv, proxy.clone());
         let _ = setup_downloads(&wv, id, private, tor, proxy.clone(), store);
-        POPUPS.with(|p| p.borrow_mut().insert(hwnd.0 as isize, SmallWindow { _view: view, opener, proxy }));
+        POPUPS.with(|p| p.borrow_mut().insert(hwnd.0 as isize, SmallWindow { view, opener, proxy }));
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         Some(wv)
@@ -1151,10 +1159,20 @@ unsafe fn watch_requests(wv: &ICoreWebView2) -> windows_core::Result<()> {
     Ok(())
 }
 
-/// Quand une petite fenêtre se ferme, WebView2 cesse de montrer à Lynxi les requêtes de l'onglet qui l'a ouverte :
-/// plus de bloqueur, plus de sites dangereux arrêtés, plus de pages internes. On le lui redemande.
-pub fn watch_again(view: &wry::WebView) {
+/// Quand une fenêtre demandée par une page est refusée (Lynxi l'ouvre dans un onglet) ou se ferme, WebView2 cesse de
+/// montrer à Lynxi les requêtes de cette page : plus de bloqueur, plus de sites dangereux arrêtés, plus de pages
+/// internes dans cet onglet. On le lui redemande.
+pub fn watch_tab_again(view: &wry::WebView) {
+    watch_again(&view.webview());
+}
+
+/// Titre de la page affichée.
+pub fn page_title(view: &wry::WebView) -> String {
     let wv = view.webview();
+    pwstr(|t| unsafe { wv.DocumentTitle(t) })
+}
+
+fn watch_again(wv: &ICoreWebView2) {
     unsafe {
         // Celui des pages internes (posé par wry à la création de la vue).
         if let Ok(w) = wv.cast::<ICoreWebView2_22>() {
@@ -1162,7 +1180,7 @@ pub fn watch_again(view: &wry::WebView) {
             let _ = w.RemoveWebResourceRequestedFilterWithRequestSourceKinds(w!("http://lynxi.*"), all, kinds);
             let _ = w.AddWebResourceRequestedFilterWithRequestSourceKinds(w!("http://lynxi.*"), all, kinds);
         }
-        let _ = watch_requests(&wv);
+        let _ = watch_requests(wv);
     }
 }
 

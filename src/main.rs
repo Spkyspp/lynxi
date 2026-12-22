@@ -419,7 +419,7 @@ pub enum UserEvent {
     #[cfg_attr(not(windows), allow(dead_code))]
     ClipboardTrap(String),       // commande piégée retirée du presse-papiers
     #[cfg_attr(not(windows), allow(dead_code))]
-    PopupClosed(u32),            // petite fenêtre fermée : (onglet qui l'avait ouverte)
+    PopupClosed(u32, bool),      // nouvelle fenêtre refusée ou refermée : (onglet qui la voulait, vraie petite fenêtre)
     #[cfg_attr(not(windows), allow(dead_code))]
     AppLink(String),             // lien vers un programme dangereux refusé (adresse)
     Clean(u32, String),          // lien propre : (onglet, adresse sans pistage à ouvrir à la place)
@@ -1152,6 +1152,16 @@ fn with_engine_options<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBu
 pub fn openable(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     ["http://", "https://", "blob:http://", "blob:https://"].iter().any(|p| lower.starts_with(p))
+}
+
+/// Fait quelque chose en sortant d'une fonction, quel que soit le chemin.
+#[cfg(windows)]
+struct OnDrop<F: Fn()>(F);
+#[cfg(windows)]
+impl<F: Fn()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
 }
 
 /// Adresse locale (pas de passage forcé en HTTPS).
@@ -2264,7 +2274,7 @@ impl App {
 
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         #[cfg(windows)]
-        let (st4, popup_tor) = (self.store.clone(), tor_port.is_some());
+        let (st4, popup_tor, p5) = (self.store.clone(), tor_port.is_some(), self.proxy.clone());
         let background = self.background_tabs.clone();
         let register_protocol = if tor_port.is_some() {
             cfg!(windows) || !std::mem::replace(&mut self.tor_protocol, true)
@@ -2418,6 +2428,11 @@ impl App {
                 let _ = p3.send_event(UserEvent::Title(id, title));
             })
             .with_new_window_req_handler(move |url, features| {
+                // Refusée ou ouverte dans un onglet : la vue doit redemander ses requêtes (voir win::watch_again).
+                #[cfg(windows)]
+                let _again = OnDrop(|| {
+                    let _ = p5.send_event(UserEvent::PopupClosed(id, false));
+                });
                 // Onglet caché : refusé (pas de popup ni d'onglet ouvert « dans le dos » de l'utilisateur).
                 if background.lock().map(|b| b.contains(&id)).unwrap_or(false) {
                     return wry::NewWindowResponse::Deny;
@@ -4577,7 +4592,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let tab = match &ev {
             E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
             | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
-            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id)
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id, _)
             | E::Cosmetic(id, _) | E::Picked(id, _) | E::Media(id, _) => Some(*id),
             _ => None,
         };
@@ -5198,6 +5213,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 } else {
                     // Le zoom est conservé d'une page à l'autre dans l'onglet.
                     if let Some(v) = &t.view { let _ = v.zoom(t.zoom); }
+                    // Page rechargée : même titre, donc WebView2 ne l'annonce pas une deuxième fois.
+                    #[cfg(windows)]
+                    if let (true, Some(v)) = (t.title.is_empty(), &t.view) {
+                        t.title = win::page_title(v);
+                    }
                 }
                 let record = !started && !t.private && url.starts_with("http") && internal_page(&url).is_none();
                 let title = t.title.clone();
@@ -5616,13 +5636,13 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 ];
                 self.show_info(text, buttons, None);
             }
-            UserEvent::PopupClosed(id) => {
+            UserEvent::PopupClosed(id, real) => {
                 let view = if id >= PANEL_BASE { self.panel_views.get(&(id - PANEL_BASE)) } else { self.tab(id).and_then(|t| t.view.as_ref()) };
                 if let Some(v) = view {
                     #[cfg(windows)]
-                    win::watch_again(v);
+                    win::watch_tab_again(v);
                     // Le clavier revient à la page : sinon, même Ctrl+L ne ferait rien avant un clic.
-                    if id >= PANEL_BASE || id == self.active {
+                    if real && (id >= PANEL_BASE || id == self.active) {
                         let _ = v.focus();
                     }
                 }

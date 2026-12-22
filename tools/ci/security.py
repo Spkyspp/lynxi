@@ -36,6 +36,7 @@ const steps=[
  ()=>{open(BAD+"/popup","c","width=420,height=320")},
  ()=>{location.href="ms-msdt:/id PCWDiagnostic"},
  ()=>{location.href=BAD+"/link"},
+ ()=>{open("/onglet")},
 ];let n=+location.search.slice(1);addEventListener("click",()=>{const f=steps[n++];p.textContent=n;say("step"+n,1);if(f)f()});setTimeout(()=>say("ready",1),1500)</script>"""
 POPUP = """<!DOCTYPE html><title>Connexion</title><h1>Connexion</h1><script>
 fetch("/say?popup-opener="+!!window.opener);setTimeout(()=>{opener&&opener.postMessage("connecte","*");setTimeout(()=>window.close(),2500)},1500)</script>"""
@@ -256,6 +257,7 @@ check("its title shows the site", any(t.startswith("127.0.0.1") for t in titles)
 check("it can answer the page", bool(wait(lambda: said("popup-message"), 8)))
 check("it closes itself", got == "true" and bool(wait(lambda: not any(w[1].startswith("127.0.0.1") for w in windows()), 8)), str([w[1] for w in windows()]))
 
+time.sleep(1.5)
 warned("after a small window", 3)
 click(main)
 time.sleep(5)
@@ -290,6 +292,15 @@ click(main)
 time.sleep(4)
 check("link to a dangerous site is not opened", said("step8") and not from_bad() and title().startswith("Site dangereux"), title() + str(from_bad()))
 shot("lien-dangereux", True)
+# Lien ouvert dans un nouvel onglet, puis onglet fermé.
+shield("before a new tab", 8)
+click(main)
+check("link opens in a new tab", bool(wait(lambda: any("/onglet" in h for h in hits), 8)))
+time.sleep(1.5)
+u.SetForegroundWindow(main[0])
+press(0x11, 0x57)
+time.sleep(1.5)
+warned("after a link opened in a new tab", 8)
 
 running = lambda: subprocess.run('tasklist /FI "IMAGENAME eq lynxi.exe"', shell=True, capture_output=True, text=True).stdout
 check("Lynxi is still running", "lynxi.exe" in running().lower())
