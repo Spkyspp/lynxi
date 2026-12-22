@@ -17,6 +17,8 @@ use windows_core::{w, Interface, BOOL, PWSTR};
 use wry::WebViewExtWindows;
 
 thread_local! {
+    /// Lien trouvé par la page au dernier clic droit : (onglet, adresse).
+    static CONTEXT_LINK: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
     /// Téléchargements en cours, pour pouvoir les annuler.
     static OPERATIONS: RefCell<HashMap<u32, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
     /// Autorisations en attente de la réponse de l'utilisateur.
@@ -245,9 +247,13 @@ fn setup_pdf(
     Ok(())
 }
 
+pub fn set_context_link(tab: u32, url: &str) {
+    CONTEXT_LINK.with(|l| *l.borrow_mut() = Some((tab, url.to_string())));
+}
+
 /// Clic droit sur un lien : « Ouvrir dans un nouvel onglet » et « dans une nouvelle fenêtre », gérés par Lynxi.
 /// WebView2 ne propose que sa propre « nouvelle fenêtre », et rien du tout quand une vidéo cache le lien
-/// (aperçu des miniatures de YouTube) : le script de la page (`__lxLink`) retrouve alors le lien dessous.
+/// (aperçu des miniatures de YouTube) : le script de la page retrouve alors le lien dessous (`set_context_link`).
 fn setup_context_menu(
     view: &wry::WebView,
     tab: u32,
@@ -259,8 +265,8 @@ fn setup_context_menu(
     unsafe {
         let env = wv.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment9>()?;
         wv.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(
-            &ContextMenuRequestedEventHandler::create(Box::new(move |sender, args| {
-                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+            &ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
                 let lang = crate::i18n::resolve(&store.lock().unwrap().settings.language);
                 let target = args.ContextMenuTarget()?;
                 let mut has_link = BOOL::default();
@@ -273,20 +279,8 @@ fn setup_context_menu(
                 if !main_frame.as_bool() {
                     return Ok(());
                 }
-                // Le menu attend la réponse de la page (Complete est appelé dans tous les cas).
-                let deferral = args.GetDeferral()?;
-                let (env, proxy, args, done) = (env.clone(), proxy.clone(), args.clone(), deferral.clone());
-                let asked = sender.ExecuteScript(
-                    w!("window.__lxLink ? window.__lxLink() : ''"),
-                    &ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
-                        let url: String = serde_json::from_str(&json).unwrap_or_default();
-                        let _ = add_link_items(&env, &args, &url, &lang, tab, &proxy);
-                        done.Complete()
-                    })),
-                );
-                if asked.is_err() {
-                    deferral.Complete()?;
-                }
+                let url = CONTEXT_LINK.with(|l| l.borrow().clone()).filter(|l| l.0 == tab).map(|l| l.1).unwrap_or_default();
+                add_link_items(&env, &args, &url, &lang, tab, &proxy)?;
                 Ok(())
             })),
             &mut token,

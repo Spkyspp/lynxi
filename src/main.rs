@@ -178,17 +178,18 @@ const KEYS_JS: &str = r#"(() => {
     v.disablePictureInPicture = false;
     v.requestPictureInPicture().catch(() => send("pipfail"));
   };
-  // Lien sous la souris au dernier clic droit, pour le menu de Lynxi (win::setup_context_menu). Une vidéo posée
+  // Lien sous la souris au clic droit, pour le menu de Lynxi (win::setup_context_menu). Une vidéo posée
   // par-dessus une miniature (aperçu de YouTube…) cache son lien à WebView2 : on le cherche dessous.
-  let ctxLink = "";
-  addEventListener("contextmenu", (e) => {
-    if (!e.isTrusted) return;
+  // Envoyé dès que le bouton est enfoncé : le menu ne s'ouvre qu'au relâchement.
+  const ctxLink = (e) => {
+    if (!e.isTrusted || (e.type === "mousedown" && e.button !== 2)) return;
     const under = document.elementsFromPoint(e.clientX, e.clientY);
     const link = (n) => n && n.closest && n.closest("a[href]");
     const a = e.composedPath().map(link).find(Boolean) || (under.some((n) => n.tagName === "VIDEO") && under.map(link).find(Boolean));
-    ctxLink = (a && typeof a.href === "string" && a.href) || "";
-  }, true);
-  Object.defineProperty(window, "__lxLink", { value: () => ctxLink, writable: false, configurable: false });
+    send("ctxlink:" + ((a && typeof a.href === "string" && a.href) || ""));
+  };
+  addEventListener("mousedown", ctxLink, true);
+  addEventListener("contextmenu", ctxLink, true);
   // Écran partagé : signale quel côté a été cliqué.
   addEventListener("pointerdown", () => send("focused"), true);
   // Icône du site, pour l'onglet.
@@ -2305,6 +2306,13 @@ impl App {
                         return;
                     }
                     budget.set((since, n + 1));
+                }
+                #[cfg(windows)]
+                if let Some(u) = body.strip_prefix("key:").and_then(|k| k.strip_prefix(page_key())).and_then(|k| k.strip_prefix("ctxlink:")) {
+                    if u.len() < 8192 {
+                        win::set_context_link(id, u);
+                    }
+                    return;
                 }
                 if let Some(m) = post {
                     if m.len() < 10_000 {

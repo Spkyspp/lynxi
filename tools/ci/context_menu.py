@@ -84,6 +84,15 @@ def shot(name):
         "[Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size);$i.Save('" + str(OUT / (name + ".png")) + "')"])
 
 
+def menu():
+    """Lignes du menu affiché (Windows UI Automation)."""
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
+        "$c=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty,"
+        "[Windows.Automation.ControlType]::MenuItem);[Windows.Automation.AutomationElement]::RootElement.FindAll("
+        "[Windows.Automation.TreeScope]::Descendants,$c)|%{$_.Current.Name}"], capture_output=True, text=True, errors="replace")
+    return [x for x in r.stdout.splitlines() if x.strip()]
+
+
 def key(vk):
     u.keybd_event(vk, 0, 0, 0)
     time.sleep(0.05)
@@ -119,6 +128,7 @@ def run(name, band, button, port):
         click(x, y, 8, 16)
         time.sleep(1.5)
         shot(name + "-menu")
+        print(f"  menu {menu()}")
         key(0x28)  # flèche bas : première ligne du menu
         key(0x0D)
     else:
