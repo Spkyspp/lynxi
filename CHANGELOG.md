@@ -7,6 +7,9 @@
 - If you already use Lynxi, nothing changes: your settings are kept, and automatic updates don't ask anything.
 - The [privacy policy](https://github.com/Spkyspp/lynxi/blob/main/PRIVACY.md) and the [code signing policy](https://github.com/Spkyspp/lynxi/blob/main/CODE_SIGNING_POLICY.md) now have their own pages.
 
+### Fixes
+- **Installer text is readable again in every language**: accents were garbled in French, Spanish, German and Portuguese, and Russian, Chinese, Japanese, Hindi and Arabic could not be read at all.
+
 ## [0.20.0]
 
 ### Virus and scam protection
