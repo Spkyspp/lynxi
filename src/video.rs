@@ -1500,8 +1500,7 @@ fn run(req: &Request, ctl: &AtomicU8, killer: &Mutex<Option<Killer>>, inner: &Mu
         let e = error_line(&err);
         return Err(if e.is_empty() { "yt-dlp".into() } else { e });
     }
-    #[cfg(windows)]
-    crate::accel::mark_of_the_web(&file, &req.url, "");
+    crate::threats::check_file(&file, &req.url, "")?;
     Ok(file)
 }
 
@@ -1627,8 +1626,7 @@ fn run_accelerated(
     std::fs::rename(&merged, &fin).map_err(|e| e.to_string())?;
     clear_streams(tmp);
     let fin = fin.display().to_string();
-    #[cfg(windows)]
-    crate::accel::mark_of_the_web(&fin, &req.url, "");
+    crate::threats::check_file(&fin, &req.url, "")?;
     Ok(Some(fin))
 }
 

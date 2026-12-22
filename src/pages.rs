@@ -12,7 +12,7 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "lynxi";
-pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles", "country", "notes"];
+pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles", "country", "notes", "danger"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://lynxi.localhost/).
 pub fn internal_url(page: &str) -> String {
@@ -72,6 +72,11 @@ pub fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Encodage d'une adresse pour la mettre dans une autre (tout sauf les lettres et les chiffres).
+pub fn percent_encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// Dossier proposé pour la synchronisation : OneDrive s'il existe, sinon Documents.
@@ -202,8 +207,9 @@ pub fn handler(
                     let doh = crate::DOH.iter().find(|d| d.0 == s.doh).map(|d| d.1).unwrap_or("");
                     json_resp(json!({
                         "since": st.privacy.since, "blocked": st.privacy.blocked, "upgrades": st.privacy.upgrades,
-                        "banners": st.privacy.banners, "cleaned": st.privacy.cleaned, "hosts": hosts,
+                        "banners": st.privacy.banners, "cleaned": st.privacy.cleaned, "threats": st.privacy.threats, "hosts": hosts,
                         "protections": [
+                            ["Sites dangereux bloqués", s.threats],
                             ["Bloqueur de pubs et de traqueurs", s.adblock],
                             [format!("Protection contre le pistage : {}", match s.tracking.as_str() { "balanced" => "Équilibrée", "basic" => "De base", "off" => "Désactivée", _ => "Stricte" }), s.tracking != "off"],
                             ["Cookies tiers bloqués", s.block_third_party_cookies],
@@ -251,6 +257,7 @@ pub fn handler(
                         "fonts": crate::theme::FONTS.iter().map(|f| json!([f.0, f.1, f.2])).collect::<Vec<_>>(),
                         "wallpapers": crate::theme::WALLPAPERS.iter().map(|w| json!([w.0, w.1, w.2])).collect::<Vec<_>>(),
                         "settings": st.settings,
+                        "threatCount": crate::threats::count(),
                         "engines": engines,
                         "version": env!("CARGO_PKG_VERSION"),
                         // Mises à jour : seulement la version Windows (installée avec l'installateur).
@@ -579,6 +586,10 @@ pub fn handler(
                                 return respond(500, "text/plain", e.into_bytes());
                             }
                         }
+                        // « Continuer quand même » sur la page d'avertissement d'un site dangereux.
+                        "danger-allow" => {
+                            crate::threats::allow(&s("url"));
+                        }
                         "video-url" => {
                             let url = s("url");
                             drop(st);
@@ -738,6 +749,9 @@ pub fn handler(
                                 "vertical_tabs" => st.settings.vertical_tabs = v,
                                 "block_third_party_cookies" => st.settings.block_third_party_cookies = v,
                                 "https_only" => st.settings.https_only = v,
+                                "threats" => st.settings.threats = v,
+                                "clipboard_guard" => st.settings.clipboard_guard = v,
+                                "smartscreen" => st.settings.smartscreen = v,
                                 "webrtc_protect" => st.settings.webrtc_protect = v,
                                 "cookie_banners" => st.settings.cookie_banners = v,
                                 "gpc" => st.settings.gpc = v,
@@ -763,7 +777,7 @@ pub fn handler(
                             drop(st);
                             let action = if key == "passwords" || key == "autofill" { "autofill:0" } else if key == "mouse_gestures" || key == "video_popout" { "keys:0" } else { "refresh:0" };
                             let _ = proxy.lock().unwrap().send_event(UserEvent::Action(action.into()));
-                            if key == "adblock" {
+                            if key == "adblock" || key == "threats" {
                                 let _ = proxy.lock().unwrap().send_event(UserEvent::Action("filters:0".into()));
                             }
                         }

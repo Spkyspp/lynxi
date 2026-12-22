@@ -145,6 +145,16 @@ unsafe fn begin_accel(args: ICoreWebView2DownloadStartingEventArgs, deferral: IC
 pub fn accel_decide(id: u32, req: Option<crate::accel::Request>, store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent>) {
     let Some((args, deferral, taken)) = PENDING.with(|p| p.borrow_mut().remove(&id)) else { return };
     unsafe {
+        // Le lien a mené à un site connu pour distribuer des virus.
+        if req.as_ref().is_some_and(|r| crate::threats::blocked_url(&r.probe.url)) {
+            taken.set(true);
+            let _ = args.SetCancel(true);
+            let _ = deferral.Complete();
+            OPERATIONS.with(|ops| ops.borrow_mut().remove(&id));
+            fail_download(&store, id, crate::threats::BAD_SITE);
+            let _ = proxy.send_event(UserEvent::Downloads);
+            return;
+        }
         if let Some(req) = req {
             taken.set(true);
             let _ = args.SetCancel(true);
@@ -156,6 +166,14 @@ pub fn accel_decide(id: u32, req: Option<crate::accel::Request>, store: Arc<Mute
             let _ = deferral.Complete();
         }
     }
+}
+
+/// Téléchargement refusé par Lynxi, avec la raison affichée dans la liste.
+fn fail_download(store: &Arc<Mutex<Store>>, id: u32, why: &str) {
+    let mut s = store.lock().unwrap();
+    let lang = crate::i18n::resolve(&s.settings.language);
+    s.set_download_error(id, crate::errors::friendly(&lang, why));
+    s.finish_download(id, "failed", None);
 }
 
 /// Annule un téléchargement encore en cours de vérification.
@@ -394,6 +412,17 @@ fn setup_permissions(
                     _ => return Ok(()), // autres : comportement par défaut de WebView2
                 };
                 let Some(origin) = crate::passwords::origin_of(&pwstr(|u| args.Uri(u))) else { return Ok(()) };
+                // Notifications demandées sans que l'utilisateur ait cliqué (sites de streaming, fausses alertes de virus) :
+                // refusées sans rien afficher, comme dans Firefox. Rien n'est retenu : un clic pourra les redemander.
+                let mut clicked = BOOL::default();
+                let _ = args.IsUserInitiated(&mut clicked);
+                if kind == "notifications" && !clicked.as_bool() && store.lock().unwrap().perm(&origin, kind).is_none() {
+                    if let Ok(a3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                        let _ = a3.SetSavesInProfile(false);
+                    }
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                    return Ok(());
+                }
                 // Lynxi retient lui-même les choix (WebView2 ne doit pas les enregistrer en plus).
                 if let Ok(a3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
                     let _ = a3.SetSavesInProfile(false);
@@ -527,13 +556,49 @@ pub fn setup(
         }
         setup_permissions(view, tab, private, tor, proxy.clone(), store.clone())?;
         setup_adblock(view, tab, proxy.clone(), store.clone())?;
+        setup_app_links(&wv, proxy.clone())?;
         // WebView2 trop ancien pour modifier son menu : il garde le sien.
         let menu = setup_context_menu(view, tab, proxy.clone(), store.clone());
         if cfg!(debug_assertions) {
             eprintln!("menu contextuel : {menu:?}");
         }
 
-        // Téléchargements.
+        setup_downloads(&wv, tab, private, tor, proxy, store)
+    }
+}
+
+/// Liens « programme: » (ms-msdt:, search-ms:…) : ceux qui servent à installer des virus sont refusés sans question.
+/// Les autres (discord:, steam:, mailto:…) gardent la question de WebView2.
+fn setup_app_links(wv: &ICoreWebView2, proxy: EventLoopProxy<UserEvent>) -> windows_core::Result<()> {
+    let Ok(wv18) = wv.cast::<ICoreWebView2_18>() else { return Ok(()) };
+    let mut token = 0i64;
+    unsafe {
+        wv18.add_LaunchingExternalUriScheme(
+            &LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let uri = pwstr(|u| args.Uri(u));
+                if crate::threats::dangerous_scheme(&uri) {
+                    args.SetCancel(true)?;
+                    let _ = proxy.send_event(UserEvent::AppLink(uri));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
+    }
+}
+
+/// Téléchargements d'une vue (onglet, panneau ou petite fenêtre).
+fn setup_downloads(
+    wv: &ICoreWebView2,
+    tab: u32,
+    private: bool,
+    tor: bool,
+    proxy: EventLoopProxy<UserEvent>,
+    store: Arc<Mutex<Store>>,
+) -> windows_core::Result<()> {
+    let mut token = 0i64;
+    unsafe {
         let wv4: ICoreWebView2_4 = wv.cast()?;
         wv4.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |sender, args| {
@@ -548,6 +613,13 @@ pub fn setup(
                 args.SetHandled(true)?;
 
                 let id = store.lock().unwrap().start_download(url.clone(), path.clone(), total, private, tor);
+                // Site connu pour distribuer des virus : rien n'est écrit sur le disque.
+                if crate::threats::blocked_url(&url) {
+                    args.SetCancel(true)?;
+                    fail_download(&store, id, crate::threats::BAD_SITE);
+                    let _ = proxy.send_event(UserEvent::Downloads);
+                    return Ok(());
+                }
                 OPERATIONS.with(|ops| ops.borrow_mut().insert(id, op.clone()));
                 let _ = proxy.send_event(UserEvent::Downloads);
                 // Vrai quand Lynxi a repris le téléchargement avec son moteur accéléré : WebView2
@@ -634,8 +706,16 @@ pub fn setup(
                             }
                             return Ok(());
                         }
+                        let path = pwstr(|p| op.ResultFilePath(p));
                         let result = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                            "done"
+                            // WebView2 a déjà fait passer l'antivirus de Windows.
+                            if crate::threats::disguised_program(std::path::Path::new(&path)) {
+                                let _ = std::fs::remove_file(&path);
+                                fail_download(&st, id, crate::threats::DISGUISED);
+                                "failed"
+                            } else {
+                                "done"
+                            }
                         } else {
                             let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
                             let _ = op.InterruptReason(&mut reason);
@@ -664,7 +744,6 @@ pub fn setup(
                                 "failed"
                             }
                         };
-                        let path = pwstr(|p| op.ResultFilePath(p));
                         st.lock().unwrap().finish_download(id, result, Some(path).filter(|p| !p.is_empty()));
                         OPERATIONS.with(|ops| ops.borrow_mut().remove(&id));
                         let _ = px.send_event(UserEvent::Downloads);
@@ -678,6 +757,273 @@ pub fn setup(
         )?;
     }
     Ok(())
+}
+
+/// Fait vérifier un fichier par l'antivirus de Windows, comme le font les navigateurs (IAttachmentExecute).
+/// Renvoie false s'il est refusé (Windows l'a alors souvent déjà effacé).
+pub fn antivirus_accepts(path: &str, url: &str) -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{AttachmentServices, IAttachmentExecute};
+    use windows_core::HSTRING;
+    // Identifie Lynxi auprès de Windows.
+    const LYNXI: windows_core::GUID = windows_core::GUID::from_u128(0x6f1d3c52_8a0e_4b7c_9d55_2e4a7b90c3f1);
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let res = CoCreateInstance::<_, IAttachmentExecute>(&AttachmentServices, None, CLSCTX_ALL).map(|a| {
+            let _ = a.SetClientGuid(&LYNXI);
+            let _ = a.SetLocalPath(&HSTRING::from(path));
+            let _ = a.SetSource(&HSTRING::from(if url.starts_with("http") { url } else { "about:internet" }));
+            a.Save()
+        });
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        match res {
+            // Service indisponible : la protection en temps réel de Windows reste là.
+            Err(_) => true,
+            Ok(saved) => {
+                // E_FAIL : virus trouvé. INET_E_SECURITY_PROBLEM : interdit par l'administrateur du PC.
+                let refused = saved.err().is_some_and(|e| matches!(e.code().0 as u32, 0x8000_4005 | 0x800c_000e));
+                !refused && std::path::Path::new(path).exists()
+            }
+        }
+    }
+}
+
+// ----- Presse-papiers -----
+
+thread_local! {
+    static CLIPBOARD: RefCell<Option<(Arc<Mutex<Store>>, EventLoopProxy<UserEvent>)>> = const { RefCell::new(None) };
+    /// Texte que l'utilisateur a choisi de remettre : plus jamais retiré.
+    static CLIP_OK: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Petites fenêtres ouvertes par des sites (connexion Google…), par poignée de fenêtre.
+    static POPUPS: RefCell<HashMap<isize, wry::WebView>> = RefCell::new(HashMap::new());
+}
+
+/// Surveille ce que les sites mettent dans le presse-papiers : une commande piégée (« colle ça dans Exécuter pour
+/// prouver que tu n'es pas un robot ») est retirée avant de pouvoir être collée. Seulement quand Lynxi est au premier
+/// plan : ce que tu copies dans un autre programme n'est jamais lu.
+pub fn watch_clipboard(store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent>) {
+    use windows::Win32::System::DataExchange::AddClipboardFormatListener;
+    use windows::Win32::UI::WindowsAndMessaging::HWND_MESSAGE;
+    CLIPBOARD.with(|c| *c.borrow_mut() = Some((store, proxy)));
+    unsafe {
+        if let Some(h) = raw_window("", 0, (0, 0, 0, 0), Some(HWND_MESSAGE)) {
+            let _ = AddClipboardFormatListener(h);
+        }
+    }
+}
+
+unsafe fn clipboard_text() -> Option<String> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    // Un autre programme peut le tenir ouvert un court instant.
+    if !(0..5).any(|i| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(5 * i)); false }) {
+        return None;
+    }
+    let text = GetClipboardData(13).ok().and_then(|h| {
+        let g = HGLOBAL(h.0);
+        let p = GlobalLock(g) as *const u16;
+        if p.is_null() {
+            return None;
+        }
+        let max = (GlobalSize(g) / 2).min(20_001);
+        let all = std::slice::from_raw_parts(p, max);
+        let s = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or(&[]));
+        let _ = GlobalUnlock(g);
+        Some(s)
+    });
+    let _ = CloseClipboard();
+    text
+}
+
+/// Remplace le contenu du presse-papiers ("" : le vide).
+unsafe fn set_clipboard(text: &str) -> bool {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    if OpenClipboard(None).is_err() {
+        return false;
+    }
+    let mut ok = EmptyClipboard().is_ok();
+    if ok && !text.is_empty() {
+        let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+        ok = false;
+        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
+            let p = GlobalLock(g) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+                let _ = GlobalUnlock(g);
+                ok = SetClipboardData(13, Some(HANDLE(g.0))).is_ok();
+            }
+        }
+    }
+    let _ = CloseClipboard();
+    ok
+}
+
+/// « La remettre » : l'utilisateur connaît cette commande.
+pub fn restore_clipboard(text: &str) {
+    CLIP_OK.with(|c| *c.borrow_mut() = text.to_string());
+    unsafe {
+        set_clipboard(text);
+    }
+}
+
+fn clipboard_changed() {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    CLIPBOARD.with(|c| {
+        let c = c.borrow();
+        let Some((store, proxy)) = c.as_ref() else { return };
+        unsafe {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+            if pid != GetCurrentProcessId() || !store.lock().map(|s| s.settings.clipboard_guard).unwrap_or(false) {
+                return;
+            }
+            let Some(text) = clipboard_text() else { return };
+            if crate::threats::dangerous_command(&text) && CLIP_OK.with(|k| *k.borrow() != text) && set_clipboard("") {
+                let _ = proxy.send_event(UserEvent::ClipboardTrap(text));
+            }
+        }
+    });
+}
+
+// ----- Petites fenêtres -----
+
+/// Fenêtre simple de Windows : les petites fenêtres des sites et l'écoute du presse-papiers.
+unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32), parent: Option<windows::Win32::Foundation::HWND>) -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match msg {
+            WM_CLIPBOARDUPDATE => {
+                clipboard_changed();
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                // La vue d'abord (hors de l'emprunt : sa fermeture envoie des messages à la fenêtre).
+                let view = POPUPS.with(|p| p.borrow_mut().remove(&(h.0 as isize)));
+                drop(view);
+                let _ = DestroyWindow(h);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        DefWindowProcW(h, msg, wp, lp)
+    }
+    let module = GetModuleHandleW(None).ok()?;
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(proc),
+        hInstance: module.into(),
+        lpszClassName: w!("LynxiPopup"),
+        // Icône de Lynxi (assets/lynxi.rc).
+        hIcon: LoadIconW(Some(module.into()), windows_core::PCWSTR(1 as _)).unwrap_or_default(),
+        hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+        ..Default::default()
+    };
+    RegisterClassW(&class); // déjà faite : sans effet
+    CreateWindowExW(WINDOW_EX_STYLE(0), w!("LynxiPopup"), &windows_core::HSTRING::from(title), WINDOW_STYLE(style), x, y, w, h, parent, None, Some(module.into()), None).ok()
+}
+
+/// Vraie petite fenêtre demandée par un site (« Se connecter avec Google »), liée à la page qui l'ouvre. Contrairement
+/// à celle de WebView2, elle bloque les sites dangereux et les pubs, et demande avant de garder un programme. Son
+/// titre montre le site affiché. None si elle n'a pas pu être créée.
+#[allow(clippy::too_many_arguments)]
+pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: bool, tor: bool, store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent>) -> Option<ICoreWebView2> {
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use wry::raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
+    use wry::{WebViewBuilder, WebViewBuilderExtWindows};
+    struct Raw(HWND);
+    impl HasWindowHandle for Raw {
+        fn window_handle(&self) -> std::result::Result<WindowHandle<'_>, HandleError> {
+            let h = Win32WindowHandle::new(std::num::NonZeroIsize::new(self.0 .0 as isize).ok_or(HandleError::Unavailable)?);
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(h)) })
+        }
+    }
+    // Numéro à part : ces fenêtres ne sont pas des onglets.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(crate::POPUP_BASE);
+    if POPUPS.with(|p| p.borrow().len()) >= 6 {
+        return None;
+    }
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let site = |u: &str| match crate::adblock::host_of(u) {
+        h if h.is_empty() || !u.starts_with("http") => "Lynxi".to_string(),
+        h => format!("{h} - Lynxi"),
+    };
+    unsafe {
+        let size = features.size.unwrap_or(wry::dpi::LogicalSize::new(500.0, 650.0));
+        let front = GetForegroundWindow();
+        let scale = windows::Win32::UI::HiDpi::GetDpiForWindow(front).max(96) as f64 / 96.0;
+        let style = WS_OVERLAPPEDWINDOW;
+        let mut r = RECT { left: 0, top: 0, right: (size.width.clamp(300.0, 2000.0) * scale) as i32, bottom: (size.height.clamp(200.0, 1400.0) * scale) as i32 };
+        let _ = AdjustWindowRectEx(&mut r, style, false, WINDOW_EX_STYLE(0));
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        // Au milieu de la fenêtre de Lynxi (la page ne choisit pas l'endroit : elle pourrait la cacher).
+        let mut f = RECT::default();
+        let _ = GetWindowRect(front, &mut f);
+        let at = (((f.left + f.right - w) / 2).max(0), ((f.top + f.bottom - h) / 2).max(0));
+        let hwnd = raw_window(&site(url), style.0, (at.0, at.1, w, h), None)?;
+        let close = move || {
+            let _ = PostMessageW(Some(HWND(hwnd.0)), WM_CLOSE, WPARAM(0), LPARAM(0));
+        };
+        let (px, px2) = (proxy.clone(), proxy.clone());
+        let raw = Raw(hwnd);
+        let view = WebViewBuilder::new()
+            .with_environment(features.opener.environment.clone())
+            .with_incognito(private)
+            .with_navigation_handler(move |u| {
+                if crate::threats::blocked_url(&u) {
+                    close();
+                    let _ = px.send_event(UserEvent::NewTab(opener, u));
+                    return false;
+                }
+                true
+            })
+            .with_on_page_load_handler(move |_, u| {
+                let _ = SetWindowTextW(hwnd, &windows_core::HSTRING::from(site(&u)));
+            })
+            .with_new_window_req_handler(move |u, _| {
+                let _ = px2.send_event(UserEvent::NewTab(opener, u));
+                wry::NewWindowResponse::Deny
+            })
+            .build(&raw);
+        let view = match view {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("petite fenêtre impossible : {e}");
+                let _ = DestroyWindow(hwnd);
+                return None;
+            }
+        };
+        let wv = view.webview();
+        let mut token = 0i64;
+        let _ = wv.add_WindowCloseRequested(
+            &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                close();
+                Ok(())
+            })),
+            &mut token,
+        );
+        let _ = setup_permissions(&view, id, private, tor, proxy.clone(), store.clone());
+        let _ = setup_adblock(&view, id, proxy.clone(), store.clone());
+        let _ = setup_app_links(&wv, proxy.clone());
+        let _ = setup_downloads(&wv, id, private, tor, proxy, store);
+        POPUPS.with(|p| p.borrow_mut().insert(hwnd.0 as isize, view));
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        Some(wv)
+    }
+}
+
+/// Ferme les petites fenêtres encore ouvertes (Lynxi se ferme).
+pub fn close_popups() {
+    let all = POPUPS.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    drop(all);
 }
 
 /// Coupe ou rétablit le son d'un onglet.
@@ -857,6 +1203,18 @@ fn setup_adblock(
                 let host = adblock::host_of(&uri);
                 let source = pwstr(|u| sender.Source(u));
                 let top_host = adblock::host_of(&source);
+                // Script, cadre ou image d'un site dangereux, ou tentative d'atteindre la box et les appareils de la
+                // maison : toujours refusé, même là où le bloqueur de pubs est désactivé.
+                let danger = crate::threats::blocked(&host);
+                if danger || crate::threats::reaches_home(&top_host, &host) {
+                    if danger {
+                        store.lock().unwrap().record_threat();
+                    }
+                    let resp = env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
+                    args.SetResponse(&resp)?;
+                    let _ = proxy.send_event(UserEvent::Blocked(tab, adblock::count_block(tab)));
+                    return Ok(());
+                }
                 // Requête d'un cadre d'un autre site (lecteur intégré…) : elle est jugée par rapport à ce cadre, donné
                 // par le Referer, sinon un lecteur YouTube serait un « site tiers » pour ses propres fichiers.
                 // Pas pour les images et les styles : leur Referer peut être une feuille de style.

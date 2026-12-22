@@ -84,6 +84,12 @@ pub struct Settings {
     pub block_third_party_cookies: bool,
     /// Passer automatiquement les sites en HTTPS.
     pub https_only: bool,
+    /// Bloquer les sites connus pour des virus ou des arnaques (listes comparées sur le PC).
+    pub threats: bool,
+    /// Retirer du presse-papiers les commandes piégées qu'un site y met.
+    pub clipboard_guard: bool,
+    /// Vérifier aussi les sites et les fichiers avec Microsoft SmartScreen (redémarrage nécessaire).
+    pub smartscreen: bool,
     /// DNS sécurisé (DNS over HTTPS) : "off", "cloudflare", "quad9", "mullvad" ou "adguard" (redémarrage nécessaire).
     pub doh: String,
     /// Ne pas révéler l'adresse IP locale via WebRTC (redémarrage nécessaire).
@@ -201,6 +207,8 @@ pub struct Privacy {
     pub banners: u64,
     /// Liens nettoyés (paramètres de pistage retirés, redirections sautées).
     pub cleaned: u64,
+    /// Sites dangereux bloqués.
+    pub threats: u64,
 }
 
 impl Default for Settings {
@@ -245,6 +253,9 @@ impl Default for Settings {
             tracking: "strict".into(),
             block_third_party_cookies: true,
             https_only: true,
+            threats: true,
+            clipboard_guard: true,
+            smartscreen: false,
             doh: "quad9".into(),
             webrtc_protect: true,
             cookie_banners: true,
@@ -1039,6 +1050,10 @@ impl Store {
     }
     pub fn record_banner(&mut self) {
         self.privacy.banners += 1;
+        self.privacy_dirty = true;
+    }
+    pub fn record_threat(&mut self) {
+        self.privacy.threats += 1;
         self.privacy_dirty = true;
     }
     pub fn record_clean(&mut self) {

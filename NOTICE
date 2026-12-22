@@ -26,5 +26,6 @@ Filter lists downloaded at run time from their authors (not shipped with Lynxi, 
 the ad blocker is on, cached in the user's data folder):
 - EasyList, EasyPrivacy, Fanboy's Annoyance List, Liste FR, EasyList China
   (GPL-3.0 OR CC BY-SA 3.0): https://easylist.to
-- uBlock Origin filters and privacy filters (GPL-3.0): https://github.com/uBlockOrigin/uAssets
+- uBlock Origin filters, privacy filters and badware list (GPL-3.0): https://github.com/uBlockOrigin/uAssets
+- HaGeZi's Threat Intelligence Feeds (GPL-3.0), while dangerous sites are blocked: https://github.com/hagezi/dns-blocklists
 - AdGuard language filters (GPL-3.0): https://github.com/AdguardTeam/AdguardFilters

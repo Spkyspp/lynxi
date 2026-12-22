@@ -190,6 +190,7 @@
   /* Bienvenue */
   .welcome { max-width: 720px; margin: 0 auto; padding: 50px 24px 60px; text-align: center; }
   .welcome h1 { font-size: 34px; margin: 6px 0 8px; } .welcome h1 span { color: var(--fox); }
+  .dangerpage { padding-top: 16vh; line-height: 1.5; } .dangerpage h1 { color: var(--danger-h); } .dangerpage .hint { margin-top: 26px; } .dangerpage .hint a { text-decoration: underline; }
   .welcome .lead { color: var(--muted); font-size: 16px; margin-bottom: 30px; }
   .welcome .card { text-align: start; }
   .welcome .feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 8px 0 18px; text-align: start; }
@@ -736,6 +737,16 @@ async function settings() {
       </section>
 
       <section class="card">
+        <h3>${esc(T("Protection contre les virus"))}</h3>
+        <div class="opt"><div><b>${esc(T("Bloquer les sites dangereux"))}</b><p>${esc(T("Virus, arnaques et vol de mots de passe : {0} sites connus, liste mise à jour toutes les 8 heures. La comparaison se fait sur ton PC : tes visites ne sont envoyées à personne.", (d.threatCount || 0).toLocaleString(LANG)))}</p></div>
+          ${sw("threats")}</div>
+        <div class="opt"><div><b>${esc(T("Bloquer les commandes piégées"))}</b><p>${esc(T("De faux « Je ne suis pas un robot » te font coller une commande qui installe un virus. Lynxi la retire du presse-papiers et te prévient."))}</p></div>
+          ${sw("clipboard_guard")}</div>
+        <div class="opt"><div><b>Microsoft SmartScreen</b><p>${esc(T("Vérifie en plus les sites et les fichiers auprès de Microsoft, qui reçoit alors des informations sur ce que tu ouvres. Prend effet au prochain démarrage."))}</p></div>
+          ${sw("smartscreen")}</div>
+      </section>
+
+      <section class="card">
         <h3>Protection de la vie privée</h3>
         <div class="opt"><div><b>Rapport de confidentialité</b><p>${esc(T("{0} pubs et traqueurs bloqués jusqu'ici.", (d.blocked || 0).toLocaleString(LANG)))}</p></div>
           <a href="${location.origin}/privacy"><button>Voir le rapport</button></a></div>
@@ -1020,6 +1031,7 @@ async function privacy() {
       <div class="head"><h2>Rapport de confidentialité</h2><button id="reset">Remettre à zéro</button></div>
       <p class="hint" style="margin:-10px 0 18px">${esc(T("Depuis le {0}", since))}</p>
       <div class="stats">
+        <div class="stat"><b>${n(d.threats)}</b><span>${esc(T("sites dangereux bloqués"))}</span></div>
         <div class="stat"><b>${n(d.blocked)}</b><span>pubs et traqueurs bloqués</span></div>
         <div class="stat"><b>${n(d.upgrades)}</b><span>pages passées en HTTPS</span></div>
         <div class="stat"><b>${n(d.banners)}</b><span>bandeaux de cookies refusés</span></div>
@@ -1168,6 +1180,24 @@ async function welcome() {
 }
 
 // ---------- Onglet dans un autre pays (Tor) ----------
+// Site connu pour des virus ou des arnaques : page affichée à sa place (?u=adresse).
+function danger() {
+  document.title = T("Site dangereux bloqué");
+  let url = null;
+  try { url = new URL(new URLSearchParams(location.search).get("u")); } catch (e) {}
+  if (!url || !/^https?:$/.test(url.protocol)) return location.replace("/newtab");
+  $("#app").innerHTML = `
+    <div class="welcome dangerpage">
+      <h1>${esc(T("Site dangereux bloqué"))}</h1>
+      <p class="lead"><b dir="ltr">${esc(url.hostname)}</b></p>
+      <p>${esc(T("Ce site est connu pour des virus, des arnaques ou le vol de mots de passe. Lynxi ne l'a pas ouvert : ton PC ne risque rien."))}</p>
+      <button class="primary go" id="back">${esc(T("Revenir en sécurité"))}</button>
+      <p class="hint"><a href="#" id="anyway">${esc(T("C'est une erreur ? Continuer quand même"))}</a></p>
+    </div>`;
+  $("#back").onclick = () => { if (history.length > 1) history.back(); else location.replace("/newtab"); };
+  confirmButton($("#anyway"), T("C'est une erreur ? Continuer quand même"), async () => { await act({ cmd: "danger-allow", url: url.href }); location.replace(url.href); });
+}
+
 async function country() {
   document.title = "Autre pays";
   const d = await api("tor");
@@ -1292,7 +1322,7 @@ async function notes() {
 }
 
 window.refresh = () => { if (PAGE === "country") country(); else if (PAGE === "extensions") extensions(); else if (PAGE === "settings") settings(); else if (PAGE === "reading") reading(); };
-({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading, profiles, country, notes })[PAGE]();
+({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading, profiles, country, notes, danger })[PAGE]();
 </script>
 </body>
 </html>

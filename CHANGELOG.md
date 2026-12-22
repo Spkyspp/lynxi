@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.20.0]
+
+### Virus and scam protection
+- **Dangerous sites are blocked.** Lynxi knows about 300,000 sites used for viruses, scams and password theft, and shows a warning page instead of opening them. Their scripts, frames and downloads are blocked on every other site too, including in private and "another country" (Tor) tabs. The list is updated every 8 hours and compared **on your PC**: the sites you visit are never sent to anyone. If it's a mistake, you can still continue.
+- **Small windows opened by sites are now protected.** Sign-in windows and pop-ups used to open without the ad blocker and without asking before a program was downloaded. They now have the same protections as a tab, and their title always shows which site you are on.
+- **Fake "I'm not a robot" traps are stopped.** Some pages copy a command and ask you to paste it into *Run* or a terminal, which installs a virus. Lynxi removes the command from the clipboard and warns you. One click puts it back if you know what it is.
+- **Disguised programs are deleted**: a program saved as a picture, a PDF, a video or an archive is removed as soon as it is downloaded, and names like `movie.mp4.exe` get a much clearer warning. Office files with macros now ask before being kept.
+- **Windows antivirus checks accelerated and video downloads** as well, like the other downloads.
+- **Links that open risky Windows tools** (`ms-msdt:`, `search-ms:`, remote assistance…) are blocked. Discord, Steam, mail and other usual links still work.
+- **Sites can't reach your router or other devices at home**, and can no longer ask for notifications before you click on the page (fake virus alerts use them).
+- **Microsoft SmartScreen is available as an option** (off by default, because it tells Microsoft what you open).
+
+All of this is in Settings → *Virus protection*, and the privacy report counts the dangerous sites blocked.
+
+This version also includes everything from 0.19.3 below.
+
 ## [0.19.3]
 
 ### Fixes

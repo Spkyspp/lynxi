@@ -95,6 +95,13 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis -y --no-progress }
           & $nsis /V2 "/DEXE_DIR=..\target\release" "/DTOR_DIR=..\torbundle" installer\lynxi.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Une version signalée par l'antivirus de Windows ne doit jamais arriver chez les utilisateurs.
+      - name: Scan with Windows Defender
+        shell: pwsh
+        run: |
+          7z x -y -oscan\files installer\Lynxi-Setup.exe | Out-Null
+          Copy-Item installer\Lynxi-Setup.exe scan
+          tools/ci/defender.ps1 scan
       - uses: actions/upload-artifact@v4
         with:
           name: Lynxi-Setup

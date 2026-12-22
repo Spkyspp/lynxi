@@ -795,9 +795,9 @@ fn run(req: Request, resume: Option<Resume>, ctl: Arc<AtomicU8>, notify: &Notify
         return Update::Failed(format!("impossible de renommer le fichier : {e}"));
     }
     let _ = std::fs::remove_file(state_path(&path));
-    #[cfg(windows)]
-    mark_of_the_web(&fin, &referrer, &url);
-    let _ = (referrer, url);
+    if let Err(e) = crate::threats::check_file(&fin, &referrer, &url) {
+        return Update::Failed(e);
+    }
     Update::Done(fin)
 }
 

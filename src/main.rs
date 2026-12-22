@@ -25,6 +25,7 @@ mod store;
 mod suggest;
 mod sync;
 mod theme;
+mod threats;
 mod totp;
 mod tor;
 mod update;
@@ -58,6 +59,9 @@ const SIDEBAR_W: f64 = 250.0;
 const STRIP_W: f64 = 46.0;
 /// Identifiant réservé aux vues du panneau latéral (ajouté à l'identifiant du site).
 const PANEL_BASE: u32 = 1_000_000;
+/// Numéros des petites fenêtres ouvertes par les sites (voir win::popup).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const POPUP_BASE: u32 = 2_000_000_000;
 /// Panneau latéral : numéro réservé au bloc-notes (0 est la liste de lecture).
 const NOTES_PANEL: u32 = 999_999;
 /// Bordure invisible qui permet de redimensionner la fenêtre (sans cadre Windows).
@@ -411,6 +415,11 @@ pub enum UserEvent {
     #[allow(dead_code)]
     AccelProbe(u32, Option<accel::Request>), // le serveur accepte (ou non) plusieurs connexions pour ce téléchargement
     Video(u32, video::Msg),      // téléchargement de vidéo : (onglet d'où vient la demande, nouvelle)
+    Danger(u32, String),         // site connu pour être dangereux, page non ouverte : (onglet, adresse)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    ClipboardTrap(String),       // commande piégée retirée du presse-papiers
+    #[cfg_attr(not(windows), allow(dead_code))]
+    AppLink(String),             // lien vers un programme dangereux refusé (adresse)
     Clean(u32, String),          // lien propre : (onglet, adresse sans pistage à ouvrir à la place)
     Cosmetic(u32, String),       // une page demande les règles esthétiques du bloqueur (JSON)
     Picked(u32, String),         // « Masquer cet élément » : sélecteur CSS choisi
@@ -995,6 +1004,8 @@ struct App {
     panic: bool,
     /// Synchronisation en cours.
     syncing: bool,
+    /// Commande piégée retirée du presse-papiers, que l'utilisateur peut remettre.
+    trapped: Option<String>,
     /// Profil ouvert (nom, couleur, nombre de profils).
     profile_state: serde_json::Value,
     /// Tor (onglets « autre pays ») et son contexte de navigation séparé.
@@ -1078,11 +1089,14 @@ pub const DOH: &[(&str, &str, &str)] = &[
 
 /// Options du moteur WebView2, fixées au démarrage (toutes les vues doivent avoir les mêmes).
 fn engine_args(st: &store::Settings) -> String {
-    // Fonctions inutiles coupées : mini-menu Edge, SmartScreen, Cast, traduction, processus de réserve…
-    let disable = vec![
-        "msWebOOUI", "msPdfOOUI", "msSmartScreenProtection", "MediaRouter", "OptimizationHints",
+    // Fonctions inutiles coupées : mini-menu Edge, SmartScreen (sauf si demandé), Cast, traduction, processus de réserve…
+    let mut disable = vec![
+        "msWebOOUI", "msPdfOOUI", "MediaRouter", "OptimizationHints",
         "SpareRendererForSitePerProcess", "Translate", "msEdgeTranslate", "InterestFeedContentSuggestions",
     ];
+    if !st.smartscreen {
+        disable.push("msSmartScreenProtection");
+    }
     let mut enable: Vec<String> = Vec::new();
     let mut args = String::from(
         "--disable-background-networking --disable-component-update --disable-domain-reliability \
@@ -1589,6 +1603,11 @@ fn main() -> wry::Result<()> {
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
     accel::set_limit(store.lock().unwrap().settings.dl_limit_kb as u64 * 1024);
     video::init(base_dir().join("tools"));
+    // Sites dangereux : la liste gardée sur le disque est relue tout de suite, avant le premier onglet si possible.
+    {
+        let on = store.lock().unwrap().settings.threats;
+        std::thread::spawn(move || threats::refresh(on, &data_dir().join("filters")));
+    }
     let vault = Arc::new(Mutex::new(Vault::open(dir.join("profil"))));
 
     // « Effacer à la fermeture » : cookies, cache et données des sites sont supprimés au démarrage suivant.
@@ -1672,6 +1691,7 @@ fn main() -> wry::Result<()> {
         picking: None,
         panic: false,
         syncing: false,
+        trapped: None,
         profile_state: App::read_profile_state(),
         tor: None,
         tor_context: None,
@@ -1806,6 +1826,8 @@ fn main() -> wry::Result<()> {
     }
     // Listes de filtres du bloqueur : moteur compilé rechargé, listes mises à jour si besoin.
     app.start_filters(false);
+    #[cfg(windows)]
+    win::watch_clipboard(app.store.clone(), app.proxy.clone());
     // Lynxi s'est fermé à cause d'une erreur la dernière fois : proposer de la signaler.
     if app.crash_report.is_some() {
         let p = app.proxy.clone();
@@ -1912,6 +1934,8 @@ fn main() -> wry::Result<()> {
         }
         *control_flow = ControlFlow::WaitUntil(wake);
         if exit {
+            #[cfg(windows)]
+            win::close_popups();
             // Téléchargements accélérés : mis en pause, ils reprendront au prochain démarrage.
             accel::pause_all();
             video::pause_all();
@@ -2213,6 +2237,8 @@ impl App {
         }
 
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        #[cfg(windows)]
+        let (st4, popup_tor) = (self.store.clone(), tor_port.is_some());
         let background = self.background_tabs.clone();
         let register_protocol = if tor_port.is_some() {
             cfg!(windows) || !std::mem::replace(&mut self.tor_protocol, true)
@@ -2251,6 +2277,11 @@ impl App {
                 // Dernière adresse nettoyée : (adresse, première fois, nombre de fois).
                 let cleaned = std::cell::RefCell::new((String::new(), Instant::now(), 0u32));
                 move |url| {
+                    // Site connu pour des virus ou des arnaques : la page d'avertissement à la place.
+                    if threats::blocked_url(&url) {
+                        let _ = px.send_event(UserEvent::Danger(id, url));
+                        return false;
+                    }
                     // Liens propres : sans paramètres de pistage, sans page de redirection, sans AMP.
                     if url.contains('?') || url.contains("/amp/") {
                         let clean = st.lock().unwrap().settings.clean_links;
@@ -2371,7 +2402,19 @@ impl App {
                 if features.size.is_some()
                     && (url.starts_with("https://") || url.is_empty() || url == "about:blank")
                     && !adblock::is_blocked(&adblock::host_of(&url))
+                    && !threats::blocked_url(&url)
                 {
+                    // Sous Windows, la petite fenêtre a les mêmes protections qu'un onglet (sites dangereux,
+                    // bloqueur, programmes téléchargés) ; celle de WebView2 n'en aurait aucune.
+                    #[cfg(windows)]
+                    return match win::popup(&url, id, features, private, popup_tor, st4.clone(), p4.clone()) {
+                        Some(webview) => wry::NewWindowResponse::Create { webview },
+                        None => {
+                            let _ = p4.send_event(UserEvent::NewTab(id, url));
+                            wry::NewWindowResponse::Deny
+                        }
+                    };
+                    #[cfg(not(windows))]
                     return wry::NewWindowResponse::Allow;
                 }
                 let _ = p4.send_event(UserEvent::NewTab(id, url));
@@ -3011,6 +3054,7 @@ impl App {
     /// Charge (ou recharge) les listes de filtres du bloqueur en arrière-plan.
     /// `force` : retélécharger les listes même si elles ont moins d'un jour.
     fn start_filters(&self, force: bool) {
+        self.start_threats();
         let (on, lists, user) = {
             let st = self.store.lock().unwrap();
             (st.settings.adblock, st.settings.filter_lists.clone(), st.settings.user_filters.clone())
@@ -3022,6 +3066,15 @@ impl App {
         let (lang, p) = (self.lang.clone(), self.proxy.clone());
         std::thread::spawn(move || {
             filters::refresh(lists, user, lang, force);
+            let _ = p.send_event(UserEvent::Filters);
+        });
+    }
+
+    /// Listes de sites dangereux : lues et mises à jour en arrière-plan.
+    fn start_threats(&self) {
+        let (on, p) = (self.store.lock().unwrap().settings.threats, self.proxy.clone());
+        std::thread::spawn(move || {
+            threats::refresh(on, &data_dir().join("filters"));
             let _ = p.send_event(UserEvent::Filters);
         });
     }
@@ -4497,7 +4550,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let tab = match &ev {
             E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
             | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
-            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _)
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _)
             | E::Cosmetic(id, _) | E::Picked(id, _) | E::Media(id, _) => Some(*id),
             _ => None,
         };
@@ -5182,6 +5235,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 if !openable(&url) && !url.is_empty() && lower != "about:blank" {
                     return false;
                 }
+                // Onglet d'origine déjà fermé : on ne sait plus s'il était privé ou « autre pays », donc rien n'est ouvert.
+                if opener < PANEL_BASE && self.tab(opener).is_none() {
+                    return false;
+                }
                 // Bloqueur : une page ne peut pas ouvrir de pub dans un nouvel onglet (pop-unders des sites
                 // de streaming), ni d'onglet vide (elle n'en reçoit jamais la référence : il resterait vide).
                 let page_host = if opener >= PANEL_BASE {
@@ -5348,7 +5405,12 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             }
             UserEvent::Video(tab, msg) => self.video_event(tab, msg),
             UserEvent::RiskyDownload(_tab, rid, file, host) => {
-                let text = self.tr("{0} est un programme qui peut modifier ton PC (envoyé par {1}). Le garder seulement si tu fais confiance à ce site.", &[&file, &host]);
+                let text = if threats::tricky_name(&file) {
+                    let shown: String = file.chars().filter(|c| !matches!(c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
+                    self.tr("Attention, sûrement un virus : {0} (envoyé par {1}) est un programme qui se fait passer pour un document. Supprime-le.", &[&shown, &host])
+                } else {
+                    self.tr("{0} est un programme qui peut modifier ton PC (envoyé par {1}). Le garder seulement si tu fais confiance à ce site.", &[&file, &host])
+                };
                 let buttons = vec![
                     (self.tr("Supprimer", &[]), format!("dldrop:{rid}"), true),
                     (self.tr("Garder", &[]), format!("dlkeep:{rid}"), false),
@@ -5507,6 +5569,29 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             UserEvent::Audio(id, on) => {
                 if let Some(t) = self.tab_mut(id) { t.audible = on; }
                 self.sync();
+            }
+            UserEvent::Danger(id, url) => {
+                self.store.lock().unwrap().record_threat();
+                let page = format!("{}?u={}", internal_url("danger"), pages::percent_encode(&url));
+                if id >= PANEL_BASE {
+                    if let Some(v) = self.panel_views.get(&(id - PANEL_BASE)) { let _ = v.load_url(&page); }
+                    return false;
+                }
+                if let Some(v) = self.tab(id).and_then(|t| t.view.as_ref()) { let _ = v.load_url(&page); }
+            }
+            UserEvent::ClipboardTrap(text) => {
+                self.trapped = Some(text);
+                let text = self.tr("Commande piégée retirée du presse-papiers. Si un site te demande de coller quelque chose dans « Exécuter » ou un terminal, c'est un virus : ferme-le.", &[]);
+                let buttons = vec![
+                    (self.tr("J'ai compris", &[]), "infoclose".to_string(), true),
+                    (self.tr("La remettre (je sais ce que c'est)", &[]), "cliprestore".to_string(), false),
+                ];
+                self.show_info(text, buttons, None);
+            }
+            UserEvent::AppLink(url) => {
+                let scheme = url.split(':').next().unwrap_or("").chars().take(40).collect::<String>();
+                let text = self.tr("Un site a voulu ouvrir un outil de Windows souvent utilisé par les virus ({0}) : Lynxi l'a bloqué.", &[&scheme]);
+                self.show_info(text, vec![], Some(12));
             }
             UserEvent::Clean(id, url) => {
                 self.store.lock().unwrap().record_clean();
@@ -5951,6 +6036,14 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             "showfile" => open_path(arg, true),
             "infoclose" => {
                 self.pending_pw = None;
+                self.close_info();
+            }
+            "cliprestore" => {
+                #[cfg(windows)]
+                if let Some(t) = self.trapped.take() {
+                    win::restore_clipboard(&t);
+                }
+                self.trapped = None;
                 self.close_info();
             }
             "dlkeep" | "dldrop" => {
@@ -6687,7 +6780,7 @@ pub fn risky_file(path: &str) -> bool {
     const EXT: &[&str] = &[
         "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "msp", "bat", "cmd", "com", "scr", "pif", "cpl", "ps1", "psm1",
         "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk", "url", "scf", "reg", "jar", "application", "appref-ms", "iso", "img",
-        "vhd", "vhdx", "dll", "sys", "inf", "chm", "msc", "gadget", "xll", "library-ms", "settingcontent-ms", "search-ms",
+        "vhd", "vhdx", "dll", "docm", "dotm", "xlsm", "xltm", "xlsb", "pptm", "potm", "ppsm", "sldm", "one", "udl", "ace", "daa", "hlp", "sys", "inf", "chm", "msc", "gadget", "xll", "library-ms", "settingcontent-ms", "search-ms",
         "vb", "ws", "wsc", "sct", "ps1xml", "ps2", "ps2xml", "psc1", "psc2", "psd1", "msh", "mst", "diagcab", "diagpkg", "rdp",
         "iqy", "oqy", "rqy", "slk", "website", "jnlp", "py", "pyw", "pyz", "pyzw", "ocx", "drv", "themepack", "deskthemepack",
         "theme", "xbap", "appinstaller", "cab", "ade", "adp", "mde", "accde", "wim", "xlam", "ppam", "msu", "cdxml", "xaml",

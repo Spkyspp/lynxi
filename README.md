@@ -41,6 +41,7 @@ Free, open source, no ads, no account, no telemetry.
 | | |
 |---|---|
 | **Private by default** | The same filter lists as uBlock Origin and Brave (~160,000 rules) plus ~136,000 blocked ad & tracker domains, pop-unders and forced ad redirects stopped, tracking parameters stripped from links, third-party cookies off, HTTPS-only, secure DNS, WebRTC leak protection, Global Privacy Control. Nothing to set up. |
+| **Virus and scam protection** | ~300,000 dangerous sites blocked with a list compared on your PC, programs disguised as documents deleted, fake "I'm not a robot" commands removed from the clipboard, and a question before keeping any program. |
 | **Hard to fingerprint** | Canvas and audio readouts get invisible per-site noise and your hardware looks like a common PC, so sites can't follow you around. |
 | **No more cookie banners** | OneTrust, Didomi, Cookiebot, Axeptio… and generic *Reject all* buttons are clicked for you. |
 | **Containers & profiles** | Personal, Work, Banking… each with its own cookies, so you can be signed in to two accounts of the same site at once. |
@@ -139,7 +140,8 @@ Click a category to expand it.
 - **Clear data on exit** (option)
 - **Site permissions**: camera, microphone, location, notifications… asked in an info bar and remembered per site
 - **Privacy report**: ads and trackers blocked, most blocked domains, pages upgraded to HTTPS, cookie banners rejected
-- No telemetry: Edge background services, SmartScreen, sync, crash reports and component updates are turned off
+- **Virus and scam protection**: dangerous sites, scripts and downloads blocked ([HaGeZi's Threat Intelligence Feeds](https://github.com/hagezi/dns-blocklists) and uBlock Origin's badware list, compared locally), disguised programs deleted, trap commands removed from the clipboard, risky Windows links blocked, optional Microsoft SmartScreen
+- No telemetry: Edge background services, SmartScreen (unless you turn it on), sync, crash reports and component updates are turned off
 
 </details>
 
