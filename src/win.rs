@@ -872,15 +872,11 @@ pub fn restore_clipboard(text: &str) {
 }
 
 fn clipboard_changed() {
-    use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     CLIPBOARD.with(|c| {
         let c = c.borrow();
         let Some((store, proxy)) = c.as_ref() else { return };
         unsafe {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
-            if pid != GetCurrentProcessId() || !store.lock().map(|s| s.settings.clipboard_guard).unwrap_or(false) {
+            if !store.lock().map(|s| s.settings.clipboard_guard).unwrap_or(false) {
                 return;
             }
             let Some(text) = clipboard_text() else { return };
@@ -901,6 +897,17 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
     unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
             WM_CLIPBOARDUPDATE => {
+                // Un court instant plus tard : le programme qui copie rouvre souvent le presse-papiers juste après,
+                // et sa copie échouerait si Lynxi le tenait à ce moment-là.
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+                if pid == windows::Win32::System::Threading::GetCurrentProcessId() {
+                    SetTimer(Some(h), 1, 150, None);
+                }
+                return LRESULT(0);
+            }
+            WM_TIMER => {
+                let _ = KillTimer(Some(h), 1);
                 clipboard_changed();
                 return LRESULT(0);
             }

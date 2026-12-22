@@ -151,7 +151,10 @@ def typed(path, host="127.0.0.1"):
     u.SetForegroundWindow(main[0])
     press(0x11, 0x4C)
     time.sleep(0.4)
-    subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard 'http://{host}:{PORT}{path}'"])
+    # Une autre application copie pendant que Lynxi surveille le presse-papiers : cela doit marcher du premier coup.
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard 'http://{host}:{PORT}{path}'"], capture_output=True, text=True)
+    if r.stderr.strip():
+        check("another program can copy", False, r.stderr.strip()[:90])
     press(0x11, 0x56)
     time.sleep(0.4)
     press(0x0D)
@@ -170,8 +173,15 @@ def warned(name, n):
     typed("/tapee", BAD)
     check(f"warning page shown for a typed address, {name}", title().startswith("Site dangereux") and not from_bad(), title())
     shot(f"tapee-{n}")
+    shield(name, n)
+
+
+# Le bouclier (et le bloqueur de pubs, au même endroit) marche-t-il encore dans cet onglet ?
+def shield(name, n):
+    hits.clear()
     typed(f"/?{n}")
     check(f"back to the test page, {name}", bool(wait(lambda: said("ready"), 8)), title())
+    check(f"requests are still filtered, {name}", said("script") == "blocked" and not from_bad(), str(said("script")))
 
 
 def start(url):
@@ -222,6 +232,13 @@ check("script from a dangerous site is blocked", said("script") == "blocked" and
 check("notifications refused without a click", said("notif") in ("denied", "default"), str(said("notif")))
 
 warned("at the start", 0)
+u.SetForegroundWindow(main[0])
+press(0x11, 0x54)
+time.sleep(3)
+u.SetForegroundWindow(main[0])
+press(0x11, 0x57)
+time.sleep(2)
+shield("after opening and closing a tab", 0)
 click(main)
 time.sleep(2)
 check("ordinary copy is left alone", clipboard() == "Bonjour", repr(clipboard()))
