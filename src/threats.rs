@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Listes : (fichier, adresse, nombre minimal de domaines pour y croire).
 const LISTS: &[(&str, &str, usize)] = &[
@@ -36,6 +36,26 @@ static BAD: RwLock<Vec<u64>> = RwLock::new(Vec::new());
 /// Domaines que l'utilisateur a choisi d'ouvrir quand même (jusqu'à la fermeture de Lynxi).
 static ALLOWED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static BUILD: Mutex<()> = Mutex::new(());
+/// Première lecture de la liste au démarrage : pas commencée, en cours (depuis…), finie.
+static FIRST: RwLock<Option<Instant>> = RwLock::new(None);
+static READY: AtomicBool = AtomicBool::new(false);
+
+/// À appeler avant le premier `refresh` : les pages ouvertes au démarrage attendent la liste (voir `wait_ready`).
+pub fn starting() {
+    *FIRST.write().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+/// Au démarrage, la première page attend que la liste gardée sur le disque soit lue (une fraction de seconde,
+/// jamais plus de 3) : sinon un site dangereux rouvert avec la session passerait avant elle.
+fn wait_ready() {
+    while !READY.load(Ordering::Acquire) {
+        let since = *FIRST.read().unwrap_or_else(|e| e.into_inner());
+        if since.is_none_or(|s| s.elapsed() > Duration::from_secs(3)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 
 fn hash(domain: &str) -> u64 {
     let d = Sha256::digest(domain.as_bytes());
@@ -75,6 +95,7 @@ pub fn refresh(on: bool, dir: &Path) {
     let _guard = BUILD.lock().unwrap_or_else(|e| e.into_inner());
     if !on {
         BAD.write().unwrap_or_else(|e| e.into_inner()).clear();
+        READY.store(true, Ordering::Release);
         return;
     }
     let _ = std::fs::create_dir_all(dir);
@@ -83,6 +104,7 @@ pub fn refresh(on: bool, dir: &Path) {
     if empty {
         load(dir);
     }
+    READY.store(true, Ordering::Release);
     let mut changed = false;
     for (name, url, min) in LISTS {
         let path = dir.join(format!("threats-{name}.txt"));
@@ -133,6 +155,7 @@ fn listed(host: &str) -> Option<&str> {
     if !ON.load(Ordering::Relaxed) {
         return None;
     }
+    wait_ready();
     let bad = BAD.read().unwrap_or_else(|e| e.into_inner());
     let mut h = host;
     while h.contains('.') && !bad.is_empty() {

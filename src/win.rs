@@ -1197,10 +1197,10 @@ fn setup_adblock(
                 }
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut ctx)?;
-                if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && *main_nav.borrow() == uri {
+                let host = adblock::host_of(&uri);
+                if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && *main_nav.borrow() == uri && !crate::threats::blocked(&host) {
                     return Ok(());
                 }
-                let host = adblock::host_of(&uri);
                 let source = pwstr(|u| sender.Source(u));
                 let top_host = adblock::host_of(&source);
                 // Script, cadre ou image d'un site dangereux, ou tentative d'atteindre la box et les appareils de la

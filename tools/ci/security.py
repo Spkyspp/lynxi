@@ -17,7 +17,7 @@ u, k = ctypes.windll.user32, ctypes.windll.kernel32
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 DOWNLOADS = pathlib.Path(os.environ["USERPROFILE"]) / "Downloads"
 BAD = "piege.lynxi-essai-virus.com"  # inscrit dans la liste des sites dangereux, renvoyé vers ce PC par « hosts »
-hits, failed = [], 0
+hits, failed, began = [], 0, time.time()
 pe = bytearray(70_000)
 pe[:2], pe[60], pe[128:132] = b"MZ", 128, b"PE\0\0"
 
@@ -35,7 +35,8 @@ const steps=[
  ()=>{open("/popexe","b","width=420,height=320")},
  ()=>{open(BAD+"/popup","c","width=420,height=320")},
  ()=>{location.href="ms-msdt:/id PCWDiagnostic"},
-];let n=0;addEventListener("click",()=>{const f=steps[n++];p.textContent=n;if(f)f()});setTimeout(()=>say("ready",1),1500)</script>"""
+ ()=>{location.href=BAD+"/link"},
+];let n=0;addEventListener("click",()=>{const f=steps[n++];p.textContent=n;say("step"+n,1);if(f)f()});setTimeout(()=>say("ready",1),1500)</script>"""
 POPUP = """<!DOCTYPE html><title>Connexion</title><h1>Connexion</h1><script>
 fetch("/say?popup-opener="+!!window.opener);setTimeout(()=>{opener&&opener.postMessage("connecte","*");setTimeout(()=>window.close(),2500)},1500)</script>"""
 POPEXE = """<!DOCTYPE html><title>x</title><script>fetch("/say?popexe=open");setTimeout(()=>location.href="/virus-setup.exe",500)</script>"""
@@ -45,6 +46,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         host = self.headers.get("Host", "").split(":")[0]
         hits.append(host + self.path)
+        if host == BAD:
+            print(f"  bad site contacted {time.time() - began:.1f}s after start", dict(self.headers), flush=True)
         path, extra = self.path.split("?")[0], {}
         kind, body = "text/html; charset=utf-8", b"ok"
         if path in ("/photo.jpg", "/virus-setup.exe"):
@@ -138,7 +141,9 @@ def start(url):
     (data / "profil").mkdir()
     (data / "filters" / "threats-tif.txt").write_text("lynxi-essai-virus.com\n")
     (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, "adblock": False}))
+    global began
     hits.clear()
+    began = time.time()
     log = open(OUT / "lynxi.log", "a", encoding="utf-8", errors="replace")
     subprocess.Popen([EXE, url], stdout=log, stderr=log)
 
@@ -178,7 +183,7 @@ shot("petite-fenetre", True)
 check("small window opens, linked to its page", got == "true", str(got))
 check("its title shows the site", any(t.startswith("127.0.0.1") for t in titles), str(titles))
 check("it can answer the page", bool(wait(lambda: said("popup-message"), 8)))
-check("it closes itself", bool(wait(lambda: not any(w[1].startswith("127.0.0.1") for w in windows()), 8)), str([w[1] for w in windows()]))
+check("it closes itself", got == "true" and bool(wait(lambda: not any(w[1].startswith("127.0.0.1") for w in windows()), 8)), str([w[1] for w in windows()]))
 
 click(main)
 time.sleep(5)
@@ -196,12 +201,26 @@ for w in windows():
 time.sleep(1.5)
 click(main)
 time.sleep(4)
-check("small window to a dangerous site is not opened", not from_bad(), str(from_bad()))
-shot("fenetre-dangereuse")
+check("small window to a dangerous site is not opened", said("step6") and not from_bad(), str(from_bad()))
+shot("fenetre-dangereuse", True)
+# La page d'avertissement s'est ouverte dans un onglet : retour à la page d'essai (Ctrl+W ferme cet onglet).
+u.SetForegroundWindow(main[0])
+for key, up in ((0x11, 0), (0x57, 0), (0x57, 2), (0x11, 2)):
+    u.keybd_event(key, 0, up, 0)
+time.sleep(2)
+click(main)
+time.sleep(4)
+shot("outil-windows", True)
+check("link to a Windows tool was tried", bool(said("step7")))
+click(main)
+time.sleep(4)
+check("link to a dangerous site is not opened", said("step8") and not from_bad(), str(from_bad()))
+shot("lien-dangereux", True)
 running = lambda: subprocess.run('tasklist /FI "IMAGENAME eq lynxi.exe"', shell=True, capture_output=True, text=True).stdout
 check("Lynxi is still running", "lynxi.exe" in running().lower())
 tasks = subprocess.run("tasklist", shell=True, capture_output=True, text=True).stdout.lower()
 check("no Windows troubleshooter started", "msdt.exe" not in tasks)
 print("requests", hits)
+print((OUT / "lynxi.log").read_text(encoding="utf-8", errors="replace")[-3000:])
 subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
 sys.exit(1 if failed else 0)

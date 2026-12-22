@@ -1603,9 +1603,10 @@ fn main() -> wry::Result<()> {
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
     accel::set_limit(store.lock().unwrap().settings.dl_limit_kb as u64 * 1024);
     video::init(base_dir().join("tools"));
-    // Sites dangereux : la liste gardée sur le disque est relue tout de suite, avant le premier onglet si possible.
+    // Sites dangereux : la liste gardée sur le disque est relue tout de suite, et le premier onglet l'attend.
     {
         let on = store.lock().unwrap().settings.threats;
+        threats::starting();
         std::thread::spawn(move || threats::refresh(on, &data_dir().join("filters")));
     }
     let vault = Arc::new(Mutex::new(Vault::open(dir.join("profil"))));
@@ -2400,7 +2401,7 @@ impl App {
                 // elle doit rester liée à la page qui l'ouvre (window.opener), sinon elle reste grise.
                 // Vers une régie de pub, elle passe par le contrôle des nouveaux onglets (bloquée ou non).
                 if features.size.is_some()
-                    && (url.starts_with("https://") || url.is_empty() || url == "about:blank")
+                    && (url.starts_with("https://") || url.is_empty() || url == "about:blank" || (url.starts_with("http://") && is_local_host(&url)))
                     && !adblock::is_blocked(&adblock::host_of(&url))
                     && !threats::blocked_url(&url)
                 {
