@@ -1,5 +1,5 @@
-# Fait analyser un dossier par Windows Defender (GitHub Actions) : fichiers, puis lancement de chaque lynxi.exe avec
-# la protection en temps réel. Échoue si quelque chose est signalé.
+# Fait analyser un dossier par Windows Defender (GitHub Actions) : fichiers, puis lancement de chaque lynxi.exe et
+# installation de chaque Lynxi-Setup.exe avec la protection en temps réel. Échoue si quelque chose est signalé.
 param([string]$dir)
 if ($env:GITHUB_ACTIONS -ne "true") { throw "Seulement dans GitHub Actions : ce script change les réglages de Defender." }
 $ErrorActionPreference = "Continue"
@@ -34,6 +34,16 @@ foreach ($f in Get-ChildItem $dir -Recurse -File -Filter lynxi.exe) {
   } catch { Write-Host "run $($f.FullName.Substring($dir.Length)): refused ($_)" }
   Stop-Process -Name lynxi, msedgewebview2 -Force -ErrorAction SilentlyContinue
   Start-Sleep 2
+}
+# Installation comme chez un utilisateur : fichier marqué « venu d'Internet », protection en temps réel.
+foreach ($f in Get-ChildItem $dir -Recurse -File -Filter Lynxi-Setup.exe) {
+  Set-Content -Path $f.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://github.com/Spkyspp/lynxi/releases"
+  $to = Join-Path $env:TEMP ("lynxi-" + [guid]::NewGuid().ToString("N"))
+  try {
+    Start-Process $f.FullName -ArgumentList "/S", "/D=$to" -Wait -ErrorAction Stop
+    Start-Sleep 20
+    Write-Host "install $($f.FullName.Substring($dir.Length)): $(if (Test-Path "$to\lynxi.exe") { "ok" } else { $bad++; "lynxi.exe is missing" })"
+  } catch { $bad++; Write-Host "install $($f.FullName.Substring($dir.Length)): refused ($_)" }
 }
 $found = Get-MpThreatDetection
 if ($found) {
