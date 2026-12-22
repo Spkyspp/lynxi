@@ -14,6 +14,11 @@
 
 All of this is in Settings → *Virus protection*, and the privacy report counts the dangerous sites blocked.
 
+### Fixes
+- **The ad blocker could stop working in a tab** after a link from that tab opened in a new tab or a small window, until the tab was closed. It now stays on.
+- **HTTPS first, from the very first request**: a typed `http://` address could reach the site unencrypted before Lynxi switched it to HTTPS.
+- The tab title no longer disappears when a page is reloaded.
+
 This version also includes everything from 0.19.3 below.
 
 ## [0.19.3]
