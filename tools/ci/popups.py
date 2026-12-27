@@ -258,24 +258,44 @@ if PART:
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     sys.exit(1 if failed else 0)
 
-# Le moteur s'arrête pour une autre raison : l'interface et la page doivent revenir toutes seules.
+# Le moteur s'arrête pour une autre raison : toutes les fenêtres et leurs pages doivent revenir toutes seules, deux fois
+# de suite, puis l'onglet se ferme normalement.
 start(f"http://localhost:{PORT}/?how=&u=/popup")
 wait(lambda: "/say?ready" in hits, 40)
 time.sleep(3)
-click(next(iter(windows())))
+main = next(iter(windows()))
+click(main)  # une petite fenêtre
 time.sleep(3)
-before = engine()
-hits.clear()
-for pid in before:
-    subprocess.run(f"taskkill /F /PID {pid}", shell=True, capture_output=True)
-back = wait(lambda: "/say?ready" in hits, 30)
-time.sleep(4)
-shot("moteur-relance")
-after = engine()
-ok = bool(before and back and after) and not set(before) & set(after) and len(windows()) == 1 and lynxi.poll() is None
-failed += not ok
-print(f"{'OK     ' if ok else 'FAILED '} engine killed, Lynxi brings everything back: {before} -> {after} page={back} exit={lynxi.poll()}")
-print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
+u.SetForegroundWindow(main)
+press(0x11, 0x54)  # Ctrl+T
+time.sleep(2)
+press(0x11, 0x09)  # Ctrl+Tab : retour à la page
+time.sleep(2)
+press(0x11, 0x4E)  # Ctrl+N : deuxième fenêtre
+time.sleep(5)
+shot("moteur-0-avant")
+for n in (1, 2):
+    before = engine()
+    hits.clear()
+    for pid in before:
+        subprocess.run(f"taskkill /F /PID {pid}", shell=True, capture_output=True)
+    back = wait(lambda: "/say?ready" in hits, 30)
+    time.sleep(5)
+    shot(f"moteur-{n}-deuxieme-fenetre")
+    after, left = engine(), windows()
+    ok = bool(before and back and after) and not set(before) & set(after) and len(left) == 2 and lynxi.poll() is None
+    failed += not ok
+    print(f"{'OK     ' if ok else 'FAILED '} engine killed ({n}), Lynxi brings everything back: {before} -> {after} page={back} windows={[w[1] for w in left.values()]} exit={lynxi.poll()}")
+u.SetForegroundWindow(main)
+time.sleep(1.5)
+shot("moteur-3-premiere-fenetre")
+press(0x11, 0x57)  # Ctrl+W
+time.sleep(3)
+shot("moteur-4-onglet-ferme")
+closed = lynxi.poll() is None and not info(main)[1].startswith("Essai")
+failed += not closed
+print(f"{'OK     ' if closed else 'FAILED '} tab closed after that: {info(main)[1]}")
+print("   log:", log.read_text(encoding="utf-8", errors="replace")[-2500:], flush=True)
 
 subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
 sys.exit(1 if failed else 0)

@@ -7453,6 +7453,18 @@
       "hi": "अनदेखा करें",
       "ar": "تجاهل"
     },
+    "Le moteur d'affichage (WebView2) s'est arrêté : Lynxi l'a relancé et a rouvert tes onglets. Tu peux signaler le problème pour qu'il soit corrigé.": {
+      "en": "The display engine (WebView2) stopped: Lynxi restarted it and reopened your tabs. You can report the problem so it gets fixed.",
+      "es": "El motor de visualización (WebView2) se detuvo: Lynxi lo ha reiniciado y ha vuelto a abrir tus pestañas. Puedes informar del problema para que se corrija.",
+      "de": "Die Anzeige-Engine (WebView2) wurde beendet: Lynxi hat sie neu gestartet und deine Tabs wieder geöffnet. Du kannst das Problem melden, damit es behoben wird.",
+      "it": "Il motore di visualizzazione (WebView2) si è arrestato: Lynxi lo ha riavviato e ha riaperto le tue schede. Puoi segnalare il problema perché venga corretto.",
+      "pt": "O mecanismo de exibição (WebView2) parou: o Lynxi o reiniciou e reabriu suas abas. Você pode relatar o problema para que seja corrigido.",
+      "ru": "Движок отображения (WebView2) остановился: Lynxi перезапустил его и снова открыл ваши вкладки. Вы можете сообщить о проблеме, чтобы её исправили.",
+      "zh": "显示引擎（WebView2）已停止：Lynxi 已将其重新启动并重新打开了你的标签页。你可以报告此问题以便修复。",
+      "ja": "表示エンジン（WebView2）が停止したため、Lynxi が再起動してタブを開き直しました。問題を報告すると修正に役立ちます。",
+      "hi": "डिस्प्ले इंजन (WebView2) रुक गया था: Lynxi ने उसे फिर से शुरू किया और आपके टैब दोबारा खोल दिए। आप समस्या की रिपोर्ट कर सकते हैं ताकि उसे ठीक किया जा सके।",
+      "ar": "توقف محرك العرض (WebView2): أعاد Lynxi تشغيله وفتح علامات التبويب من جديد. يمكنك الإبلاغ عن المشكلة ليتم إصلاحها."
+    },
     "Lynxi s'est fermé à cause d'une erreur la dernière fois. Tu peux signaler le problème pour qu'il soit corrigé.": {
       "en": "Lynxi closed because of an error last time. You can report the problem so it gets fixed.",
       "es": "Lynxi se cerró por un error la última vez. Puedes informar del problema para que se corrija.",

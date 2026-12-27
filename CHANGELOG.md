@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+- **Lynxi no longer stays all gray when its display engine stops.** When Microsoft's WebView2 engine stops by itself, Lynxi now restarts it, brings the window back and reopens your tabs. A message lets you send the technical cause.
+
 ## [0.20.1]
 
 ### Privacy choices in the installer

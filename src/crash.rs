@@ -23,9 +23,24 @@ fn write(text: &str) {
     }
 }
 
-/// Arrêt d'un processus du moteur WebView2 : Lynxi continue, la cause est seulement notée dans `engine.log`.
+/// Dernier onglet fermé : noté avec l'arrêt du moteur s'il vient juste après.
+static TAB_CLOSED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn tab_closed() {
+    if let Ok(mut t) = TAB_CLOSED.lock() {
+        *t = Some(std::time::Instant::now());
+    }
+}
+
+/// Arrêt d'un processus du moteur WebView2 : Lynxi continue, la cause est seulement notée dans `engine.log`
+/// (ni page visitée, ni dossier).
 #[cfg(windows)]
 pub fn engine(text: &str) {
+    let closed = TAB_CLOSED.lock().ok().and_then(|t| *t).map(|t| t.elapsed().as_millis()).filter(|ms| *ms < 10_000);
+    let text = match closed {
+        Some(ms) => format!("{text}, {ms} ms après la fermeture d'un onglet"),
+        None => text.to_string(),
+    };
     eprintln!("moteur : {text}");
     let Some(path) = FILE.get().map(|f| f.with_file_name("engine.log")) else { return };
     let append = std::fs::metadata(&path).map(|m| m.len() < 64 * 1024).unwrap_or(false);
@@ -121,12 +136,14 @@ fn windows_version() -> String {
     std::env::consts::OS.to_string()
 }
 
-/// Rapport complet : versions (Lynxi, Windows, WebView2), langue, et le dernier plantage.
+/// Rapport complet : versions (Lynxi, Windows, WebView2), langue, le dernier plantage et les derniers arrêts du moteur.
 /// Il ne contient rien de personnel (ni pages visitées, ni nom d'utilisateur, ni dossiers).
 pub fn report(dir: &Path, lang: &str) -> String {
-    let crash = std::fs::read_to_string(dir.join("crash-previous.log")).ok().and_then(|t| tail(&t));
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|t| tail(&t));
+    let crash = read("crash-previous.log");
+    let engine = read("engine.log").map(|t| format!("\n\nWebView2 stopped:\n{t}")).unwrap_or_default();
     format!(
-        "Lynxi {}\n{} {}\nWebView2 {}\nLanguage: {lang}\n\n{}",
+        "Lynxi {}\n{} {}\nWebView2 {}\nLanguage: {lang}\n\n{}{engine}",
         env!("CARGO_PKG_VERSION"),
         windows_version(),
         std::env::consts::ARCH,
@@ -157,6 +174,9 @@ mod tests {
         assert_eq!(super::take_report(&dir).as_deref(), Some("a\nb"));
         assert!(!dir.join("crash.log").exists());
         let r = super::report(&dir, "en");
+        assert!(!r.contains("WebView2 stopped"));
+        std::fs::write(dir.join("engine.log"), "arrêt\n").unwrap();
+        assert!(super::report(&dir, "en").ends_with("WebView2 stopped:\narrêt"));
         assert!(r.contains("a\nb") && r.contains(env!("CARGO_PKG_VERSION")));
         assert!(super::issue_url(&r).starts_with("https://github.com/"));
         let _ = std::fs::remove_dir_all(&dir);

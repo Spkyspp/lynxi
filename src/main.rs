@@ -2704,6 +2704,7 @@ impl App {
         adblock::reset_count(id);
         if let Ok(mut b) = self.background_tabs.lock() { b.remove(&id); }
         video::forget_media(id);
+        crash::tab_closed();
         if Self::main_profile(&tab) && tab.url.starts_with("http") {
             self.schedule_sweep();
         }
@@ -4619,7 +4620,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             a.close_suggest();
             a.hover = None;
             a.hover_tab = None;
-            a.pending_perm = None;
+            a.answer_perm(None);
             a.sidebar = None;
             a.strip = None;
             a.panel_views.clear();
@@ -4650,6 +4651,12 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 }
             });
             if error.is_none() {
+                let text = self.tr("Le moteur d'affichage (WebView2) s'est arrêté : Lynxi l'a relancé et a rouvert tes onglets. Tu peux signaler le problème pour qu'il soit corrigé.", &[]);
+                let buttons = vec![
+                    (self.tr("Signaler le problème", &[]), "crashsend".to_string(), true),
+                    (self.tr("Ignorer", &[]), "infoclose".to_string(), false),
+                ];
+                self.show_info(text, buttons, None);
                 return false;
             }
         }

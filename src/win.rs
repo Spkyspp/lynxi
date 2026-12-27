@@ -1064,9 +1064,10 @@ pub fn watch_engine(view: &wry::WebView, name: String, gone: Option<(EventLoopPr
                     let _ = a.ExitCode(&mut code);
                 }
                 if let Ok(a) = args.cast::<ICoreWebView2ProcessFailedEventArgs3>() {
-                    module = pwstr(|m| a.FailureSourceModulePath(m));
+                    // Le nom du fichier seulement : son dossier peut contenir le nom de l'utilisateur.
+                    module = pwstr(|m| a.FailureSourceModulePath(m)).rsplit(['\\', '/']).next().unwrap_or("").to_string();
                 }
-                crate::crash::engine(&format!("{name} : type {}, raison {}, code 0x{code:08x} {module}", kind.0, reason.0));
+                crate::crash::engine(&format!("{name} : type {}, raison {}, code 0x{code:08x}, module « {module} »", kind.0, reason.0));
                 if let Some((proxy, ev)) = gone.as_ref().filter(|_| kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
                     let _ = proxy.send_event(ev.clone());
                 }
