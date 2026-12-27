@@ -4,6 +4,10 @@ name: Popups
 # sous Windows, et vérifie que le navigateur ne devient pas gris.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "tabs : seulement les onglets"
+        default: ""
 
 permissions:
   contents: read
@@ -37,6 +41,8 @@ jobs:
         with:
           name: lynxi-debug
       - name: Open and close small windows
+        env:
+          ONLY: ${{ inputs.only }}
         run: python tools/ci/popups.py lynxi.exe captures ${{ matrix.part }}/4
       - uses: actions/upload-artifact@v4
         if: always()

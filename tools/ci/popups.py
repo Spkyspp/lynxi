@@ -34,10 +34,17 @@ addEventListener("click",()=>{say("click");
 setInterval(()=>say("alive"),500);say("ready")</script>"""
 
 
+# Clé d'accès (passkey), comme la page de connexion de Google : la demande est encore en attente quand l'onglet se ferme.
+PASSKEY = """<!DOCTYPE html><title>Cle</title><h1>Cle</h1><input autocomplete="username webauthn" autofocus><script>
+navigator.credentials.get({mediation:location.search.slice(1)=="conditional"?"conditional":"optional",publicKey:{challenge:new Uint8Array(32),rpId:"localhost",userVerification:"preferred"}})
+.then(()=>fetch("/say?passkey=ok"),e=>fetch("/say?passkey="+encodeURIComponent(e)));
+PublicKeyCredential.isConditionalMediationAvailable().then(r=>fetch("/say?conditional="+r))</script>"""
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
-        body = {"/": PAGE, "/popup": "<title>Connexion</title><h1>Connexion</h1><input autofocus>"}.get(self.path.split("?")[0], "ok").encode()
+        body = {"/": PAGE, "/passkey": PASSKEY, "/popup": "<title>Connexion</title><h1>Connexion</h1><input autofocus>"}.get(self.path.split("?")[0], "ok").encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -154,11 +161,21 @@ CASES = [
     ("google-alt-f4", GOOGLE, "", 6, False, "altf4"),
     ("google-onglet", GOOGLE, "tab", 6, True, "ctrlw"),
 ]
+# Onglets ouverts depuis la page puis fermés avec leur croix : (nom, adresse, attente, s'arrêter sur la croix avant de cliquer ?).
+# S'arrêter dessus affiche l'aperçu de l'onglet et en prend une miniature juste avant qu'il se ferme.
+TABS = [
+    ("onglet-google", GOOGLE, 6, False),
+    ("onglet-google-apercu", GOOGLE, 6, True),
+    ("onglet-cle-acces-proposee", "/passkey?conditional", 3, False),
+    ("onglet-cle-acces-demandee", "/passkey?required", 5, False),
+    ("onglet-google-compte", "https://myaccount.google.com/", 6, True),
+    ("onglet-local-apercu", "/popup", 2, True),
+]
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
-for name, url, how, delay, write, end in CASES[PART::PARTS]:
+for name, url, how, delay, write, end in [] if os.environ.get("ONLY") == "tabs" else CASES[PART::PARTS]:
     start(f"http://localhost:{PORT}/?how={how}&u={quote(url, safe='')}")
     if not wait(lambda: "/say?ready" in hits, 40):
         failed += 1
@@ -203,7 +220,42 @@ for name, url, how, delay, write, end in CASES[PART::PARTS]:
     print(f"{'OK     ' if ok else 'FAILED '} {name}: closed={gone} engine {before} -> {after} page alive={alive} said={told} exit={lynxi.poll()}")
     print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
 
+def tab_cases():
+    global failed
+    for name, url, delay, rest in TABS[PART::PARTS]:
+        start(f"http://localhost:{PORT}/?how=tab&u={quote(url, safe='')}")
+        wait(lambda: "/say?ready" in hits, 40)
+        time.sleep(2)
+        main = next(iter(windows()))
+        u.ShowWindow(main, 3)
+        time.sleep(1)
+        before, titles = engine(), []
+        for i in range(4):
+            click(main)
+            time.sleep(delay)
+            titles.append(info(main)[1])
+            if i == 0:
+                shot(name + "-1-ouvert")
+            # Croix du deuxième onglet, fenêtre agrandie.
+            u.SetCursorPos(460, 22)
+            time.sleep(0.75 if rest else 0.05)
+            mouse(460, 22)
+            time.sleep(2)
+        titles.append(info(main)[1])
+        shot(name + "-2-ferme")
+        told = [h for h in hits if "passkey=" in h or "conditional=" in h]
+        hits.clear()
+        time.sleep(2)
+        after, alive = engine(), "/say?alive" in hits
+        ok = bool(before) and before == after and alive and lynxi.poll() is None and titles[-1].startswith("Essai")
+        failed += not ok
+        print(f"{'OK     ' if ok else 'FAILED '} {name}: engine {before} -> {after} page alive={alive} titles={titles} said={told} exit={lynxi.poll()}")
+        print("   log:", log.read_text(encoding="utf-8", errors="replace")[-2500:], flush=True)
+
+
+tab_cases()
 if PART:
+    subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     sys.exit(1 if failed else 0)
 
 # Le moteur s'arrête pour une autre raison : l'interface et la page doivent revenir toutes seules.
