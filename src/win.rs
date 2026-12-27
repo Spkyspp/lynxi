@@ -1027,7 +1027,7 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
                 return None;
             }
         };
-        watch_engine(&view, format!("petite fenêtre {id}"));
+        watch_engine(&view, format!("petite fenêtre {id}"), None);
         let wv = view.webview();
         let mut token = 0i64;
         let _ = wv.add_WindowCloseRequested(
@@ -1048,8 +1048,9 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
     }
 }
 
-/// Note l'arrêt d'un processus du moteur (WebView2) : quand le principal s'arrête, toutes les vues deviennent grises.
-pub fn watch_engine(view: &wry::WebView, name: String) {
+/// Note l'arrêt d'un processus du moteur (WebView2). Quand le principal s'arrête, toutes ses vues deviennent grises et
+/// le restent : `gone` est envoyé pour que Lynxi les recrée.
+pub fn watch_engine(view: &wry::WebView, name: String, gone: Option<(EventLoopProxy<UserEvent>, UserEvent)>) {
     unsafe {
         let mut token = 0i64;
         let _ = view.webview().add_ProcessFailed(
@@ -1066,6 +1067,9 @@ pub fn watch_engine(view: &wry::WebView, name: String) {
                     module = pwstr(|m| a.FailureSourceModulePath(m));
                 }
                 crate::crash::engine(&format!("{name} : type {}, raison {}, code 0x{code:08x} {module}", kind.0, reason.0));
+                if let Some((proxy, ev)) = gone.as_ref().filter(|_| kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
+                    let _ = proxy.send_event(ev.clone());
+                }
                 Ok(())
             })),
             &mut token,
@@ -1073,10 +1077,15 @@ pub fn watch_engine(view: &wry::WebView, name: String) {
     }
 }
 
-/// Ferme les petites fenêtres encore ouvertes (Lynxi se ferme).
+/// Ferme les petites fenêtres encore ouvertes (Lynxi se ferme, ou le moteur s'est arrêté).
 pub fn close_popups() {
     let all = POPUPS.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    drop(all);
+    for (h, popup) in all {
+        drop(popup);
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(windows::Win32::Foundation::HWND(h as _));
+        }
+    }
 }
 
 /// Coupe ou rétablit le son d'un onglet.

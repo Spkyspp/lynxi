@@ -1,20 +1,22 @@
 """Ouvre et ferme de petites fenêtres (« Se connecter avec Google ») dans le vrai Lynxi, sous Windows (GitHub Actions),
 et vérifie que le moteur WebView2 tient bon : s'il s'arrête, toute la fenêtre de Lynxi devient grise.
 
-    python tools/ci/popups.py target/debug/lynxi.exe captures
+    python tools/ci/popups.py target/debug/lynxi.exe captures [part/parts]
 
 Ne pas lancer sur ton PC : le profil Lynxi est effacé (refusé hors de GitHub Actions)."""
-import ctypes, http.server, json, os, pathlib, shutil, subprocess, sys, threading, time
+import base64, ctypes, http.server, json, os, pathlib, shutil, subprocess, sys, threading, time
 from ctypes import wintypes
+from urllib.parse import quote
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("Seulement dans GitHub Actions : ce script efface le profil de Lynxi.")
 
 EXE, OUT = os.path.abspath(sys.argv[1]), pathlib.Path(sys.argv[2])
+PART, PARTS = map(int, (sys.argv[3] if len(sys.argv) > 3 else "0/1").split("/"))
 OUT.mkdir(parents=True, exist_ok=True)
 sys.stdout.reconfigure(encoding="utf-8")
-u = ctypes.windll.user32
-u.FindWindowW.restype = u.GetForegroundWindow.restype = wintypes.HWND
+u, k = ctypes.windll.user32, ctypes.windll.kernel32
+u.GetForegroundWindow.restype = wintypes.HWND
 u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 GOOGLE = "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fwww.google.com%2F&flowName=GlifWebSignIn&flowEntry=ServiceLogin"
@@ -22,7 +24,9 @@ hits, failed = [], 0
 
 PAGE = """<!DOCTYPE html><title>Essai</title><style>*{margin:0}body{height:100vh;background:#cde;font:40px sans-serif}</style><p id=p>pret</p>
 <script>const q=new URLSearchParams(location.search),url=q.get("u"),how=q.get("how"),say=w=>fetch("/say?"+w);
-addEventListener("click",()=>{say("click");const f=how=="tab"?"":"width=500,height=600";
+addEventListener("click",()=>{say("click");
+ if(how=="fedcm")return navigator.credentials.get({mediation:"required",identity:{mode:"active",context:"signin",providers:[{configURL:"https://accounts.google.com/gsi/fedcm.json",clientId:"1.apps.googleusercontent.com",nonce:"1"}]}}).then(r=>say("fedcm=ok"),e=>say("fedcm="+encodeURIComponent(e)));
+ const f=how=="tab"?"":"width=500,height=600";
  const w=how=="blank"?open("about:blank","g",f):open(url,"g",f);
  if(how=="blank")setTimeout(()=>{w.location.href=url},300);
  if(how=="opener")setTimeout(()=>w.close(),6000);
@@ -57,34 +61,54 @@ def shot(name):
     f = OUT / (name + ".jpg")
     subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
         "$b=[Windows.Forms.SystemInformation]::VirtualScreen;$i=New-Object Drawing.Bitmap $b.Width,$b.Height;"
-        f"[Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size);$i.Save('{f}',[Drawing.Imaging.ImageFormat]::Jpeg)"])
+        "[Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size);$s=New-Object Drawing.Bitmap $i,($b.Width*0.5),($b.Height*0.5);"
+        f"$s.Save('{f}',[Drawing.Imaging.ImageFormat]::Jpeg)"])
+    if f.exists():
+        # Dans le journal, pour la voir sans télécharger les captures.
+        print(f"image {name} data:image/jpeg;base64," + base64.b64encode(f.read_bytes()).decode())
 
 
-def main_window():
-    out = []
+def info(h):
+    """(classe, titre, programme, rectangle) d'une fenêtre."""
+    c, t, r, pid = ctypes.create_unicode_buffer(100), ctypes.create_unicode_buffer(200), wintypes.RECT(), wintypes.DWORD()
+    u.GetClassNameW(h, c, 100)
+    u.GetWindowTextW(h, t, 200)
+    u.GetWindowRect(h, ctypes.byref(r))
+    u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    p = k.OpenProcess(0x1000, False, pid)
+    n, size = ctypes.create_unicode_buffer(500), wintypes.DWORD(500)
+    k.QueryFullProcessImageNameW(p, 0, n, ctypes.byref(size))
+    k.CloseHandle(p)
+    return c.value, t.value, os.path.basename(n.value).lower(), (r.left, r.top, r.right, r.bottom)
+
+
+def windows():
+    """Fenêtres visibles de Lynxi et de WebView2."""
+    out = {}
 
     def each(h, _):
-        c, r = ctypes.create_unicode_buffer(100), wintypes.RECT()
-        u.GetClassNameW(h, c, 100)
-        u.GetWindowRect(h, ctypes.byref(r))
-        pid = wintypes.DWORD()
-        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
-        if pid.value == lynxi.pid and u.IsWindowVisible(h) and c.value != "LynxiPopup" and r.right - r.left > 400:
-            out.append((h, r))
+        i = info(h)
+        if u.IsWindowVisible(h) and i[2] in ("lynxi.exe", "msedgewebview2.exe") and i[3][2] - i[3][0] > 200 and i[3][3] - i[3][1] > 200:
+            out[h] = i
         return True
 
     u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
-    return out[0] if out else None
+    return out
 
 
-def click(h, r):
-    u.SetForegroundWindow(h)
-    time.sleep(0.3)
-    u.SetCursorPos((r.left + r.right) // 2, r.top + (r.bottom - r.top) * 3 // 4)
+def mouse(x, y):
+    u.SetCursorPos(int(x), int(y))
     time.sleep(0.2)
     u.mouse_event(2, 0, 0, 0, 0)
     time.sleep(0.05)
     u.mouse_event(4, 0, 0, 0, 0)
+
+
+def click(h):
+    u.SetForegroundWindow(h)
+    time.sleep(0.3)
+    l, t, r, b = info(h)[3]
+    mouse((l + r) / 2, t + (b - t) * 3 / 4)
 
 
 def press(*keys):
@@ -96,9 +120,10 @@ def press(*keys):
 
 
 def engine():
-    """Processus principal de WebView2 : celui que lynxi.exe a lancé."""
-    out = subprocess.run(["powershell", "-NoProfile", "-Command",
-        f"(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' and ParentProcessId={lynxi.pid}\").ProcessId"], capture_output=True, text=True).stdout
+    """Processus principal de WebView2 (les autres ont un argument --type=)."""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | "
+        "Where-Object { $_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -match 'Lynxi' -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.ProcessId }"],
+        capture_output=True, text=True).stdout
     return sorted(out.split())
 
 
@@ -118,56 +143,87 @@ def start(url):
 
 # (nom, adresse de la petite fenêtre, façon de l'ouvrir, attente avant de la fermer, écrire dedans ?, façon de la fermer)
 CASES = [
-    ("local-croix", None, "", 3, False, "x"),
-    ("google-croix", GOOGLE, "", 6, False, "x"),
-    ("google-ecrire-croix", GOOGLE, "", 6, True, "x"),
+    ("fedcm-croix", "", "fedcm", 5, False, "mouse"),
+    ("fedcm-ecrire-croix", "", "fedcm", 5, True, "mouse"),
+    ("local-alt-f4", "/popup", "", 3, True, "altf4"),
+    ("google-souris", GOOGLE, "", 6, False, "mouse"),
+    ("google-ecrire-souris", GOOGLE, "", 6, True, "mouse"),
     ("google-pendant-chargement", GOOGLE, "", 0.5, False, "x"),
-    ("google-ferme-par-la-page", GOOGLE, "opener", 9, True, ""),
-    ("google-blank-croix", GOOGLE, "blank", 6, True, "x"),
-    ("google-alt-f4", GOOGLE, "", 6, True, "altf4"),
+    ("google-ferme-par-la-page", GOOGLE, "opener", 9, False, ""),
+    ("google-blank-croix", GOOGLE, "blank", 6, True, "mouse"),
+    ("google-alt-f4", GOOGLE, "", 6, False, "altf4"),
     ("google-onglet", GOOGLE, "tab", 6, True, "ctrlw"),
 ]
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
-for name, url, how, delay, write, end in CASES:
-    from urllib.parse import quote
-    start(f"http://127.0.0.1:{PORT}/?how={how}&u={quote(url or '/popup', safe='')}")
+for name, url, how, delay, write, end in CASES[PART::PARTS]:
+    start(f"http://localhost:{PORT}/?how={how}&u={quote(url, safe='')}")
     if not wait(lambda: "/say?ready" in hits, 40):
         failed += 1
         print(f"FAILED  {name}: page not opened", flush=True)
         shot(name + "-echec")
         continue
     time.sleep(2)
-    before = engine()
-    click(*main_window())
-    popup = wait(lambda: u.FindWindowW("LynxiPopup", None), 8) if how != "tab" else main_window()[0]
+    main = next(iter(windows()))
+    u.ShowWindow(main, 3)  # agrandie
+    time.sleep(1)
+    before, old = engine(), windows()
+    click(main)
+    popup = main if how == "tab" else wait(lambda: next((h for h in windows() if h not in old), None), 10)
+    print(name, "popup:", popup and info(popup))
     time.sleep(delay)
-    if write:
-        r = wintypes.RECT()
-        u.GetWindowRect(popup, ctypes.byref(r))
-        if how != "opener":
-            click(popup, r)
-        for c in "ESSAI":
-            press(ord(c))
-        time.sleep(1)
-    shot(name + "-1-ouverte")
-    if end == "x":
-        u.PostMessageW(popup, 0x112, 0xF060, 0)
-    elif end == "altf4":
-        press(0x12, 0x73)
-    elif end == "ctrlw":
-        press(0x11, 0x57)
+    if popup:
+        if write:
+            click(popup)
+            for c in "ESSAI":
+                press(ord(c))
+            time.sleep(1)
+        shot(name + "-1-ouverte")
+        print("   in front:", info(u.GetForegroundWindow()))
+        l, t, r, b = info(popup)[3]
+        if end == "mouse":
+            mouse(r - 28, t + 16)
+        elif end == "x":
+            u.PostMessageW(popup, 0x112, 0xF060, 0)
+        elif end == "altf4":
+            press(0x12, 0x73)
+        elif end == "ctrlw":
+            press(0x11, 0x57)
     time.sleep(4)
     shot(name + "-2-fermee")
+    told = [h for h in hits if "fedcm" in h or "closed" in h][:1]
     hits.clear()
     time.sleep(2)
     after, alive = engine(), "/say?alive" in hits
-    ok = bool(popup) and before == after and alive and lynxi.poll() is None
+    gone = how == "tab" or popup not in windows()
+    ok = bool(popup) and gone and bool(before) and before == after and alive and lynxi.poll() is None
     failed += not ok
-    print(f"{'OK     ' if ok else 'FAILED '} {name}: popup={bool(popup)} engine {before} -> {after} page alive={alive} closed={'/say?closed' in hits} exit={lynxi.poll()}")
+    print(f"{'OK     ' if ok else 'FAILED '} {name}: closed={gone} engine {before} -> {after} page alive={alive} said={told} exit={lynxi.poll()}")
     print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
+
+if PART:
+    sys.exit(1 if failed else 0)
+
+# Le moteur s'arrête pour une autre raison : l'interface et la page doivent revenir toutes seules.
+start(f"http://localhost:{PORT}/?how=&u=/popup")
+wait(lambda: "/say?ready" in hits, 40)
+time.sleep(3)
+click(next(iter(windows())))
+time.sleep(3)
+before = engine()
+hits.clear()
+for pid in before:
+    subprocess.run(f"taskkill /F /PID {pid}", shell=True, capture_output=True)
+back = wait(lambda: "/say?ready" in hits, 30)
+time.sleep(4)
+shot("moteur-relance")
+after = engine()
+ok = bool(before and back and after) and not set(before) & set(after) and len(windows()) == 1 and lynxi.poll() is None
+failed += not ok
+print(f"{'OK     ' if ok else 'FAILED '} engine killed, Lynxi brings everything back: {before} -> {after} page={back} exit={lynxi.poll()}")
+print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
 
 subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
 sys.exit(1 if failed else 0)

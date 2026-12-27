@@ -59,6 +59,8 @@ const SIDEBAR_W: f64 = 250.0;
 const STRIP_W: f64 = 46.0;
 /// Identifiant réservé aux vues du panneau latéral (ajouté à l'identifiant du site).
 const PANEL_BASE: u32 = 1_000_000;
+/// Numéro du moteur WebView2 en cours : augmente à chaque fois que Lynxi doit le relancer.
+static ENGINE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Numéros des petites fenêtres ouvertes par les sites (voir win::popup).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const POPUP_BASE: u32 = 2_000_000_000;
@@ -420,6 +422,10 @@ pub enum UserEvent {
     ClipboardTrap(String),       // commande piégée retirée du presse-papiers
     #[cfg_attr(not(windows), allow(dead_code))]
     PopupClosed(u32, bool),      // nouvelle fenêtre refusée ou refermée : (onglet qui la voulait, vraie petite fenêtre)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    EngineGone(u32),             // le moteur WebView2 s'est arrêté, tout est gris : (son numéro, voir ENGINE)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    TabEngineGone(u32),          // le moteur d'un seul onglet (conteneur, autre pays) s'est arrêté
     #[cfg_attr(not(windows), allow(dead_code))]
     AppLink(String),             // lien vers un programme dangereux refusé (adresse)
     Clean(u32, String),          // lien propre : (onglet, adresse sans pistage à ouvrir à la place)
@@ -1077,6 +1083,8 @@ struct App {
     /// Session à enregistrer (regroupé : au plus une écriture toutes les 2 s).
     session_dirty: std::cell::Cell<bool>,
     last_session_save: Instant,
+    /// Derniers arrêts du moteur WebView2 (voir revive_engine).
+    engine_stops: Vec<Instant>,
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
@@ -1569,6 +1577,8 @@ fn build_toolbar(
     proxy: EventLoopProxy<UserEvent>,
     key: u32,
 ) -> wry::Result<WebView> {
+    #[cfg(windows)]
+    let p = proxy.clone();
     let view = host.build(
         with_engine_options(WebViewBuilder::new_with_web_context(context), engine_args)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
@@ -1584,7 +1594,10 @@ fn build_toolbar(
             }),
     )?;
     #[cfg(windows)]
-    win::watch_engine(&view, format!("fenêtre {key}"));
+    {
+        let gone = UserEvent::EngineGone(ENGINE.load(std::sync::atomic::Ordering::Relaxed));
+        win::watch_engine(&view, format!("fenêtre {key}"), Some((p, gone)));
+    }
     Ok(view)
 }
 
@@ -1754,6 +1767,7 @@ fn main() -> wry::Result<()> {
         last_flush: Instant::now(),
         session_dirty: std::cell::Cell::new(false),
         last_session_save: Instant::now(),
+        engine_stops: Vec::new(),
     };
     app.layout();
 
@@ -2542,7 +2556,8 @@ impl App {
         #[cfg(windows)]
         {
             let _ = win::setup(&view, id, private, tor_port.is_some(), self.proxy.clone(), self.store.clone());
-            win::watch_engine(&view, format!("onglet {id}"));
+            let gone = (country.is_some() || container.is_some()).then(|| (self.proxy.clone(), UserEvent::TabEngineGone(id)));
+            win::watch_engine(&view, format!("onglet {id}"), gone);
             win::hide_webview_brand(&view);
             if self.tab(id).map(|t| t.muted).unwrap_or(false) {
                 win::set_muted(&view, true);
@@ -4584,6 +4599,70 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         false
     }
 
+    /// Le moteur WebView2 s'est arrêté : barre d'onglets et pages sont grises, dans toutes les fenêtres. On les recrée
+    /// (cela relance le moteur) et l'onglet affiché se recharge ; les autres se rechargent quand on clique dessus.
+    /// Renvoie true si le moteur ne veut plus repartir : Lynxi se ferme.
+    fn revive_engine(&mut self, engine: u32) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        // Chaque fenêtre signale le même arrêt : une seule fois suffit.
+        if engine != ENGINE.load(Relaxed) {
+            return false;
+        }
+        ENGINE.fetch_add(1, Relaxed);
+        self.engine_stops.retain(|t| t.elapsed() < Duration::from_secs(60));
+        self.engine_stops.push(Instant::now());
+        #[cfg(windows)]
+        win::close_popups();
+        // Les vues mortes d'abord, dans toutes les fenêtres (conteneurs et « autre pays » ont leur propre moteur).
+        self.for_all_windows(|a| {
+            a.close_popup();
+            a.close_suggest();
+            a.hover = None;
+            a.hover_tab = None;
+            a.pending_perm = None;
+            a.sidebar = None;
+            a.strip = None;
+            a.panel_views.clear();
+            a.panel_open = None;
+            a.page_fullscreen = false;
+            for t in a.tabs.iter_mut().filter(|t| t.container.is_none() && t.country.is_none()) {
+                t.view = None;
+                t.suspended = false;
+                t.loading = false;
+                t.audible = false;
+                t.pip = false;
+            }
+        });
+        let html = toolbar_html(&self.head(), &ui_keys(&self.keys_js));
+        let bg = theme::background(&self.store.lock().unwrap().settings);
+        let mut error = None;
+        // Plus de 3 arrêts en une minute : inutile d'insister.
+        if self.engine_stops.len() <= 3 {
+            self.for_all_windows(|a| {
+                if error.is_some() { return; }
+                match build_toolbar(&a.host, &mut a.context, &a.engine_args, &html, bg, a.proxy.clone(), a.key) {
+                    Ok(t) => {
+                        a.toolbar = t;
+                        a.layout();
+                        a.select(a.active);
+                    }
+                    Err(e) => error = Some(e.to_string()),
+                }
+            });
+            if error.is_none() {
+                return false;
+            }
+        }
+        self.save_session_now();
+        #[cfg(windows)]
+        win::alert(&self.tr(
+            "Lynxi n'arrive pas à démarrer Microsoft Edge WebView2 :\n{0}\n\nRéinstalle WebView2 depuis le site de Microsoft (« WebView2 Runtime »), puis relance Lynxi.",
+            &[&error.unwrap_or_default()],
+        ));
+        self.quit_all = true;
+        true
+    }
+
     /// Exécute un événement dans une fenêtre ; si elle demande à se fermer, on la ferme.
     fn run_in(&mut self, target: Option<usize>, ev: UserEvent) -> bool {
         let close = self.in_window(target, |a| a.handle(ev));
@@ -4596,7 +4675,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let tab = match &ev {
             E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
             | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
-            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id, _)
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id, _) | E::TabEngineGone(id)
             | E::Cosmetic(id, _) | E::Picked(id, _) | E::Media(id, _) => Some(*id),
             _ => None,
         };
@@ -5649,6 +5728,15 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     if real && (id >= PANEL_BASE || id == self.active) {
                         let _ = v.focus();
                     }
+                }
+            }
+            UserEvent::EngineGone(n) => return self.revive_engine(n),
+            UserEvent::TabEngineGone(id) => {
+                if let Some(t) = self.tab_mut(id) {
+                    t.view = None;
+                    t.suspended = false;
+                    t.loading = false;
+                    self.select(self.active);
                 }
             }
             UserEvent::AppLink(url) => {

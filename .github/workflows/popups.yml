@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  popups:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,11 +17,30 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build Lynxi
         run: cargo build --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lynxi-debug
+          path: target/debug/lynxi.exe
+          retention-days: 1
+
+  # Les essais sont répartis sur plusieurs machines (chacun relance Lynxi).
+  popups:
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lynxi-debug
       - name: Open and close small windows
-        run: python tools/ci/popups.py target/debug/lynxi.exe captures
+        run: python tools/ci/popups.py lynxi.exe captures ${{ matrix.part }}/4
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: captures
+          name: captures-${{ matrix.part }}
           path: captures
           retention-days: 7
