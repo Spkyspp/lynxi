@@ -41,15 +41,24 @@ navigator.credentials.get({mediation:location.search.slice(1)=="conditional"?"co
 PublicKeyCredential.isConditionalMediationAvailable().then(r=>fetch("/say?conditional="+r))</script>"""
 
 
+# Envois au moment où la page se ferme, comme en font beaucoup de sites.
+BEACON = """<!DOCTYPE html><title>Envoi</title><h1>Envoi</h1><script>for(const e of ["pagehide","visibilitychange","unload"])addEventListener(e,()=>{
+navigator.sendBeacon("/say?beacon="+e,"x");fetch("/say?keepalive="+e,{keepalive:true,method:"POST",body:"x"})})</script>"""
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits.append(self.path)
-        body = {"/": PAGE, "/passkey": PASSKEY, "/popup": "<title>Connexion</title><h1>Connexion</h1><input autofocus>"}.get(self.path.split("?")[0], "ok").encode()
+        body = {"/": PAGE, "/passkey": PASSKEY, "/beacon": BEACON, "/popup": "<title>Connexion</title><h1>Connexion</h1><input autofocus>"}.get(self.path.split("?")[0], "ok").encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.do_GET()
 
     def log_message(self, *a):
         pass
@@ -221,33 +230,37 @@ for name, url, how, delay, write, end in [] if os.environ.get("ONLY") == "tabs" 
     print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
 
 def trials():
-    """Compare des corrections : la même machine essaie d'abord sans, puis avec chacune."""
+    """Avec et sans la correction, sur la même machine : (« rien » = sans, adresse, façon d'ouvrir, nombre de fois)."""
     sets = [
-        [("rien", {}), ("order", {}), ("blank", {}), ("rien", {})],
-        [("rien", {}), ("nopasskey", {}), ("logpasskey", {}), ("noautofill", {})],
-        [("rien", {}), ("adblock", {"adblock": False}), ("eco", {"eco": False}), ("fingerprint", {"fingerprint": False, "gpc": False})],
-        [("rien", {}), ("tracking", {"tracking": "off", "block_third_party_cookies": False}), ("doh", {"doh": ""}), ("nopasskey,order", {})],
+        [("rien", GOOGLE, "tab", 2), ("", GOOGLE, "tab", 7)],
+        [("rien", "/beacon", "tab", 3), ("", "/beacon", "tab", 3), ("", GOOGLE, "tab", 4)],
+        [("rien", GOOGLE, "", 3), ("", GOOGLE, "", 5)],
+        [("rien", "/passkey?conditional", "tab", 3), ("", GOOGLE, "tab", 4), ("rien", GOOGLE, "tab", 2)],
     ][PART]
-    for what, settings in sets:
+    for what, url, how, n in sets:
         os.environ["LYNXI_TRY"] = what
-        start(f"http://localhost:{PORT}/?how=tab&u={quote(GOOGLE, safe='')}", settings)
+        start(f"http://localhost:{PORT}/?how={how}&u={quote(url, safe='')}")
         wait(lambda: "/say?ready" in hits, 40)
         time.sleep(2)
         main = next(iter(windows()))
         u.ShowWindow(main, 3)
         time.sleep(1)
         stops, titles = [], []
-        for i in range(3):
-            before = engine()
+        for i in range(n):
+            before, old = engine(), windows()
             click(main)
-            time.sleep(6)
-            titles.append(info(main)[1])
-            u.SetCursorPos(460, 22)
-            time.sleep(0.05)
-            mouse(460, 22)
-            time.sleep(3.5)
-            stops.append(before != engine())
-        print(f"TRIAL {what} {settings}: engine stopped {stops} titles={titles}")
+            time.sleep(6 if url == GOOGLE else 2.5)
+            x, y = 460, 22
+            if how != "tab":
+                l, t, r, b = next(w[3] for h, w in windows().items() if h not in old)
+                x, y = r - 28, t + 16
+            else:
+                titles.append(info(main)[1])
+            mouse(x, y)
+            time.sleep(4)
+            stops.append(before != engine() or len(windows()) != 1)
+        said = sorted({h for h in hits if "beacon=" in h or "keepalive=" in h})
+        print(f"TRIAL {what or 'corrige'} {url[:40]} {how}: engine stopped {stops} titles={titles} said={said}")
         print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
 
 

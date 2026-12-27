@@ -928,6 +928,26 @@ struct Tab {
     seek_on_load: Option<(f64, bool)>,
 }
 
+impl Tab {
+    /// Ferme la page (l'onglet peut rester, déchargé). À utiliser au lieu de « view = None » : voir win::retire.
+    fn close_view(&mut self) {
+        if let Some(v) = self.view.take() {
+            retire(v, self.id);
+        }
+    }
+}
+
+/// Ferme une page sans faire tomber le moteur (voir win::retire).
+fn retire(view: WebView, id: u32) {
+    #[cfg(windows)]
+    win::retire(view, id);
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        drop(view);
+    }
+}
+
 /// Fenêtre + conteneur où sont placées les webviews.
 struct Host {
     window: Window,
@@ -1085,7 +1105,6 @@ struct App {
     last_session_save: Instant,
     /// Derniers arrêts du moteur WebView2 (voir revive_engine).
     engine_stops: Vec<Instant>,
-    trial_closing: Option<Tab>,
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
@@ -1777,7 +1796,6 @@ fn main() -> wry::Result<()> {
         session_dirty: std::cell::Cell::new(false),
         last_session_save: Instant::now(),
         engine_stops: Vec::new(),
-        trial_closing: None,
     };
     app.layout();
 
@@ -2274,6 +2292,8 @@ impl App {
     }
 
     fn create_view(&mut self, id: u32, target: String, private: bool) -> Option<WebView> {
+        #[cfg(windows)]
+        win::finish_retired(id);
         let target = self.vet(id, target);
         let bounds = self.content_rect();
         // Onglet « autre pays » : contexte séparé qui passe par Tor.
@@ -2332,14 +2352,6 @@ impl App {
             .with_incognito(private)
             .with_devtools(true)
             .with_initialization_script(self.keys_js.clone())
-            .with_initialization_script(if trial("nopasskey") {
-                r#"(()=>{const P=window.PublicKeyCredential;if(!P)return;P.isConditionalMediationAvailable=async()=>false;
-                const g=navigator.credentials.get.bind(navigator.credentials);
-                navigator.credentials.get=(o)=>{return o&&o.mediation==="conditional"?new Promise(()=>{}):g(o)};})()"#
-            } else if trial("logpasskey") {
-                r#"(()=>{const c=navigator.credentials;if(!c)return;const g=c.get.bind(c);
-                c.get=(o)=>{document.title="GET "+JSON.stringify({m:o&&o.mediation,pk:!!(o&&o.publicKey),pw:!!(o&&o.password),id:!!(o&&o.identity),k:Object.keys(o||{})});return g(o)};})()"#
-            } else { "" })
             .with_initialization_script(pw_js(&self.lang, pw_enabled))
             .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
             .with_navigation_handler({
@@ -2718,7 +2730,7 @@ impl App {
         if self.split.map(|(a, b)| a == id || b == id).unwrap_or(false) {
             self.split = None;
         }
-        let tab = self.tabs.remove(i);
+        let mut tab = self.tabs.remove(i);
         adblock::reset_count(id);
         if let Ok(mut b) = self.background_tabs.lock() { b.remove(&id); }
         video::forget_media(id);
@@ -2732,10 +2744,8 @@ impl App {
                 self.closed.remove(0);
             }
         }
-        let mut tab = Some(tab);
-        if !trial("order") && !trial("blank") {
-            tab = None;
-        }
+        tab.close_view();
+        drop(tab);
         if self.tabs.is_empty() {
             return true;
         }
@@ -2743,18 +2753,6 @@ impl App {
         if self.active == id {
             let next = self.tabs[i.min(self.tabs.len() - 1)].id;
             self.select(next);
-            if let Some(v) = tab.as_ref().and_then(|t| t.view.as_ref()) {
-                let _ = v.set_visible(false);
-                if trial("blank") {
-                    let _ = v.load_url("about:blank");
-                    self.trial_closing = tab.take();
-                    let p = self.proxy.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(700));
-                        let _ = p.send_event(UserEvent::Action("trialclose:0".into()));
-                    });
-                }
-            }
         } else {
             self.sync();
         }
@@ -3949,7 +3947,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     st.settings.panels.retain(|p| p.id != pid);
                     st.save_settings();
                 }
-                self.panel_views.remove(&pid);
+                if let Some(v) = self.panel_views.remove(&pid) { retire(v, PANEL_BASE + pid); }
                 if self.panel_open == Some(pid) {
                     self.panel_open = None;
                 }
@@ -4621,6 +4619,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         }
         let sites = w.tabs.iter().any(|t| Self::main_profile(t) && t.url.starts_with("http"));
         // Les pages se ferment avant la fenêtre qui les contient.
+        for t in &mut w.tabs { t.close_view(); }
+        for (pid, v) in w.panel_views.drain() { retire(v, PANEL_BASE + pid); }
         w.tabs.clear();
         drop(w);
         if sites {
@@ -4731,6 +4731,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             _ => None,
         };
         if let Some(id) = tab {
+            // Onglet déchargé : sa page qui se ferme (voir win::retire) ne change plus son adresse ni son titre.
+            let closing = matches!(ev, E::Load(..) | E::Title(..) | E::Icon(..) | E::NavDone(..) | E::Audio(..) | E::Media(..) | E::Blocked(..));
+            if closing && self.all_tabs().any(|t| t.id == id && t.view.is_none()) {
+                return false;
+            }
             let target = self.window_of_tab(id);
             return self.run_in(target, ev);
         }
@@ -5034,7 +5039,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 Some(i) => &mut self.others[i].tabs,
             };
             if let Some(t) = tabs.iter_mut().find(|t| t.id == id) {
-                t.view = None;
+                t.close_view();
                 t.suspended = false;
                 t.loading = false;
             }
@@ -5088,7 +5093,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 let keep = t.id == self.active || t.audible || t.pip || t.view.is_none()
                     || split.map(|(a, b)| a == t.id || b == t.id).unwrap_or(false);
                 if !keep && t.hidden_since.map(|h| h.elapsed() >= limit).unwrap_or(false) {
-                    t.view = None;
+                    t.close_view();
                     t.suspended = false;
                     t.loading = false;
                 }
@@ -5975,7 +5980,6 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     self.show_info(text, buttons, None);
                 }
             }
-            "trialclose" => self.trial_closing = None,
             "crashsend" => {
                 // On montre d'abord le rapport (rien n'est envoyé sans que l'utilisateur le voie).
                 self.close_info();
@@ -6780,7 +6784,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                         }
                         self.close_tab(id);
                     } else if id != self.active {
-                        if let Some(t) = self.tab_mut(id) { t.view = None; t.suspended = false; }
+                        if let Some(t) = self.tab_mut(id) { t.close_view(); t.suspended = false; }
                     }
                     self.sync();
                 }

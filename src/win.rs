@@ -489,7 +489,7 @@ pub fn setup(
             (st.settings.passwords, st.settings.autofill)
         };
         let _ = pw;
-        apply_autofill(view, false, af && !crate::trial("noautofill"));
+        apply_autofill(view, false, af);
 
         // Plein écran demandé par la page (vidéos).
         let p = proxy.clone();
@@ -798,6 +798,10 @@ thread_local! {
     static CLIP_OK: RefCell<String> = const { RefCell::new(String::new()) };
     /// Petites fenêtres ouvertes par des sites (connexion Google…), par poignée de fenêtre.
     static POPUPS: RefCell<HashMap<isize, SmallWindow>> = RefCell::new(HashMap::new());
+    /// Pages en train de se fermer (voir retire) : (onglet, vue, depuis quand).
+    static CLOSING: RefCell<Vec<(u32, wry::WebView, Instant)>> = const { RefCell::new(Vec::new()) };
+    /// Fenêtre jamais affichée où elles attendent.
+    static WAITING_ROOM: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Surveille ce que les sites mettent dans le presse-papiers : une commande piégée (« colle ça dans Exécuter pour
@@ -897,6 +901,88 @@ struct SmallWindow {
     proxy: EventLoopProxy<UserEvent>,
 }
 
+const RETIRE_TIMER: usize = 2;
+const POPUP_TIMER: usize = 3;
+/// Temps laissé à une page pour finir ses derniers envois.
+const RETIRE_TIME: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Fait quitter sa page à une vue qui va se fermer (page vide, sans son, sans « Quitter la page ? »).
+fn leave_page(view: &wry::WebView) -> bool {
+    set_muted(view, true);
+    let wv = view.webview();
+    unsafe {
+        if let Ok(s) = wv.Settings() {
+            let _ = s.SetAreDefaultScriptDialogsEnabled(false);
+        }
+        let mut token = 0i64;
+        let _ = wv.add_ScriptDialogOpening(
+            &ScriptDialogOpeningEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND::default();
+                args.Kind(&mut kind)?;
+                if kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD { args.Accept() } else { Ok(()) }
+            })),
+            &mut token,
+        );
+        wv.Navigate(w!("about:blank")).is_ok()
+    }
+}
+
+/// Ferme la vue d'un onglet. WebView2 plante (et toutes les fenêtres de Lynxi deviennent grises) quand une vue est
+/// détruite alors que sa page travaille encore, comme celle de connexion de Google. La vue quitte donc d'abord sa page,
+/// cachée hors de la fenêtre, et n'est détruite qu'un instant après.
+pub fn retire(view: wry::WebView, id: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::SetTimer;
+    if crate::trial("rien") {
+        return;
+    }
+    let _ = view.set_visible(false);
+    unsafe {
+        let room = match WAITING_ROOM.get() {
+            0 => raw_window("", 0, (0, 0, 0, 0), None).map(|h| h.0 as isize).unwrap_or(0),
+            h => h,
+        };
+        WAITING_ROOM.set(room);
+        // Hors de sa fenêtre, qui peut se fermer avant elle.
+        if room == 0 || view.reparent(room).is_err() || !leave_page(&view) {
+            return;
+        }
+        if SetTimer(Some(windows::Win32::Foundation::HWND(room as _)), RETIRE_TIMER, 250, None) != 0 {
+            CLOSING.with(|c| c.borrow_mut().push((id, view, Instant::now())));
+        }
+    }
+}
+
+/// L'onglet va recevoir une nouvelle vue : l'ancienne ne doit plus rien envoyer en son nom.
+pub fn finish_retired(id: u32) {
+    close_retired(|i, _| i == id);
+}
+
+/// Détruit les vues choisies. Renvoie true s'il n'en reste plus.
+fn close_retired(which: impl Fn(u32, Instant) -> bool) -> bool {
+    let (gone, empty) = CLOSING.with(|c| {
+        let mut c = c.borrow_mut();
+        let (gone, stay): (Vec<_>, Vec<_>) = c.drain(..).partition(|(id, _, since)| which(*id, *since));
+        *c = stay;
+        (gone, c.is_empty())
+    });
+    // Hors de l'emprunt : la destruction envoie des messages aux fenêtres.
+    drop(gone);
+    empty
+}
+
+/// Détruit une petite fenêtre et prévient l'onglet qui l'avait ouverte (`focus` : il reprend aussi le clavier).
+unsafe fn close_popup(h: windows::Win32::Foundation::HWND, focus: bool) {
+    // La vue d'abord (hors de l'emprunt : sa fermeture envoie des messages à la fenêtre).
+    let popup = POPUPS.with(|p| p.borrow_mut().remove(&(h.0 as isize)));
+    let from = popup.as_ref().map(|p| (p.opener, p.proxy.clone()));
+    drop(popup);
+    let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(h);
+    if let Some((opener, proxy)) = from {
+        let _ = proxy.send_event(UserEvent::PopupClosed(opener, focus));
+    }
+}
+
 /// Fenêtre simple de Windows : les petites fenêtres des sites et l'écoute du presse-papiers.
 unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32), parent: Option<windows::Win32::Foundation::HWND>) -> Option<windows::Win32::Foundation::HWND> {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -921,19 +1007,33 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
                 }
                 return LRESULT(0);
             }
+            WM_TIMER if wp.0 == RETIRE_TIMER => {
+                if close_retired(|_, since| since.elapsed() >= RETIRE_TIME) {
+                    let _ = KillTimer(Some(h), RETIRE_TIMER);
+                }
+                return LRESULT(0);
+            }
+            WM_TIMER if wp.0 == POPUP_TIMER => {
+                close_popup(h, false);
+                return LRESULT(0);
+            }
             WM_TIMER => {
                 let _ = KillTimer(Some(h), 1);
                 clipboard_changed();
                 return LRESULT(0);
             }
             WM_CLOSE => {
-                // La vue d'abord (hors de l'emprunt : sa fermeture envoie des messages à la fenêtre).
-                let popup = POPUPS.with(|p| p.borrow_mut().remove(&(h.0 as isize)));
-                let from = popup.as_ref().map(|p| (p.opener, p.proxy.clone()));
-                drop(popup);
-                let _ = DestroyWindow(h);
-                if let Some((opener, proxy)) = from {
-                    let _ = proxy.send_event(UserEvent::PopupClosed(opener, true));
+                // Cachée tout de suite, fermée une fois sa page quittée (voir retire).
+                let hidden = !IsWindowVisible(h).as_bool();
+                let left = !hidden && !crate::trial("rien") && POPUPS.with(|p| p.borrow().get(&(h.0 as isize)).is_some_and(|p| leave_page(&p.view)));
+                if left && SetTimer(Some(h), POPUP_TIMER, RETIRE_TIME.as_millis() as u32, None) != 0 {
+                    let _ = ShowWindow(h, SW_HIDE);
+                    // Le clavier revient tout de suite à l'onglet qui l'avait ouverte.
+                    if let Some((opener, proxy)) = POPUPS.with(|p| p.borrow().get(&(h.0 as isize)).map(|p| (p.opener, p.proxy.clone()))) {
+                        let _ = proxy.send_event(UserEvent::PopupClosed(opener, true));
+                    }
+                } else if !hidden {
+                    close_popup(h, true);
                 }
                 return LRESULT(0);
             }
@@ -1080,6 +1180,7 @@ pub fn watch_engine(view: &wry::WebView, name: String, gone: Option<(EventLoopPr
 
 /// Ferme les petites fenêtres encore ouvertes (Lynxi se ferme, ou le moteur s'est arrêté).
 pub fn close_popups() {
+    close_retired(|_, _| true);
     let all = POPUPS.with(|p| std::mem::take(&mut *p.borrow_mut()));
     for (h, popup) in all {
         drop(popup);
