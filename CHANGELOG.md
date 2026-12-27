@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.20.2]
 
 ### Fixes
 - **Closing a Google sign-in tab no longer turns the whole window gray.** Destroying the tab while its page was still working crashed Microsoft's WebView2 engine, which draws everything in Lynxi. The page is now left first, then the tab is destroyed.
