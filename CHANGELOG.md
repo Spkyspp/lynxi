@@ -19,6 +19,7 @@ A full review of Lynxi's code. This version also includes everything from 0.20.2
 - **Changing tab while a video is full screen** no longer leaves the window without its tab bar.
 - **Double-clicking an `http://` link** no longer makes Lynxi give up on HTTPS for that site.
 - A page whose engine keeps crashing is no longer reopened forever.
+- After WebView2 is restarted, another Lynxi window no longer jumps in front of the one you are using.
 - The warning about a dangerous command copied by a site: *Put it back* works again.
 - PDFs and pages opened with a `#…` in their address are recognised correctly.
 - Downloads: no more failure when the server refuses extra connections at the end, and a video paused just as it finishes is shown as finished.

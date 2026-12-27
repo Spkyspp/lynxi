@@ -1110,6 +1110,8 @@ struct App {
     engine_stops: Vec<Instant>,
     /// Onglets privés fermés, et leur pays (« autre pays ») : un lien venu d'une de leurs petites fenêtres reste privé.
     closed_private: std::collections::HashMap<u32, Option<String>>,
+    /// Pages créées sans prendre le clavier (voir revive_engine).
+    quiet_focus: bool,
     /// Mêmes dates pour les moteurs à part (conteneurs, « autre pays »).
     tab_stops: Vec<Instant>,
     /// Comme Tab::upgraded, pour les sites du panneau latéral.
@@ -1611,12 +1613,14 @@ fn build_toolbar(
     (r, g, b): (u8, u8, u8),
     proxy: EventLoopProxy<UserEvent>,
     key: u32,
+    focus: bool,
 ) -> wry::Result<WebView> {
     #[cfg(windows)]
     let p = proxy.clone();
     let view = host.build(
         with_engine_options(WebViewBuilder::new_with_web_context(context), engine_args)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
+            .with_focused(focus)
             .with_html(html)
             // Lien ou fichier glissé dessus : ignoré (la vue ne doit jamais quitter son HTML).
             .with_drag_drop_handler(|_| true)
@@ -1711,6 +1715,7 @@ fn main() -> wry::Result<()> {
         theme::background(&store.lock().unwrap().settings),
         proxy.clone(),
         1,
+        true,
     );
     // Sans moteur WebView2 qui fonctionne, Lynxi ne peut rien afficher : on le dit au lieu de se fermer en silence.
     let toolbar = match toolbar {
@@ -1805,6 +1810,7 @@ fn main() -> wry::Result<()> {
         last_session_save: Instant::now(),
         engine_stops: Vec::new(),
         closed_private: Default::default(),
+        quiet_focus: false,
         tab_stops: Vec::new(),
         panel_upgraded: Default::default(),
     };
@@ -2376,6 +2382,7 @@ impl App {
             .with_url(&target)
             .with_background_color((r, g, b, 255))
             .with_visible(false)
+            .with_focused(!self.quiet_focus)
             .with_incognito(private)
             .with_devtools(true)
             .with_initialization_script(self.keys_js.clone())
@@ -2696,10 +2703,10 @@ impl App {
             if let Some(v) = &t.view { win::set_background(v, !visible); }
         }
         let is_new = self.current().map(|t| internal_page(&t.url) == Some("newtab")).unwrap_or(false);
-        if let Some(t) = self.current() {
+        if let Some(t) = self.current().filter(|_| !self.quiet_focus) {
             if let Some(v) = &t.view { let _ = v.focus(); }
         }
-        if is_new {
+        if is_new && !self.quiet_focus {
             let _ = self.toolbar.focus();
             let _ = self.toolbar.evaluate_script("focusUrl()");
         }
@@ -4731,18 +4738,23 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 t.pip = false;
             }
         });
+        #[cfg(windows)]
+        let front = win::in_front();
+        #[cfg(not(windows))]
         let front = self.host.window.is_focused();
         let html = toolbar_html(&self.head(), &ui_keys(&self.keys_js));
         let bg = theme::background(&self.store.lock().unwrap().settings);
         let mut error = None;
         // Plus de 5 arrêts en 20 secondes : inutile d'insister.
         if self.engine_stops.len() <= 5 {
+            // Aucune page recréée ne prend le clavier : sa fenêtre passerait devant celle qu'on utilise.
+            self.quiet_focus = true;
             self.for_all_windows(|a| {
                 if error.is_some() { return; }
                 // L'ancien moteur peut mettre un instant à disparaître, et empêcher le nouveau de démarrer.
                 let mut tries = 0;
                 let built = loop {
-                    match build_toolbar(&a.host, &mut a.context, &a.engine_args, &html, bg, a.proxy.clone(), a.key) {
+                    match build_toolbar(&a.host, &mut a.context, &a.engine_args, &html, bg, a.proxy.clone(), a.key, false) {
                         Err(_) if tries < 6 => {
                             tries += 1;
                             std::thread::sleep(Duration::from_millis(500));
@@ -4759,6 +4771,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     Err(e) => error = Some(e.to_string()),
                 }
             });
+            self.quiet_focus = false;
             if error.is_none() {
                 let text = self.tr("Le moteur d'affichage (WebView2) s'est arrêté : Lynxi l'a relancé et a rouvert tes onglets. Tu peux signaler le problème pour qu'il soit corrigé.", &[]);
                 let buttons = vec![
@@ -4766,10 +4779,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     (self.tr("Ignorer", &[]), "infoclose".to_string(), false),
                 ];
                 self.show_info(text, buttons, None);
-                // Les pages recréées dans les autres fenêtres ont pris le clavier : il revient à celle qui l'avait.
                 if front {
                     self.host.window.set_focus();
-                    if let Some(v) = self.current().and_then(|t| t.view.as_ref()) { let _ = v.focus(); }
+                    self.select(self.active);
                 }
                 return false;
             }
@@ -4997,7 +5009,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         host.window.set_background_color(Some((bg.0, bg.1, bg.2, 255)));
         let key = self.next_key;
         let html = toolbar_html(&self.head(), &ui_keys(&self.keys_js));
-        let Ok(toolbar) = build_toolbar(&host, &mut self.context, &self.engine_args, &html, bg, self.proxy.clone(), key) else {
+        let Ok(toolbar) = build_toolbar(&host, &mut self.context, &self.engine_args, &html, bg, self.proxy.clone(), key, true) else {
             if let Some(t) = moved { restore_tab(self, t); self.sync(); }
             return;
         };

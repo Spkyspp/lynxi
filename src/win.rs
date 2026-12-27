@@ -832,6 +832,16 @@ pub fn watch_clipboard(store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent
     }
 }
 
+/// La fenêtre au premier plan est-elle à Lynxi ?
+pub fn in_front() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        pid == windows::Win32::System::Threading::GetCurrentProcessId()
+    }
+}
+
 /// Un autre programme peut tenir le presse-papiers ouvert un court instant.
 unsafe fn open_clipboard() -> bool {
     let owner = Some(CLIP_WINDOW.get()).filter(|h| *h != 0).map(|h| windows::Win32::Foundation::HWND(h as _));
@@ -1003,9 +1013,7 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
             WM_CLIPBOARDUPDATE => {
                 // Un court instant plus tard : le programme qui copie rouvre souvent le presse-papiers juste après,
                 // et sa copie échouerait si Lynxi le tenait à ce moment-là.
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
-                if pid == windows::Win32::System::Threading::GetCurrentProcessId() {
+                if in_front() {
                     SetTimer(Some(h), 1, 150, None);
                 }
                 return LRESULT(0);
