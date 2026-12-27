@@ -4659,6 +4659,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 t.pip = false;
             }
         });
+        let front = self.host.window.is_focused();
         let html = toolbar_html(&self.head(), &ui_keys(&self.keys_js));
         let bg = theme::background(&self.store.lock().unwrap().settings);
         let mut error = None;
@@ -4693,6 +4694,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     (self.tr("Ignorer", &[]), "infoclose".to_string(), false),
                 ];
                 self.show_info(text, buttons, None);
+                // Les pages recréées dans les autres fenêtres ont pris le clavier : il revient à celle qui l'avait.
+                if front {
+                    self.host.window.set_focus();
+                    if let Some(v) = self.current().and_then(|t| t.view.as_ref()) { let _ = v.focus(); }
+                }
                 return false;
             }
         }

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "tabs : seulement les onglets"
+        description: "tabs : seulement les onglets, engine : seulement la relance du moteur"
         default: ""
 
 permissions:

@@ -185,7 +185,7 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
-for name, url, how, delay, write, end in [] if os.environ.get("ONLY") == "tabs" else CASES[PART::PARTS]:
+for name, url, how, delay, write, end in [] if os.environ.get("ONLY") in ("tabs", "engine") else CASES[PART::PARTS]:
     start(f"http://localhost:{PORT}/?how={how}&u={quote(url, safe='')}")
     if not wait(lambda: "/say?ready" in hits, 40):
         failed += 1
@@ -263,7 +263,8 @@ def tab_cases():
         print("   log:", log.read_text(encoding="utf-8", errors="replace")[-2500:], flush=True)
 
 
-tab_cases()
+if os.environ.get("ONLY") != "engine":
+    tab_cases()
 if PART:
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     sys.exit(1 if failed else 0)
@@ -281,6 +282,27 @@ time.sleep(2)
 press(0x11, 0x4E)  # Ctrl+N : deuxième fenêtre
 time.sleep(5)
 shot("moteur-0-avant")
+second = next(h for h in windows() if h != main)
+
+
+def keyboard(when):
+    """Ctrl+Tab dans la première fenêtre, une fois ramenée devant : change-t-il d'onglet ?"""
+    u.SetForegroundWindow(main)
+    time.sleep(1.5)
+    a = info(main)[1]
+    press(0x11, 0x09)
+    time.sleep(2)
+    b = info(main)[1]
+    print(f"keyboard {when}: {a} -> {b}")
+    if a != b:
+        press(0x11, 0x09)
+        time.sleep(2)
+    u.SetForegroundWindow(second)
+    time.sleep(1)
+    return a != b
+
+
+usual = keyboard("before")
 for n in (1, 2):
     before = engine()
     hits.clear()
@@ -290,13 +312,16 @@ for n in (1, 2):
     time.sleep(5)
     shot(f"moteur-{n}-deuxieme-fenetre")
     after, left = engine(), windows()
-    ok = bool(before and back and after) and not set(before) & set(after) and len(left) == 2 and lynxi.poll() is None
+    ok = bool(before and back and after) and u.GetForegroundWindow() == second and not set(before) & set(after) and len(left) == 2 and lynxi.poll() is None
     failed += not ok
     print(f"{'OK     ' if ok else 'FAILED '} engine killed ({n}), Lynxi brings everything back: {before} -> {after} page={back} windows={[w[1] for w in left.values()]} exit={lynxi.poll()}")
+again = keyboard("after")
+failed += again != usual
 u.SetForegroundWindow(main)
 time.sleep(1.5)
 shot("moteur-3-premiere-fenetre")
-press(0x11, 0x57)  # Ctrl+W
+l, t = info(main)[3][:2]
+mouse(l + 246, t + 22)  # croix du premier onglet
 time.sleep(3)
 shot("moteur-4-onglet-ferme")
 closed = lynxi.poll() is None and not info(main)[1].startswith("Essai")
