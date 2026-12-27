@@ -489,7 +489,7 @@ pub fn setup(
             (st.settings.passwords, st.settings.autofill)
         };
         let _ = pw;
-        apply_autofill(view, false, af);
+        apply_autofill(view, false, af && !crate::trial("noautofill"));
 
         // Plein écran demandé par la page (vidéos).
         let p = proxy.clone();

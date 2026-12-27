@@ -1085,6 +1085,7 @@ struct App {
     last_session_save: Instant,
     /// Derniers arrêts du moteur WebView2 (voir revive_engine).
     engine_stops: Vec<Instant>,
+    trial_closing: Option<Tab>,
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
@@ -1160,6 +1161,11 @@ fn with_engine_options<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBu
 pub fn openable(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     ["http://", "https://", "blob:http://", "blob:https://"].iter().any(|p| lower.starts_with(p))
+}
+
+/// Correction à l'essai, choisie par le test (tools/ci/popups.py) : jamais dans la version distribuée.
+fn trial(name: &str) -> bool {
+    cfg!(debug_assertions) && std::env::var("LYNXI_TRY").is_ok_and(|v| v.split(',').any(|t| t == name))
 }
 
 /// Fait quelque chose en sortant d'une fonction, quel que soit le chemin.
@@ -1620,6 +1626,9 @@ fn main() -> wry::Result<()> {
         return Ok(());
     }
     crash::install(&data_dir());
+    if cfg!(debug_assertions) {
+        eprintln!("WebView2 {}", wry::webview_version().unwrap_or_default());
+    }
     let crash_report = crash::take_report(&data_dir());
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -1768,6 +1777,7 @@ fn main() -> wry::Result<()> {
         session_dirty: std::cell::Cell::new(false),
         last_session_save: Instant::now(),
         engine_stops: Vec::new(),
+        trial_closing: None,
     };
     app.layout();
 
@@ -2322,6 +2332,14 @@ impl App {
             .with_incognito(private)
             .with_devtools(true)
             .with_initialization_script(self.keys_js.clone())
+            .with_initialization_script(if trial("nopasskey") {
+                r#"(()=>{const P=window.PublicKeyCredential;if(!P)return;P.isConditionalMediationAvailable=async()=>false;
+                const g=navigator.credentials.get.bind(navigator.credentials);
+                navigator.credentials.get=(o)=>{return o&&o.mediation==="conditional"?new Promise(()=>{}):g(o)};})()"#
+            } else if trial("logpasskey") {
+                r#"(()=>{const c=navigator.credentials;if(!c)return;const g=c.get.bind(c);
+                c.get=(o)=>{document.title="GET "+JSON.stringify({m:o&&o.mediation,pk:!!(o&&o.publicKey),pw:!!(o&&o.password),id:!!(o&&o.identity),k:Object.keys(o||{})});return g(o)};})()"#
+            } else { "" })
             .with_initialization_script(pw_js(&self.lang, pw_enabled))
             .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
             .with_navigation_handler({
@@ -2714,7 +2732,10 @@ impl App {
                 self.closed.remove(0);
             }
         }
-        drop(tab);
+        let mut tab = Some(tab);
+        if !trial("order") && !trial("blank") {
+            tab = None;
+        }
         if self.tabs.is_empty() {
             return true;
         }
@@ -2722,6 +2743,18 @@ impl App {
         if self.active == id {
             let next = self.tabs[i.min(self.tabs.len() - 1)].id;
             self.select(next);
+            if let Some(v) = tab.as_ref().and_then(|t| t.view.as_ref()) {
+                let _ = v.set_visible(false);
+                if trial("blank") {
+                    let _ = v.load_url("about:blank");
+                    self.trial_closing = tab.take();
+                    let p = self.proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(700));
+                        let _ = p.send_event(UserEvent::Action("trialclose:0".into()));
+                    });
+                }
+            }
         } else {
             self.sync();
         }
@@ -4610,7 +4643,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             return false;
         }
         ENGINE.fetch_add(1, Relaxed);
-        self.engine_stops.retain(|t| t.elapsed() < Duration::from_secs(60));
+        self.engine_stops.retain(|t| t.elapsed() < Duration::from_secs(20));
         self.engine_stops.push(Instant::now());
         #[cfg(windows)]
         win::close_popups();
@@ -4637,11 +4670,22 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let html = toolbar_html(&self.head(), &ui_keys(&self.keys_js));
         let bg = theme::background(&self.store.lock().unwrap().settings);
         let mut error = None;
-        // Plus de 3 arrêts en une minute : inutile d'insister.
-        if self.engine_stops.len() <= 3 {
+        // Plus de 5 arrêts en 20 secondes : inutile d'insister.
+        if self.engine_stops.len() <= 5 {
             self.for_all_windows(|a| {
                 if error.is_some() { return; }
-                match build_toolbar(&a.host, &mut a.context, &a.engine_args, &html, bg, a.proxy.clone(), a.key) {
+                // L'ancien moteur peut mettre un instant à disparaître, et empêcher le nouveau de démarrer.
+                let mut tries = 0;
+                let built = loop {
+                    match build_toolbar(&a.host, &mut a.context, &a.engine_args, &html, bg, a.proxy.clone(), a.key) {
+                        Err(_) if tries < 6 => {
+                            tries += 1;
+                            std::thread::sleep(Duration::from_millis(500));
+                        }
+                        r => break r,
+                    }
+                };
+                match built {
                     Ok(t) => {
                         a.toolbar = t;
                         a.layout();
@@ -5931,6 +5975,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     self.show_info(text, buttons, None);
                 }
             }
+            "trialclose" => self.trial_closing = None,
             "crashsend" => {
                 // On montre d'abord le rapport (rien n'est envoyé sans que l'utilisateur le voie).
                 self.close_info();

@@ -134,14 +134,14 @@ def engine():
     return sorted(out.split())
 
 
-def start(url):
+def start(url, settings={}):
     global lynxi, log
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     time.sleep(1)
     data = pathlib.Path(os.environ["LOCALAPPDATA"]) / "Lynxi"
     shutil.rmtree(data, ignore_errors=True)
     (data / "profil").mkdir(parents=True, exist_ok=True)
-    (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False}))
+    (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, **settings}))
     hits.clear()
     log = OUT / "lynxi.log"
     with open(log, "w") as f:
@@ -220,6 +220,43 @@ for name, url, how, delay, write, end in [] if os.environ.get("ONLY") == "tabs" 
     print(f"{'OK     ' if ok else 'FAILED '} {name}: closed={gone} engine {before} -> {after} page alive={alive} said={told} exit={lynxi.poll()}")
     print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
 
+def trials():
+    """Compare des corrections : la même machine essaie d'abord sans, puis avec chacune."""
+    sets = [
+        [("rien", {}), ("order", {}), ("blank", {}), ("rien", {})],
+        [("rien", {}), ("nopasskey", {}), ("logpasskey", {}), ("noautofill", {})],
+        [("rien", {}), ("adblock", {"adblock": False}), ("eco", {"eco": False}), ("fingerprint", {"fingerprint": False, "gpc": False})],
+        [("rien", {}), ("tracking", {"tracking": "off", "block_third_party_cookies": False}), ("doh", {"doh": ""}), ("nopasskey,order", {})],
+    ][PART]
+    for what, settings in sets:
+        os.environ["LYNXI_TRY"] = what
+        start(f"http://localhost:{PORT}/?how=tab&u={quote(GOOGLE, safe='')}", settings)
+        wait(lambda: "/say?ready" in hits, 40)
+        time.sleep(2)
+        main = next(iter(windows()))
+        u.ShowWindow(main, 3)
+        time.sleep(1)
+        stops, titles = [], []
+        for i in range(3):
+            before = engine()
+            click(main)
+            time.sleep(6)
+            titles.append(info(main)[1])
+            u.SetCursorPos(460, 22)
+            time.sleep(0.05)
+            mouse(460, 22)
+            time.sleep(3.5)
+            stops.append(before != engine())
+        print(f"TRIAL {what} {settings}: engine stopped {stops} titles={titles}")
+        print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
+
+
+if os.environ.get("ONLY") == "trials":
+    trials()
+    subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
+    sys.exit(0)
+
+
 def tab_cases():
     global failed
     for name, url, delay, rest in TABS[PART::PARTS]:
@@ -260,15 +297,12 @@ if PART:
 
 # Le moteur s'arrête pour une autre raison : toutes les fenêtres et leurs pages doivent revenir toutes seules, deux fois
 # de suite, puis l'onglet se ferme normalement.
-start(f"http://localhost:{PORT}/?how=&u=/popup")
+start(f"http://localhost:{PORT}/?how=tab&u=/popup")
 wait(lambda: "/say?ready" in hits, 40)
 time.sleep(3)
 main = next(iter(windows()))
-click(main)  # une petite fenêtre
+click(main)  # un deuxième onglet
 time.sleep(3)
-u.SetForegroundWindow(main)
-press(0x11, 0x54)  # Ctrl+T
-time.sleep(2)
 press(0x11, 0x09)  # Ctrl+Tab : retour à la page
 time.sleep(2)
 press(0x11, 0x4E)  # Ctrl+N : deuxième fenêtre
