@@ -1182,11 +1182,6 @@ pub fn openable(url: &str) -> bool {
     ["http://", "https://", "blob:http://", "blob:https://"].iter().any(|p| lower.starts_with(p))
 }
 
-/// Correction à l'essai, choisie par le test (tools/ci/popups.py) : jamais dans la version distribuée.
-fn trial(name: &str) -> bool {
-    cfg!(debug_assertions) && std::env::var("LYNXI_TRY").is_ok_and(|v| v.split(',').any(|t| t == name))
-}
-
 /// Fait quelque chose en sortant d'une fonction, quel que soit le chemin.
 #[cfg(windows)]
 struct OnDrop<F: Fn()>(F);
@@ -1645,9 +1640,6 @@ fn main() -> wry::Result<()> {
         return Ok(());
     }
     crash::install(&data_dir());
-    if cfg!(debug_assertions) {
-        eprintln!("WebView2 {}", wry::webview_version().unwrap_or_default());
-    }
     let crash_report = crash::take_report(&data_dir());
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();

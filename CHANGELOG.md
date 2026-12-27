@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 ### Fixes
-- **Lynxi no longer stays all gray when its display engine stops.** When Microsoft's WebView2 engine stops by itself, Lynxi now restarts it, brings the window back and reopens your tabs. A message lets you send the technical cause.
+- **Closing a Google sign-in tab no longer turns the whole window gray.** Destroying the tab while its page was still working crashed Microsoft's WebView2 engine, which draws everything in Lynxi. The page is now left first, then the tab is destroyed.
+- **If WebView2 stops for any other reason, Lynxi restarts it**, brings its windows back and reopens your tabs, instead of staying gray. A message lets you report the technical cause.
 
 ## [0.20.1]
 

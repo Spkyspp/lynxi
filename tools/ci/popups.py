@@ -143,14 +143,14 @@ def engine():
     return sorted(out.split())
 
 
-def start(url, settings={}):
+def start(url):
     global lynxi, log
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     time.sleep(1)
     data = pathlib.Path(os.environ["LOCALAPPDATA"]) / "Lynxi"
     shutil.rmtree(data, ignore_errors=True)
     (data / "profil").mkdir(parents=True, exist_ok=True)
-    (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, **settings}))
+    (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False}))
     hits.clear()
     log = OUT / "lynxi.log"
     with open(log, "w") as f:
@@ -179,6 +179,7 @@ TABS = [
     ("onglet-cle-acces-demandee", "/passkey?required", 5, False),
     ("onglet-google-compte", "https://myaccount.google.com/", 6, True),
     ("onglet-local-apercu", "/popup", 2, True),
+    ("onglet-envois", "/beacon", 2, False),
 ]
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
@@ -229,47 +230,6 @@ for name, url, how, delay, write, end in [] if os.environ.get("ONLY") == "tabs" 
     print(f"{'OK     ' if ok else 'FAILED '} {name}: closed={gone} engine {before} -> {after} page alive={alive} said={told} exit={lynxi.poll()}")
     print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
 
-def trials():
-    """Avec et sans la correction, sur la même machine : (« rien » = sans, adresse, façon d'ouvrir, nombre de fois)."""
-    sets = [
-        [("rien", GOOGLE, "tab", 2), ("", GOOGLE, "tab", 7)],
-        [("rien", "/beacon", "tab", 3), ("", "/beacon", "tab", 3), ("", GOOGLE, "tab", 4)],
-        [("rien", GOOGLE, "", 3), ("", GOOGLE, "", 5)],
-        [("rien", "/passkey?conditional", "tab", 3), ("", GOOGLE, "tab", 4), ("rien", GOOGLE, "tab", 2)],
-    ][PART]
-    for what, url, how, n in sets:
-        os.environ["LYNXI_TRY"] = what
-        start(f"http://localhost:{PORT}/?how={how}&u={quote(url, safe='')}")
-        wait(lambda: "/say?ready" in hits, 40)
-        time.sleep(2)
-        main = next(iter(windows()))
-        u.ShowWindow(main, 3)
-        time.sleep(1)
-        stops, titles = [], []
-        for i in range(n):
-            before, old = engine(), windows()
-            click(main)
-            time.sleep(6 if url == GOOGLE else 2.5)
-            x, y = 460, 22
-            if how != "tab":
-                l, t, r, b = next(w[3] for h, w in windows().items() if h not in old)
-                x, y = r - 28, t + 16
-            else:
-                titles.append(info(main)[1])
-            mouse(x, y)
-            time.sleep(4)
-            stops.append(before != engine() or len(windows()) != 1)
-        said = sorted({h for h in hits if "beacon=" in h or "keepalive=" in h})
-        print(f"TRIAL {what or 'corrige'} {url[:40]} {how}: engine stopped {stops} titles={titles} said={said}")
-        print("   log:", log.read_text(encoding="utf-8", errors="replace")[-1500:], flush=True)
-
-
-if os.environ.get("ONLY") == "trials":
-    trials()
-    subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
-    sys.exit(0)
-
-
 def tab_cases():
     global failed
     for name, url, delay, rest in TABS[PART::PARTS]:
@@ -290,14 +250,14 @@ def tab_cases():
             u.SetCursorPos(460, 22)
             time.sleep(0.75 if rest else 0.05)
             mouse(460, 22)
-            time.sleep(2)
+            time.sleep(3)
         titles.append(info(main)[1])
         shot(name + "-2-ferme")
         told = [h for h in hits if "passkey=" in h or "conditional=" in h]
         hits.clear()
         time.sleep(2)
         after, alive = engine(), "/say?alive" in hits
-        ok = bool(before) and before == after and alive and lynxi.poll() is None and titles[-1].startswith("Essai")
+        ok = bool(before) and before == after and "moteur :" not in log.read_text(encoding="utf-8", errors="replace") and alive and lynxi.poll() is None and titles[-1].startswith("Essai")
         failed += not ok
         print(f"{'OK     ' if ok else 'FAILED '} {name}: engine {before} -> {after} page alive={alive} titles={titles} said={told} exit={lynxi.poll()}")
         print("   log:", log.read_text(encoding="utf-8", errors="replace")[-2500:], flush=True)
