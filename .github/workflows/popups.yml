@@ -1,0 +1,27 @@
+name: Popups
+
+# À la main (onglet Actions) : ouvre et ferme de petites fenêtres (« Se connecter avec Google ») dans le vrai Lynxi,
+# sous Windows, et vérifie que le navigateur ne devient pas gris.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  popups:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Lynxi
+        run: cargo build --locked
+      - name: Open and close small windows
+        run: python tools/ci/popups.py target/debug/lynxi.exe captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: captures
+          retention-days: 7

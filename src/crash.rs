@@ -23,6 +23,17 @@ fn write(text: &str) {
     }
 }
 
+/// Arrêt d'un processus du moteur WebView2 : Lynxi continue, la cause est seulement notée dans `engine.log`.
+#[cfg(windows)]
+pub fn engine(text: &str) {
+    eprintln!("moteur : {text}");
+    let Some(path) = FILE.get().map(|f| f.with_file_name("engine.log")) else { return };
+    let append = std::fs::metadata(&path).map(|m| m.len() < 64 * 1024).unwrap_or(false);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(path) {
+        let _ = writeln!(f, "[{}] Lynxi {} : {text}", crate::store::now(), env!("CARGO_PKG_VERSION"));
+    }
+}
+
 /// Active le rapport de plantage (erreurs de Lynxi, et sous Windows les plantages natifs).
 pub fn install(dir: &Path) {
     let _ = FILE.set(dir.join("crash.log"));

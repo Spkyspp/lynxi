@@ -1027,6 +1027,7 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
                 return None;
             }
         };
+        watch_engine(&view, format!("petite fenêtre {id}"));
         let wv = view.webview();
         let mut token = 0i64;
         let _ = wv.add_WindowCloseRequested(
@@ -1044,6 +1045,31 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         Some(wv)
+    }
+}
+
+/// Note l'arrêt d'un processus du moteur (WebView2) : quand le principal s'arrête, toutes les vues deviennent grises.
+pub fn watch_engine(view: &wry::WebView, name: String) {
+    unsafe {
+        let mut token = 0i64;
+        let _ = view.webview().add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                args.ProcessFailedKind(&mut kind)?;
+                let (mut reason, mut code, mut module) = (COREWEBVIEW2_PROCESS_FAILED_REASON::default(), 0i32, String::new());
+                if let Ok(a) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                    let _ = a.Reason(&mut reason);
+                    let _ = a.ExitCode(&mut code);
+                }
+                if let Ok(a) = args.cast::<ICoreWebView2ProcessFailedEventArgs3>() {
+                    module = pwstr(|m| a.FailureSourceModulePath(m));
+                }
+                crate::crash::engine(&format!("{name} : type {}, raison {}, code 0x{code:08x} {module}", kind.0, reason.0));
+                Ok(())
+            })),
+            &mut token,
+        );
     }
 }
 

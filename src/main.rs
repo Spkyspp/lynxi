@@ -1569,7 +1569,7 @@ fn build_toolbar(
     proxy: EventLoopProxy<UserEvent>,
     key: u32,
 ) -> wry::Result<WebView> {
-    host.build(
+    let view = host.build(
         with_engine_options(WebViewBuilder::new_with_web_context(context), engine_args)
             .with_bounds(rect(0.0, 0.0, 100.0, TABS_H + NAV_H))
             .with_html(html)
@@ -1582,7 +1582,10 @@ fn build_toolbar(
                 let msg = msg.strip_prefix("key:").unwrap_or(msg);
                 let _ = proxy.send_event(UserEvent::WinCmd(key, msg.to_string()));
             }),
-    )
+    )?;
+    #[cfg(windows)]
+    win::watch_engine(&view, format!("fenêtre {key}"));
+    Ok(view)
 }
 
 fn main() -> wry::Result<()> {
@@ -2539,6 +2542,7 @@ impl App {
         #[cfg(windows)]
         {
             let _ = win::setup(&view, id, private, tor_port.is_some(), self.proxy.clone(), self.store.clone());
+            win::watch_engine(&view, format!("onglet {id}"));
             win::hide_webview_brand(&view);
             if self.tab(id).map(|t| t.muted).unwrap_or(false) {
                 win::set_muted(&view, true);
