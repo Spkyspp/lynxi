@@ -70,6 +70,7 @@
   });
   q.addEventListener("input", () => { sel = 0; draw(); });
   addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
     if (e.key === "Escape") close();
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault(); if (!shown.length) return;

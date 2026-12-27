@@ -39,7 +39,7 @@
       const el = document.createElement("input");
       el.value = it.input.value || ""; el.placeholder = it.input.placeholder || ""; el.maxLength = 40; el.dir = "auto";
       el.addEventListener("input", () => send(it.input.cmd + "," + el.value));
-      el.addEventListener("keydown", (e) => { if (e.key === "Enter") close(); });
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) close(); });
       root.appendChild(el); input = el; continue;
     }
     if (it.colors) {

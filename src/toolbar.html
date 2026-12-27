@@ -306,6 +306,7 @@ window.__rfPip = () => send("pip");
 const url = $("url");
 let typed = "", closeTimer = null;
 url.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
   if (e.key === "Enter") { editing = false; send("enter:" + url.value); url.blur(); }
   else if (e.key === "Escape") { send("suggestclose"); editing = false; url.value = S.url || ""; url.blur(); }
   else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -333,6 +334,7 @@ let ftTimer;
 function openFind() { document.body.classList.add("find"); ft.focus(); ft.select(); if (ft.value) send("findtext:" + ft.value); }
 ft.addEventListener("input", () => { clearTimeout(ftTimer); ftTimer = setTimeout(() => send("findtext:" + ft.value), 150); });
 ft.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
   if (e.key === "Enter") send((e.shiftKey ? "findprev:" : "findnext:") + ft.value);
   if (e.key === "Escape") send("findclose");
 });
@@ -613,6 +615,11 @@ function renderTabs(s) {
   edgeFade();
 }
 let tabCount = null;
+let lastInfo = "null", infoAt = 0;
+// Un message apparu sous la souris (« Autoriser… ») ne doit pas recevoir un clic destiné à autre chose.
+document.querySelector("#info").addEventListener("click", (e) => {
+  if (e.target.closest(".ib") && performance.now() - infoAt < 500) { e.stopPropagation(); e.preventDefault(); }
+}, true);
 // Appelé par Lynxi : un onglet tiré depuis une autre fenêtre est au-dessus de cette barre.
 function dropHint(on) { document.body.classList.toggle("drophint", !!on); }
 function render(s) {
@@ -624,11 +631,15 @@ function render(s) {
   document.body.classList.toggle("bmicons", !!s.barIcons);
   if (s.bar && JSON.stringify(s.bar) !== lastBar) { lastBar = JSON.stringify(s.bar); renderBar(s.bar); }
   document.body.classList.toggle("info", !!s.info);
-  if (s.info) {
+  // Boutons refaits seulement si le message change : sinon un clic se perd quand l'état se met à jour pendant l'appui.
+  const info = JSON.stringify(s.info || null);
+  if (s.info && info !== lastInfo) {
+    infoAt = performance.now();
     const i = document.querySelector("#info");
     i.querySelector(".msg").textContent = s.info.text;
     i.querySelector(".btns").innerHTML = s.info.buttons.map(b => `<button class="ib ${b.primary ? "primary" : ""}" data-cmd="${esc(b.cmd)}">${esc(b.label)}</button>`).join("");
   }
+  lastInfo = info;
   document.body.classList.toggle("maximized", !!s.maximized);
   $("exts").style.display = s.exts > 0 ? "" : "none";
   $("media").style.display = s.media ? "" : "none";

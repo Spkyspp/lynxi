@@ -152,18 +152,18 @@ fn merge_more(a: &Payload, b: &Payload, out: &mut Payload) {
 }
 
 /// Clé dérivée gardée en mémoire (la dérivation prend environ une demi-seconde).
-static KEY: Mutex<Option<([u8; 16], String, [u8; 32])>> = Mutex::new(None);
+static KEY: Mutex<Option<([u8; 16], u32, String, [u8; 32])>> = Mutex::new(None);
 
 fn derive(pass: &str, salt: &[u8; 16], rounds: u32) -> [u8; 32] {
     let mut cached = KEY.lock().unwrap();
-    if let Some((s, p, k)) = cached.as_ref() {
-        if s == salt && p == pass {
+    if let Some((s, r, p, k)) = cached.as_ref() {
+        if s == salt && *r == rounds && p == pass {
             return *k;
         }
     }
     let mut key = [0u8; 32];
     pbkdf2::pbkdf2_hmac::<sha2::Sha256>(pass.as_bytes(), salt, rounds, &mut key);
-    *cached = Some((*salt, pass.to_string(), key));
+    *cached = Some((*salt, rounds, pass.to_string(), key));
     key
 }
 
@@ -427,6 +427,11 @@ mod tests {
         assert_eq!(back.bookmarks[0].url, "https://a.fr");
         assert_eq!((salt, rounds), ([7; 16], 1000));
         assert!(decrypt(&data, "mauvaise").is_err());
+        // Fichier relu puis réécrit avec plus de tours : la clé gardée en mémoire ne doit pas resservir.
+        assert!(decrypt(&data, "phrase secrète").is_ok());
+        let again = encrypt(&p, "phrase secrète", [7; 16], 1500);
+        *KEY.lock().unwrap() = None;
+        assert!(decrypt(&again, "phrase secrète").is_ok());
     }
 
     #[test]

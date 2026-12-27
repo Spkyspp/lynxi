@@ -1370,11 +1370,12 @@ pub fn start(req: Request, notify: Notify) {
                 discard(&req.dir, id);
                 Update::Canceled
             }
-            (PAUSE, _) => Update::Paused,
+            // Pause demandée à l'instant où il se termine : il est bien terminé.
             (_, Ok(path)) => {
                 discard(&req.dir, id);
                 Update::Done(path)
             }
+            (PAUSE, _) => Update::Paused,
             (_, Err(e)) => Update::Failed(e),
         };
         notify(id, upd);

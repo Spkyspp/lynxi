@@ -736,18 +736,28 @@ fn run(req: Request, resume: Option<Resume>, ctl: Arc<AtomicU8>, notify: &Notify
         active: AtomicU64::new(0),
         error: Mutex::new(String::new()),
     });
-    let workers: Vec<_> = (0..conns)
-        .map(|i| {
-            let sh = sh.clone();
-            std::thread::spawn(move || worker(sh, i))
-        })
-        .collect();
+    let spawn = |i: usize| {
+        let sh = sh.clone();
+        std::thread::spawn(move || worker(sh, i))
+    };
+    let mut workers: Vec<_> = (0..conns).map(spawn).collect();
 
     // Progression (4 fois par seconde), vitesse lissée, état de reprise toutes les 5 secondes.
     let id = sh.req.id;
     let (mut last_n, mut last_t, mut speed) = (received, Instant::now(), 0f64);
     let mut last_save = Instant::now();
-    while workers.iter().any(|w| !w.is_finished()) {
+    let mut last_chance = true;
+    loop {
+        if workers.iter().all(|w| w.is_finished()) {
+            // Connexions en trop refusées par le serveur alors que la première avait déjà fini sa part : elle reprend le reste.
+            let left = sh.segs.lock().unwrap().iter().any(|s| s.pos < s.end);
+            let running = sh.ctl.load(Ordering::Relaxed) == RUN && sh.error.lock().unwrap().is_empty();
+            if !(last_chance && left && running) {
+                break;
+            }
+            last_chance = false;
+            workers.push(spawn(0));
+        }
         std::thread::sleep(Duration::from_millis(250));
         let n = sh.received.load(Ordering::Relaxed);
         let dt = last_t.elapsed().as_secs_f64().max(0.001);

@@ -22,7 +22,7 @@ const SITE_PARAMS: &[(&str, &[&str])] = &[
     ("amazon.", &["pd_rd_r", "pd_rd_w", "pd_rd_wg", "pd_rd_i", "pf_rd_p", "pf_rd_r", "pf_rd_s", "pf_rd_t", "pf_rd_i", "pf_rd_m", "ref_", "_encoding", "psc", "content-id", "linkCode", "linkId", "tag", "ascsubtag", "qid", "sprefix", "crid", "dib", "dib_tag"]),
     ("youtube.com", &["feature", "pp", "si"]),
     ("youtu.be", &["feature", "si"]),
-    ("instagram.com", &["igshid", "igsh", "img_index"]),
+    ("instagram.com", &["igshid", "igsh"]),
     ("twitter.com", &["s", "t", "ref_src"]),
     ("x.com", &["s", "t", "ref_src"]),
     ("facebook.com", &["__tn__", "__cft__[0]", "eid", "refid", "mibextid", "rdid", "share_url"]),
@@ -196,7 +196,9 @@ pub fn de_amp(url: &str) -> Option<String> {
     let (host, path) = host_path(base);
     if host_matches(&host, "google.") {
         if let Some(rest) = path.strip_prefix("/amp/s/") {
-            return Some(format!("https://{}", &url[url.find(rest)?..]));
+            // Il faut un vrai site derrière : « /amp/s/ » seul mènerait à une adresse vide.
+            let site = rest.split('/').next().unwrap_or("");
+            return (site.contains('.') && !site.starts_with('.')).then(|| format!("https://{}", &url[base.len() - rest.len()..]));
         }
     }
     None
@@ -230,5 +232,9 @@ mod tests {
         assert_eq!(clean("https://www.google.com/url?q=javascript%3Aalert(1)"), None);
         assert_eq!(clean("https://www.google.com/search?q=rust"), None);
         assert_eq!(de_amp("https://www.google.com/amp/s/www.ex.com/article.amp").as_deref(), Some("https://www.ex.com/article.amp"));
+        assert_eq!(de_amp("https://www.google.com/amp/s/google.com/a?b=1#c").as_deref(), Some("https://google.com/a?b=1#c"));
+        assert_eq!(de_amp("https://www.google.com/amp/s/"), None);
+        // Numéro de l'image d'une publication : utile, pas un pistage.
+        assert_eq!(strip("https://www.instagram.com/p/abc/?img_index=3"), None);
     }
 }

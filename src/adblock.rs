@@ -58,6 +58,10 @@ pub fn host_of(url: &str) -> String {
 
 /// Domaine principal approximatif (« youtube.com » pour « www.youtube.com », « bbc.co.uk »…).
 pub fn base_domain(host: &str) -> &str {
+    // Une adresse IP n'a pas de domaine : « 192.168.1.1 » et « 10.0.1.1 » sont deux appareils différents.
+    if host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return host;
+    }
     let parts: Vec<&str> = host.split('.').collect();
     if parts.len() <= 2 {
         return host;
@@ -189,6 +193,7 @@ mod tests {
         assert_eq!(host_of("https://User@WWW.Exemple.fr:8080/a?b"), "www.exemple.fr");
         assert_eq!(base_domain("www.bbc.co.uk"), "bbc.co.uk");
         assert_eq!(base_domain("i.ytimg.com"), "ytimg.com");
+        assert_eq!(base_domain("192.168.1.1"), "192.168.1.1");
         assert!(same_site("r3.googlevideo.com", "googlevideo.com"));
     }
 

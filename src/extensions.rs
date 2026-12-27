@@ -214,11 +214,53 @@ pub fn unpack(id: &str, data: &[u8], root: &Path) -> Result<PathBuf, String> {
         serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| "manifest.json invalide".to_string())?;
     if let Some(obj) = manifest.as_object_mut() {
         obj.insert("key".into(), base64::engine::general_purpose::STANDARD.encode(key).into());
+        shield(obj);
         let _ = std::fs::write(&mpath, serde_json::to_vec_pretty(&manifest).unwrap_or_default());
     }
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+    // L'ancienne version n'est effacée qu'une fois la nouvelle en place.
+    let old = root.join(format!("{id}.old"));
+    let _ = std::fs::remove_dir_all(&old);
+    let had = dest.exists() && std::fs::rename(&dest, &old).is_ok();
+    if let Err(e) = std::fs::rename(&tmp, &dest) {
+        if had {
+            let _ = std::fs::rename(&old, &dest);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(e.to_string());
+    }
+    let _ = std::fs::remove_dir_all(&old);
     Ok(dest)
+}
+
+/// Pages internes de Lynxi (mots de passe, réglages) : une extension autorisée « sur tous les sites » y injecterait
+/// aussi ses scripts. Renvoie true si le manifeste a changé.
+fn shield(manifest: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    const OWN: &str = "*://lynxi.localhost/*";
+    let mut changed = false;
+    for script in manifest.get_mut("content_scripts").and_then(|v| v.as_array_mut()).into_iter().flatten() {
+        let Some(script) = script.as_object_mut() else { continue };
+        let list = script.entry("exclude_matches").or_insert_with(|| serde_json::json!([]));
+        if let Some(list) = list.as_array_mut().filter(|l| !l.iter().any(|m| m == OWN)) {
+            list.push(OWN.into());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Au démarrage, avant le moteur : même protection pour les extensions installées par une version plus ancienne.
+pub fn shield_installed(root: &Path) {
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let path = e.path().join("manifest.json");
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(serde_json::Value::Object(mut m)) = serde_json::from_str(text.trim_start_matches('\u{feff}')) else { continue };
+        if shield(&mut m) {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, serde_json::to_vec_pretty(&m).unwrap_or_default()).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
 }
 
 /// Texte du manifeste, traduit si c'est un message (__MSG_nom__).
@@ -297,6 +339,24 @@ mod tests {
         crx.extend_from_slice(&3u32.to_le_bytes());
         crx.extend_from_slice(&u32::MAX.to_le_bytes());
         assert!(parse_crx(&crx, "x").is_err());
+    }
+
+    #[test]
+    fn pages_internes_protegees() {
+        let root = std::env::temp_dir().join(format!("lynxi-ext-{}", std::process::id()));
+        let dir = root.join("nngceckbapebfimnlniiiahkandclblb");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("manifest.json");
+        std::fs::write(&path, r#"{"name":"é","content_scripts":[{"matches":["<all_urls>"]},{"matches":["*://*/*"],"exclude_matches":["*://a.fr/*"]}]}"#).unwrap();
+        shield_installed(&root);
+        let once = std::fs::read_to_string(&path).unwrap();
+        let m: serde_json::Value = serde_json::from_str(&once).unwrap();
+        assert_eq!(m["name"], "é");
+        assert_eq!(m["content_scripts"][0]["exclude_matches"], serde_json::json!(["*://lynxi.localhost/*"]));
+        assert_eq!(m["content_scripts"][1]["exclude_matches"], serde_json::json!(["*://a.fr/*", "*://lynxi.localhost/*"]));
+        shield_installed(&root);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), once);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

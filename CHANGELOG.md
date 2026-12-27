@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.20.3]
+
+A full review of Lynxi's code. This version also includes everything from 0.20.2 below.
+
+### Security and privacy
+- **Extensions allowed on every site no longer run their page scripts on Lynxi's own pages** (settings, passwords). Extensions you already have are covered too.
+- **Links in an extension's window open in a tab**, where the ad blocker and the virus protection work.
+- **Small windows opened by sites** now get HTTPS first, fingerprint protection and, from an "another country" (Tor) tab, that country's time zone. A link they open after their tab is closed stays private.
+- **A saved password or code is only filled in if the page is still on its site** at that exact moment.
+- **File paths and e-mail addresses typed in the address bar** are no longer sent to the search engine's suggestions, and a file path opens the file.
+- A click made just as a message appears at the top of the window (*Allow…*) no longer presses its button by accident.
+- More kinds of risky files ask before being kept.
+
+### Fixes
+- **Sync: a file created with a different security strength could become unreadable** ("wrong passphrase") after being saved again.
+- **Address bar**: `192.168.1.1`, `nas.local` and other devices at home open over HTTP, `node.js` or `3.14` are searched, and `localhost…` is no longer confused with other words.
+- **Changing tab while a video is full screen** no longer leaves the window without its tab bar.
+- **Double-clicking an `http://` link** no longer makes Lynxi give up on HTTPS for that site.
+- A page whose engine keeps crashing is no longer reopened forever.
+- The warning about a dangerous command copied by a site: *Put it back* works again.
+- PDFs and pages opened with a `#…` in their address are recognised correctly.
+- Downloads: no more failure when the server refuses extra connections at the end, and a video paused just as it finishes is shown as finished.
+- Passwords exported from Bitwarden without `https://` are imported.
+- Buttons in the message bar no longer miss clicks while a page is loading, and *Enter* no longer validates too early when typing Japanese or Chinese.
+- *Back to safety*, renaming a profile, creating two profiles quickly, the connection page of "another country" tabs, network files and Google AMP links: small errors fixed.
+
 ## [0.20.2]
 
 ### Fixes

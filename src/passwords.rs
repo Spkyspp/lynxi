@@ -208,7 +208,10 @@ impl Vault {
         let now = crate::store::now();
         for row in rows.iter().skip(1) {
             let get = |i: usize| row.get(i).map(|s| s.trim()).unwrap_or("");
-            let (Some(origin), pass) = (origin_of(get(cu)), get(cp)) else { continue };
+            // Bitwarden garde parfois l'adresse sans « https:// », ou plusieurs adresses séparées par des virgules.
+            let site = get(cu).split(",http").next().unwrap_or("");
+            let origin = if site.contains("://") || site.is_empty() { origin_of(site) } else { origin_of(&format!("https://{site}")) };
+            let (Some(origin), pass) = (origin, get(cp)) else { continue };
             if pass.is_empty() {
                 continue;
             }
@@ -370,6 +373,13 @@ mod tests {
         let csv = "url,username,password,httpRealm\n\"https://b.fr/login\",\"toi\",\"p,\"\"q\"\"\",\n";
         assert_eq!(v.import_csv(csv), 1);
         assert_eq!(v.find("https://b.fr", "toi").unwrap().password, "p,\"q\"");
+        // Bitwarden : adresse sans « https:// ».
+        let csv = "name,login_uri,login_username,login_password\nx,c.fr,toi,abc\ny,,toi,abc\nz,androidapp://com.x,toi,abc\n";
+        assert_eq!(v.import_csv(csv), 1);
+        assert_eq!(v.find("https://c.fr", "toi").unwrap().password, "abc");
+        let gone = v.find("https://c.fr", "toi").unwrap().id;
+        v.logins.retain(|l| l.id != gone);
+        v.save();
         let v2 = Vault::open(dir.clone());
         assert_eq!(v2.logins.len(), 2);
         assert!(v2.export_csv().contains("\"nouveau\""));

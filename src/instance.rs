@@ -88,21 +88,35 @@ fn to_url(arg: &str) -> Option<String> {
     let path = Path::new(arg);
     if path.is_file() {
         let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let s = abs.to_string_lossy().replace('\\', "/");
-        let s = s.trim_start_matches("//?/");
-        let encoded: String = s
-            .chars()
-            .map(|c| match c {
-                ' ' => "%20".to_string(),
-                '#' => "%23".to_string(),
-                '?' => "%3F".to_string(),
-                '%' => "%25".to_string(),
-                c => c.to_string(),
-            })
-            .collect();
-        return Some(if encoded.starts_with('/') { format!("file://{encoded}") } else { format!("file:///{encoded}") });
+        return Some(file_url(&abs.to_string_lossy()));
     }
     None
+}
+
+/// Adresse file:/// d'un chemin (« C:\… », « \\serveur\partage\… », ou sa forme longue « \\?\… » de Windows).
+pub fn file_url(path: &str) -> String {
+    let s = path.replace('\\', "/");
+    // Un partage réseau a un serveur : file://serveur/partage/…
+    let (share, s) = if let Some(rest) = s.strip_prefix("//?/UNC/") {
+        (true, rest)
+    } else if let Some(rest) = s.strip_prefix("//?/") {
+        (false, rest)
+    } else if let Some(rest) = s.strip_prefix("//") {
+        (true, rest)
+    } else {
+        (false, s.as_str())
+    };
+    let encoded: String = s
+        .chars()
+        .map(|c| match c {
+            ' ' => "%20".to_string(),
+            '#' => "%23".to_string(),
+            '?' => "%3F".to_string(),
+            '%' => "%25".to_string(),
+            c => c.to_string(),
+        })
+        .collect();
+    if share || encoded.starts_with('/') { format!("file://{encoded}") } else { format!("file:///{encoded}") }
 }
 
 /// Transmet les adresses à la copie déjà ouverte. Renvoie false si elle ne répond pas.
@@ -164,7 +178,7 @@ pub fn listen(dir: PathBuf, proxy: EventLoopProxy<UserEvent>) {
                             continue;
                         }
                         let l = u.to_ascii_lowercase();
-                        if (l.starts_with("http://") || l.starts_with("https://") || l.starts_with("file:///")) && urls.len() < 50 {
+                        if (l.starts_with("http://") || l.starts_with("https://") || l.starts_with("file://")) && urls.len() < 50 {
                             urls.push(u.to_string());
                         }
                     }
@@ -185,6 +199,9 @@ mod tests {
         assert_eq!(to_url("https://exemple.fr/a b").as_deref(), Some("https://exemple.fr/a b"));
         assert_eq!(to_url("javascript:alert(1)"), None);
         assert_eq!(to_url("--profile=x"), None);
+        assert_eq!(file_url(r"\\?\C:\a b\c.pdf"), "file:///C:/a%20b/c.pdf");
+        assert_eq!(file_url(r"\\?\UNC\nas\photos\1.jpg"), "file://nas/photos/1.jpg");
+        assert_eq!(file_url(r"\\nas\photos\1.jpg"), "file://nas/photos/1.jpg");
         let f = std::env::temp_dir().join("lynxi test #1.html");
         std::fs::write(&f, "x").unwrap();
         let u = to_url(f.to_str().unwrap()).unwrap();

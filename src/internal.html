@@ -292,7 +292,7 @@ async function newtab() {
 }
 
 // ---------- Historique ----------
-async function history() {
+async function historyPage() {
   document.title = "Historique";
   $("#app").innerHTML = `
     <div class="page">
@@ -1093,7 +1093,8 @@ async function extensions() {
   for (const b of document.querySelectorAll("[data-options]")) b.onclick = () => act({ cmd: "ext-open", id: b.dataset.options, which: "options" });
   for (const b of document.querySelectorAll("[data-remove]")) confirmButton(b, T("Supprimer"), () => act({ cmd: "ext-remove", id: b.dataset.remove }).then(() => setTimeout(extensions, 400)));
   for (const i of document.querySelectorAll("[data-ext]")) i.onchange = () => act({ cmd: "ext-enable", id: i.dataset.ext, on: i.checked });
-  if (busy) setTimeout(extensions, 1500);
+  clearTimeout(window.__pageTimer);
+  if (busy) window.__pageTimer = setTimeout(extensions, 1500);
 }
 
 // ---------- Gestionnaire des tâches ----------
@@ -1219,13 +1220,14 @@ async function country() {
   if ($("#f")) $("#f").onsubmit = (e) => {
     e.preventDefault();
     const q = $("#q").value.trim(); if (!q) return;
-    location.href = /^[\w-]+(\.[\w-]+)+(\/|$)/.test(q) && !q.includes(" ") ? (q.includes("://") ? q : "https://" + q) : d.engine.url + encodeURIComponent(q).replace(/%20/g, "+");
+    location.href = /^https?:\/\/\S+$/i.test(q) ? q : /^[\w-]+(\.[\w-]+)*\.[a-z][\w-]+(:\d+)?([\/?#]\S*)?$/i.test(q) ? "https://" + q : d.engine.url + encodeURIComponent(q).replace(/%20/g, "+");
   };
   $("#cc").onchange = (e) => act({ cmd: "tor-country", value: e.target.value });
   window.__torStart ??= Date.now();
   if (d.available && !ready && !err && Date.now() - window.__torStart > 60000 && $(".tbar"))
     $(".tbar").insertAdjacentHTML("afterend", `<p class="hint">${esc(T("C'est plus long que d'habitude : ton réseau (école, entreprise, pare-feu) bloque peut-être Tor."))}</p>`);
-  if (d.available && !ready && !err) setTimeout(country, 800);
+  clearTimeout(window.__pageTimer);
+  if (d.available && !ready && !err) window.__pageTimer = setTimeout(country, 800);
 }
 
 // ---------- Profils ----------
@@ -1256,7 +1258,7 @@ async function profiles() {
   for (const row of document.querySelectorAll(".prof")) {
     const id = row.dataset.id;
     const inp = row.querySelector(".pname");
-    inp.onchange = () => act({ cmd: "profile-update", id, name: inp.value }).then(saved);
+    inp.onchange = () => act({ cmd: "profile-update", id, name: inp.value }).then(profiles);
     for (const b of row.querySelectorAll(".pc")) b.onclick = () => act({ cmd: "profile-update", id, color: b.dataset.c }).then(profiles);
     const o = row.querySelector("[data-open]"); if (o) o.onclick = () => act({ cmd: "profile-open", id });
     const del = row.querySelector("[data-del]");
@@ -1322,7 +1324,7 @@ async function notes() {
 }
 
 window.refresh = () => { if (PAGE === "country") country(); else if (PAGE === "extensions") extensions(); else if (PAGE === "settings") settings(); else if (PAGE === "reading") reading(); };
-({ newtab, history, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading, profiles, country, notes, danger })[PAGE]();
+({ newtab, history: historyPage, bookmarks, downloads, settings, passwords, privacy, extensions, tasks, welcome, reading, profiles, country, notes, danger })[PAGE]();
 </script>
 </body>
 </html>

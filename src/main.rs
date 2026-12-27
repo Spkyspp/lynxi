@@ -66,6 +66,8 @@ static ENGINE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 pub const POPUP_BASE: u32 = 2_000_000_000;
 /// Panneau latéral : numéro réservé au bloc-notes (0 est la liste de lecture).
 const NOTES_PANEL: u32 = 999_999;
+/// Essais en https:// d'une même adresse http:// avant de conclure que le site ne fonctionne qu'en HTTP.
+const MAX_UPGRADES: u8 = 2;
 /// Bordure invisible qui permet de redimensionner la fenêtre (sans cadre Windows).
 const BORDER: f64 = 4.0;
 /// Intervalle minimal entre deux envois d'état à la barre d'outils.
@@ -378,6 +380,7 @@ pub enum UserEvent {
     Title(u32, String),          // la page a changé de titre
     NewTab(u32, String),         // une page demande à ouvrir un lien dans un nouvel onglet
     #[cfg_attr(not(windows), allow(dead_code))]
+    ExtLink(String),             // lien cliqué dans la petite fenêtre d'une extension
     OpenLink(u32, String, bool), // lien choisi dans le menu du clic droit (true : dans une nouvelle fenêtre)
     PageFullscreen(u32, bool),   // une vidéo passe en plein écran
     FindResult(bool),            // résultat de la recherche dans la page
@@ -909,7 +912,7 @@ struct Tab {
     /// La vidéo de l'onglet est dans une petite fenêtre (image dans l'image) : on ne le met pas en veille.
     pip: bool,
     /// Adresse http d'origine si la page a été passée en HTTPS (pour proposer de revenir en HTTP).
-    upgraded: Option<String>,
+    upgraded: Option<(String, u8)>,
     /// Miniature pour l'aperçu au survol (data: URL).
     thumb: String,
     /// Onglet « dans un autre pays » (passe par Tor) : code du pays.
@@ -1105,6 +1108,12 @@ struct App {
     last_session_save: Instant,
     /// Derniers arrêts du moteur WebView2 (voir revive_engine).
     engine_stops: Vec<Instant>,
+    /// Onglets privés fermés, et leur pays (« autre pays ») : un lien venu d'une de leurs petites fenêtres reste privé.
+    closed_private: std::collections::HashMap<u32, Option<String>>,
+    /// Mêmes dates pour les moteurs à part (conteneurs, « autre pays »).
+    tab_stops: Vec<Instant>,
+    /// Comme Tab::upgraded, pour les sites du panneau latéral.
+    panel_upgraded: std::collections::HashMap<u32, Option<(String, u8)>>,
 }
 
 /// Options du moteur WebView2 (identiques pour toutes les vues, sinon WebView2 refuse de les créer).
@@ -1208,16 +1217,13 @@ fn is_local_host(url: &str) -> bool {
         || h.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-/// Script injecté pour la vie privée : Global Privacy Control et refus des bandeaux de cookies.
-fn privacy_js(st: &store::Settings) -> String {
+/// Script injecté aussi dans les petites fenêtres des sites : Global Privacy Control et empreinte du navigateur.
+fn protect_js(st: &store::Settings) -> String {
     let mut js = String::new();
     if st.gpc {
         js.push_str(r#"try { Object.defineProperty(Navigator.prototype, "globalPrivacyControl", { get: () => true, configurable: true });
   Object.defineProperty(Navigator.prototype, "doNotTrack", { get: () => "1", configurable: true }); } catch (e) {}
 "#);
-    }
-    if st.cookie_banners {
-        js.push_str(COOKIE_JS);
     }
     if st.fingerprint {
         // Graine tirée au démarrage : le bruit change à chaque session et d'un site à l'autre.
@@ -1228,6 +1234,15 @@ fn privacy_js(st: &store::Settings) -> String {
             u32::from_le_bytes(b)
         });
         js.push_str(&FINGERPRINT_JS.replace("__SEED__", &seed.to_string()));
+    }
+    js
+}
+
+/// Script injecté dans les pages : vie privée, refus des bandeaux de cookies, bloqueur, contrôle du son…
+fn privacy_js(st: &store::Settings) -> String {
+    let mut js = protect_js(st);
+    if st.cookie_banners {
+        js.push_str(COOKIE_JS);
     }
     // Bloqueur : emplacements de pub masqués (filtres « ## » des listes).
     if st.adblock {
@@ -1648,6 +1663,7 @@ fn main() -> wry::Result<()> {
 
     let dir = data_dir();
     let _ = std::fs::create_dir_all(dir.join("profil"));
+    extensions::shield_installed(&extensions_dir());
     let store = Arc::new(Mutex::new(Store::open(dir.join("profil"))));
     accel::set_limit(store.lock().unwrap().settings.dl_limit_kb as u64 * 1024);
     video::init(base_dir().join("tools"));
@@ -1788,6 +1804,9 @@ fn main() -> wry::Result<()> {
         session_dirty: std::cell::Cell::new(false),
         last_session_save: Instant::now(),
         engine_stops: Vec::new(),
+        closed_private: Default::default(),
+        tab_stops: Vec::new(),
+        panel_upgraded: Default::default(),
     };
     app.layout();
 
@@ -2227,8 +2246,11 @@ impl App {
     /// Le nouvel onglet garde ce qui protège celui d'où il vient : privé, conteneur, « autre pays »
     /// (sans Tor, il s'ouvrirait avec la vraie adresse IP).
     fn open_from(&mut self, opener: u32, url: String, window: bool) {
-        let private = self.tab(opener).map(|t| t.private).unwrap_or(false);
-        let country = self.tab(opener).and_then(|t| t.country.clone());
+        let (private, country) = match self.tab(opener) {
+            Some(t) => (t.private, t.country.clone()),
+            // Onglet déjà fermé, dont une petite fenêtre est restée ouverte.
+            None => self.closed_private.get(&opener).map_or((false, None), |c| (true, c.clone())),
+        };
         let opener = if opener >= PANEL_BASE { self.active } else { opener };
         let id = self.add_tab(url, String::new(), private, Some(opener));
         if let Some(t) = self.tab_mut(id) {
@@ -2277,10 +2299,23 @@ impl App {
             s.record_upgrade();
         }
         let https = format!("https://{rest}");
-        if let Some(t) = self.tab_mut(id) {
-            t.upgraded = Some(url);
+        if let Some(u) = self.upgraded_mut(id) {
+            *u = Some((url, 1));
         }
         https
+    }
+
+    /// Page d'un onglet, ou d'un site du panneau latéral.
+    fn view_of(&self, id: u32) -> Option<&WebView> {
+        if id >= PANEL_BASE { self.panel_views.get(&(id - PANEL_BASE)) } else { self.tab(id).and_then(|t| t.view.as_ref()) }
+    }
+
+    /// Adresse http:// que cette page essaie d'ouvrir en https://, et nombre d'essais.
+    fn upgraded_mut(&mut self, id: u32) -> Option<&mut Option<(String, u8)>> {
+        if id >= PANEL_BASE {
+            return Some(self.panel_upgraded.entry(id).or_default());
+        }
+        self.tab_mut(id).map(|t| &mut t.upgraded)
     }
 
     fn create_view(&mut self, id: u32, target: String, private: bool) -> Option<WebView> {
@@ -2599,6 +2634,14 @@ impl App {
         self.hide_hover();
         self.close_popup();
         self.close_suggest();
+        // La page qu'on quitte était en plein écran (vidéo) : sinon la fenêtre y resterait, sans barre d'onglets.
+        if self.page_fullscreen && id != self.active {
+            if let Some(v) = self.current().and_then(|t| t.view.as_ref()) {
+                let _ = v.evaluate_script("document.fullscreenElement && document.exitFullscreen()");
+            }
+            self.page_fullscreen = false;
+            self.set_fullscreen(self.fullscreen);
+        }
         self.active = id;
         // Onglet restauré : on crée sa webview maintenant.
         if let Some((url, private)) = self.tab(id).filter(|t| t.view.is_none()).map(|t| (t.url.clone(), t.private)) {
@@ -2735,6 +2778,9 @@ impl App {
             if self.closed.len() > 25 {
                 self.closed.remove(0);
             }
+        }
+        if tab.private {
+            self.closed_private.insert(id, tab.country.clone());
         }
         tab.close_view();
         drop(tab);
@@ -3016,7 +3062,7 @@ impl App {
             }
             let login = self.vault.lock().unwrap().for_origin(&origin).first().map(|l| (l.id, l.username.clone(), l.password.clone()));
             if let (Some((lid, u, p)), Some(Some(v))) = (login, self.tab(id).map(|t| t.view.as_ref())) {
-                let _ = v.evaluate_script(&format!("window.__rfFill && __rfFill({}, {})", js_str(&u), js_str(&p)));
+                let _ = v.evaluate_script(&only_on(&origin, &format!("window.__rfFill && __rfFill({}, {})", js_str(&u), js_str(&p))));
                 self.vault.lock().unwrap().touch(lid);
             }
             return;
@@ -3034,7 +3080,7 @@ impl App {
                 list.first().and_then(|l| totp::now(&l.totp)).map(|c| c.0)
             };
             if let (Some(code), Some(Some(v))) = (code, self.tab(id).map(|t| t.view.as_ref())) {
-                let _ = v.evaluate_script(&format!("window.__rfOtp && __rfOtp({})", js_str(&code)));
+                let _ = v.evaluate_script(&only_on(&origin, &format!("window.__rfOtp && __rfOtp({})", js_str(&code))));
             }
             return;
         }
@@ -3790,7 +3836,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 let tabs = self.tabs.iter_mut().chain(self.others.iter_mut().flat_map(|w| w.tabs.iter_mut()));
                 for tab in tabs.filter(|t| t.country.is_some()) {
                     tab.country = Some(cc.to_string());
-                    old |= tab.view.take().is_some();
+                    old |= tab.view.is_some();
+                    tab.close_view();
                 }
                 self.tor_context = None;
                 self.tor_protocol = false;
@@ -4127,6 +4174,27 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let builder = with_engine_options(WebViewBuilder::new_with_web_context(&mut self.context), &self.engine_args)
             .with_bounds(rect(x.max(0.0), y, w, h))
             .with_url(url)
+            .with_navigation_handler({
+                // Un site ne s'ouvre pas ici, où il n'aurait ni bloqueur ni protection contre les virus.
+                let px = self.proxy.clone();
+                move |u: String| {
+                    let site = openable(&u);
+                    if site {
+                        let _ = px.send_event(UserEvent::ExtLink(u));
+                    }
+                    !site
+                }
+            })
+            .with_new_window_req_handler({
+                let px = self.proxy.clone();
+                move |u, _| {
+                    // Une page de l'extension elle-même, ou un site : dans un onglet.
+                    if openable(&u) || u.starts_with("chrome-extension://") {
+                        let _ = px.send_event(UserEvent::ExtLink(u));
+                    }
+                    wry::NewWindowResponse::Deny
+                }
+            })
             .with_focused(true);
         if let Ok(view) = self.host.build(builder) {
             let _ = view.focus();
@@ -4607,6 +4675,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         self.closed.drain(..excess);
         for t in &w.tabs {
             adblock::reset_count(t.id);
+            video::forget_media(t.id);
+            if t.private {
+                self.closed_private.insert(t.id, t.country.clone());
+            }
             if let Ok(mut b) = self.background_tabs.lock() { b.remove(&t.id); }
         }
         let sites = w.tabs.iter().any(|t| Self::main_profile(t) && t.url.starts_with("http"));
@@ -4724,7 +4796,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
         let tab = match &ev {
             E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
             | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
-            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id, _) | E::TabEngineGone(id)
+            | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id, _) | E::TabEngineGone(id) | E::OpenLink(id, ..)
             | E::Cosmetic(id, _) | E::Picked(id, _) | E::Media(id, _) => Some(*id),
             _ => None,
         };
@@ -5460,6 +5532,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     self.open_from(opener, url, window);
                 }
             }
+            UserEvent::ExtLink(url) => {
+                self.close_popup();
+                self.open_tab(Some(url), false, Some(self.active));
+            }
             UserEvent::PageFullscreen(id, on) => {
                 if id == self.active {
                     self.page_fullscreen = on;
@@ -5541,40 +5617,37 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             }
             UserEvent::Action(a) => self.page_action(&a),
             UserEvent::Upgrade(id, http, https) => {
-                // Le site renvoie en boucle de HTTPS vers HTTP : il ne fonctionne qu'en HTTP.
-                if self.tab(id).and_then(|t| t.upgraded.as_deref()) == Some(http.as_str()) {
+                let slot = self.upgraded_mut(id);
+                let tries = slot.as_ref().and_then(|u| u.as_ref()).filter(|u| u.0 == http).map_or(1, |u| u.1.saturating_add(1));
+                // Le site renvoie en boucle de HTTPS vers HTTP : il ne fonctionne qu'en HTTP. Pas dès la deuxième fois,
+                // qui peut n'être qu'un double clic sur un lien.
+                let give_up = tries > MAX_UPGRADES;
+                if let Some(slot) = slot {
+                    *slot = (!give_up).then(|| (http.clone(), tries));
+                }
+                if give_up {
                     let host = adblock::host_of(&http);
                     self.store.lock().unwrap().http_ok.insert(host.clone());
-                    if let Some(t) = self.tab_mut(id) {
-                        t.upgraded = None;
-                        if let Some(v) = &t.view { let _ = v.load_url(&http); }
-                    }
-                    if id == self.active {
+                    if let Some(v) = self.view_of(id) { let _ = v.load_url(&http); }
+                    if id == self.active || id >= PANEL_BASE {
                         let text = self.tr("{0} ne prend pas en charge une connexion sécurisée (HTTPS).", &[&host]);
                         self.show_info(text, vec![], Some(6));
                     }
                     return false;
                 }
                 self.store.lock().unwrap().record_upgrade();
-                if id >= PANEL_BASE {
-                    if let Some(v) = self.panel_views.get(&(id - PANEL_BASE)) { let _ = v.load_url(&https); }
-                    return false;
-                }
-                if let Some(t) = self.tab_mut(id) {
-                    // L'adresse affichée ne change qu'à l'arrivée de la nouvelle page (UserEvent::Load) : sinon
-                    // la page encore ouverte s'afficherait sous l'adresse d'un autre site.
-                    t.upgraded = Some(http);
-                    if let Some(v) = &t.view { let _ = v.load_url(&https); }
-                }
+                // L'adresse affichée ne change qu'à l'arrivée de la nouvelle page (UserEvent::Load) : sinon
+                // la page encore ouverte s'afficherait sous l'adresse d'un autre site.
+                if let Some(v) = self.view_of(id) { let _ = v.load_url(&https); }
             }
             UserEvent::NavDone(id, ok, cancelled) => {
                 if cancelled {
                     return false;
                 }
-                let http = self.tab_mut(id).and_then(|t| t.upgraded.take());
-                if let (false, Some(http)) = (ok, http) {
+                let http = self.upgraded_mut(id).and_then(|u| u.take());
+                if let (false, Some((http, _))) = (ok, http) {
                     // Le site ne répond pas en HTTPS : on propose de continuer en HTTP.
-                    if id == self.active {
+                    if id == self.active || id >= PANEL_BASE {
                         let host = adblock::host_of(&http);
                         let text = self.tr("{0} ne prend pas en charge une connexion sécurisée (HTTPS).", &[&host]);
                         let buttons = vec![(self.tr("Continuer en HTTP", &[]), format!("httpcontinue:{id}|{http}"), false)];
@@ -5786,11 +5859,21 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             }
             UserEvent::EngineGone(n) => return self.revive_engine(n),
             UserEvent::TabEngineGone(id) => {
-                if let Some(t) = self.tab_mut(id) {
-                    t.view = None;
-                    t.suspended = false;
-                    t.loading = false;
+                let Some(t) = self.tab_mut(id) else { return false };
+                t.view = None;
+                t.suspended = false;
+                t.loading = false;
+                if id == self.active && self.page_fullscreen {
+                    self.page_fullscreen = false;
+                    self.set_fullscreen(self.fullscreen);
+                }
+                // Plus de 5 arrêts en 20 secondes : la page n'est plus rouverte toute seule (un clic sur l'onglet le fait).
+                self.tab_stops.retain(|t| t.elapsed() < Duration::from_secs(20));
+                self.tab_stops.push(Instant::now());
+                if self.tab_stops.len() <= 5 {
                     self.select(self.active);
+                } else {
+                    self.sync();
                 }
             }
             UserEvent::AppLink(url) => {
@@ -6268,7 +6351,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 if let Some((id, http)) = arg.split_once('|').and_then(|(i, u)| Some((i.parse::<u32>().ok()?, u.to_string()))) {
                     if http.starts_with("http://") {
                         self.store.lock().unwrap().http_ok.insert(adblock::host_of(&http));
-                        if let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) { let _ = v.load_url(&http); }
+                        if let Some(v) = self.view_of(id) { let _ = v.load_url(&http); }
                     }
                 }
                 self.close_info();
@@ -6991,6 +7074,8 @@ pub fn risky_file(path: &str) -> bool {
         "vb", "ws", "wsc", "sct", "ps1xml", "ps2", "ps2xml", "psc1", "psc2", "psd1", "msh", "mst", "diagcab", "diagpkg", "rdp",
         "iqy", "oqy", "rqy", "slk", "website", "jnlp", "py", "pyw", "pyz", "pyzw", "ocx", "drv", "themepack", "deskthemepack",
         "theme", "xbap", "appinstaller", "cab", "ade", "adp", "mde", "accde", "wim", "xlam", "ppam", "msu", "cdxml", "xaml",
+        "searchconnector-ms", "ppkg", "wsb", "vsto", "mdb", "accda", "accdr", "mda", "mdw", "mdt", "vhds",
+        "osdx", "shb", "shs", "fxp", "prg", "crt", "der",
     ];
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
     let name = name.trim_end_matches(['.', ' ']);
@@ -7111,16 +7196,59 @@ fn resolve_input(input: &str, engine: &Engine) -> String {
     if has_scheme {
         return s.to_string();
     }
-    let host = s.split(['/', '?', '#']).next().unwrap_or("");
-    let looks_like_host = !s.contains(char::is_whitespace)
-        && (host.starts_with("localhost")
-            || (host.contains('.') && !host.starts_with('.') && !host.ends_with('.')));
-    if looks_like_host {
-        let scheme = if host.starts_with("localhost") || host.starts_with("127.") { "http" } else { "https" };
-        format!("{scheme}://{s}")
-    } else {
-        format!("{}{}", engine.search_url, url_encode(s))
+    // Chemin d'un fichier du PC (« C:\Users\… ») : ouvert, jamais envoyé au moteur de recherche.
+    if is_disk_path(s) {
+        return instance::file_url(s);
     }
+    match typed_scheme(s) {
+        Some(scheme) => format!("{scheme}://{s}"),
+        None => format!("{}{}", engine.search_url, url_encode(s)),
+    }
+}
+
+/// « C:\… » ou « C:/… ».
+fn is_disk_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
+/// Texte tapé sans « http:// » : est-ce une adresse, et avec quel protocole ? Les appareils de la maison (box,
+/// imprimante, NAS) n'ont en général pas de HTTPS.
+fn typed_scheme(s: &str) -> Option<&'static str> {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    if s.contains(char::is_whitespace) {
+        return None;
+    }
+    let authority = s.split(['/', '?', '#']).next().unwrap_or("");
+    let more = authority.len() < s.len();
+    let auth = match authority.rsplit_once('@') {
+        // « jean@exemple.fr » : une adresse e-mail, pas un site.
+        Some((user, _)) if !user.contains(':') && !more => return None,
+        Some((_, a)) => a,
+        None => authority,
+    };
+    let (host, port) = match auth.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) => (h, true),
+        _ => (auth, false),
+    };
+    let host = host.to_ascii_lowercase();
+    if let Some(ip) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        let ip = ip.parse::<Ipv6Addr>().ok()?;
+        let home = ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80;
+        return Some(if home { "http" } else { "https" });
+    }
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return Some(if ip.is_private() || ip.is_loopback() || ip.is_link_local() { "http" } else { "https" });
+    }
+    if host == "localhost" || (host.contains('.') && !host.starts_with('.') && is_local_host(&host)) {
+        return Some("http").filter(|_| host.chars().any(|c| c.is_ascii_alphabetic()));
+    }
+    if !host.contains('.') || host.starts_with('.') || host.ends_with('.') {
+        return None;
+    }
+    // « node.js », « 3.14 » : pas une extension de site connue, donc une recherche (sauf avec un chemin ou un port).
+    let known = psl::suffix(host.as_bytes()).is_some_and(|x| x.is_known());
+    (known || more || port).then_some("https")
 }
 
 /// Le texte tapé est-il une recherche (et non une adresse) ? Seules les recherches partent vers
@@ -7130,6 +7258,8 @@ fn is_search_text(input: &str, engine: &Engine) -> bool {
     let lower = input.trim().to_ascii_lowercase();
     !lower.contains("://")
         && !["lynxi:", "about:", "data:", "file:", "view-source:"].iter().any(|p| lower.starts_with(p))
+        // Début d'adresse (« 192.168.1 », « site.f ») ou adresse e-mail : gardés sur l'ordinateur aussi.
+        && (lower.contains(char::is_whitespace) || !lower.contains(['.', '@']))
         && resolve_input(input, engine).starts_with(engine.search_url)
 }
 
@@ -7149,6 +7279,11 @@ fn url_encode(s: &str) -> String {
 /// Transforme une chaîne Rust en littéral JavaScript sûr.
 fn js_str(s: &str) -> String {
     script_json(&serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()))
+}
+
+/// Script exécuté seulement si la page est encore sur ce site : elle a pu en changer depuis sa demande.
+fn only_on(origin: &str, js: &str) -> String {
+    format!("if (location.origin === {}) {{ {js} }}", js_str(origin))
 }
 
 /// JSON à placer dans un bloc <script> d'une page de l'interface : aucun texte venu d'un site
@@ -7275,6 +7410,23 @@ mod tests {
         assert_eq!(js_str("a\"b</script>"), "\"a\\\"b\\u003c/script\\u003e\"");
         assert_eq!(display_url(&internal_url("newtab")), "");
         assert_eq!(display_url(&internal_url("downloads")), "lynxi://downloads");
+        // Box, NAS et appareils de la maison : http. Le reste d'Internet : https.
+        for (typed, url) in [
+            ("192.168.1.1", "http://192.168.1.1"), ("192.168.1.1:8080/x", "http://192.168.1.1:8080/x"), ("127.0.0.1:3000", "http://127.0.0.1:3000"),
+            ("nas.local", "http://nas.local"), ("[::1]:3000", "http://[::1]:3000"), ("LOCALHOST", "http://LOCALHOST"),
+            ("8.8.8.8", "https://8.8.8.8"), ("exemple.fr:8443", "https://exemple.fr:8443"), ("Exemple.FR", "https://Exemple.FR"),
+            ("bbc.co.uk/news?a=b", "https://bbc.co.uk/news?a=b"), ("moi:secret@exemple.fr", "https://moi:secret@exemple.fr"),
+            ("https://jean@exemple.fr", "https://jean@exemple.fr"), ("intranet.entreprise/x", "https://intranet.entreprise/x"),
+        ] {
+            assert_eq!(resolve_input(typed, g), url, "{typed}");
+        }
+        // Ni adresses, ni sites : recherchés.
+        for typed in ["node.js", "3.14", "jean.dupont@exemple.fr", "localhostile", "main.rs.bak", "192.168.1", "...", "a:b"] {
+            assert!(resolve_input(typed, g).starts_with(g.search_url), "{typed}");
+        }
+        assert!(resolve_input(r"C:\Mes documents\a#1.pdf", g).starts_with("file:///C:/Mes%20documents/a%231.pdf"));
+        assert!(!is_search_text("192.168.1", g) && !is_search_text("jean@exemple", g) && !is_search_text(r"C:\Users\moi", g));
+        assert!(is_search_text("qui est M. Dupont", g));
         // Anciennes adresses (RustFox) encore reconnues.
         assert_eq!(internal_page("http://rustfox.localhost/settings"), Some("settings"));
     }

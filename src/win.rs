@@ -217,6 +217,11 @@ pub fn cancel_shown_risky() {
 }
 static NEXT_PERM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Adresse sans sa fin « #… », jamais envoyée au serveur.
+fn without_hash(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
 /// PDF dont l'adresse ne finit pas par .pdf : repéré par son type (application/pdf)
 /// et ouvert dans le lecteur de Lynxi.
 fn setup_pdf(
@@ -246,7 +251,9 @@ fn setup_pdf(
             &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let uri = pwstr(|u| args.Request()?.Uri(u));
-                if uri.is_empty() || *nav.borrow() != uri || !uri.starts_with("http") {
+                // L'adresse demandée au serveur n'a pas la fin « #page=3 » de celle de la page : le lecteur la reçoit.
+                let page = nav.borrow().clone();
+                if uri.is_empty() || without_hash(&page) != without_hash(&uri) || !uri.starts_with("http") {
                     return Ok(());
                 }
                 let headers = args.Response()?.Headers()?;
@@ -255,7 +262,7 @@ fn setup_pdf(
                 let attachment = header("content-disposition").starts_with("attachment");
                 if pdf && !attachment && store.lock().unwrap().settings.pdf_viewer {
                     nav.borrow_mut().clear();
-                    let _ = proxy.send_event(UserEvent::Pdf(tab, uri));
+                    let _ = proxy.send_event(UserEvent::Pdf(tab, page));
                 }
                 Ok(())
             })),
@@ -796,8 +803,14 @@ thread_local! {
     static CLIPBOARD: RefCell<Option<(Arc<Mutex<Store>>, EventLoopProxy<UserEvent>)>> = const { RefCell::new(None) };
     /// Texte que l'utilisateur a choisi de remettre : plus jamais retiré.
     static CLIP_OK: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Fenêtre qui écoute le presse-papiers : il lui faut un propriétaire pour y écrire.
+    static CLIP_WINDOW: Cell<isize> = const { Cell::new(0) };
     /// Petites fenêtres ouvertes par des sites (connexion Google…), par poignée de fenêtre.
     static POPUPS: RefCell<HashMap<isize, SmallWindow>> = RefCell::new(HashMap::new());
+    /// Adresses http:// demandées dans ces fenêtres, à ouvrir en https:// (voir WM_UPGRADE).
+    static UPGRADES: RefCell<HashMap<isize, String>> = RefCell::new(HashMap::new());
+    /// Fuseau horaire du pays des onglets « autre pays », aussi pour leurs petites fenêtres.
+    static TOR_TIMEZONE: RefCell<String> = const { RefCell::new(String::new()) };
     /// Pages en train de se fermer (voir retire) : (onglet, vue, depuis quand).
     static CLOSING: RefCell<Vec<(u32, wry::WebView, Instant)>> = const { RefCell::new(Vec::new()) };
     /// Fenêtre jamais affichée où elles attendent.
@@ -814,16 +827,27 @@ pub fn watch_clipboard(store: Arc<Mutex<Store>>, proxy: EventLoopProxy<UserEvent
     unsafe {
         if let Some(h) = raw_window("", 0, (0, 0, 0, 0), Some(HWND_MESSAGE)) {
             let _ = AddClipboardFormatListener(h);
+            CLIP_WINDOW.set(h.0 as isize);
         }
     }
 }
 
+/// Un autre programme peut tenir le presse-papiers ouvert un court instant.
+unsafe fn open_clipboard() -> bool {
+    let owner = Some(CLIP_WINDOW.get()).filter(|h| *h != 0).map(|h| windows::Win32::Foundation::HWND(h as _));
+    (0..5).any(|i| {
+        windows::Win32::System::DataExchange::OpenClipboard(owner).is_ok() || {
+            std::thread::sleep(std::time::Duration::from_millis(5 * i));
+            false
+        }
+    })
+}
+
 unsafe fn clipboard_text() -> Option<String> {
     use windows::Win32::Foundation::HGLOBAL;
-    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData};
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-    // Un autre programme peut le tenir ouvert un court instant.
-    if !(0..5).any(|i| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(5 * i)); false }) {
+    if !open_clipboard() {
         return None;
     }
     let text = GetClipboardData(13).ok().and_then(|h| {
@@ -845,9 +869,9 @@ unsafe fn clipboard_text() -> Option<String> {
 /// Remplace le contenu du presse-papiers ("" : le vide).
 unsafe fn set_clipboard(text: &str) -> bool {
     use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    if OpenClipboard(None).is_err() {
+    if !open_clipboard() {
         return false;
     }
     let mut ok = EmptyClipboard().is_ok();
@@ -902,6 +926,8 @@ struct SmallWindow {
 }
 
 const RETIRE_TIMER: usize = 2;
+/// Message à une petite fenêtre : ouvrir l'adresse gardée dans UPGRADES.
+const WM_UPGRADE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 /// Temps laissé à une page pour finir ses derniers envois.
 const RETIRE_TIME: std::time::Duration = std::time::Duration::from_millis(1500);
 
@@ -991,6 +1017,14 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
                 }
                 return LRESULT(0);
             }
+            WM_UPGRADE => {
+                let url = UPGRADES.with(|u| u.borrow_mut().remove(&(h.0 as isize)));
+                let wv = POPUPS.with(|p| p.borrow().get(&(h.0 as isize)).map(|p| p.view.webview()));
+                if let (Some(url), Some(wv)) = (url, wv) {
+                    let _ = wv.Navigate(&windows_core::HSTRING::from(url));
+                }
+                return LRESULT(0);
+            }
             WM_TIMER if wp.0 == RETIRE_TIMER => {
                 if close_retired(|_, since| since.elapsed() >= RETIRE_TIME) {
                     let _ = KillTimer(Some(h), RETIRE_TIMER);
@@ -1005,6 +1039,7 @@ unsafe fn raw_window(title: &str, style: u32, (x, y, w, h): (i32, i32, i32, i32)
             WM_CLOSE => {
                 // La vue d'abord (hors de l'emprunt : sa fermeture envoie des messages à la fenêtre).
                 let popup = POPUPS.with(|p| p.borrow_mut().remove(&(h.0 as isize)));
+                UPGRADES.with(|u| u.borrow_mut().remove(&(h.0 as isize)));
                 let from = popup.as_ref().map(|p| (p.opener, p.proxy.clone()));
                 drop(popup);
                 let _ = DestroyWindow(h);
@@ -1075,10 +1110,29 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
         };
         let (px, px2) = (proxy.clone(), proxy.clone());
         let raw = Raw(hwnd);
+        let (protect, st) = {
+            let s = store.lock().unwrap();
+            (crate::protect_js(&s.settings), store.clone())
+        };
+        // Sites déjà essayés en https:// : s'ils renvoient vers http://, ils ne fonctionnent qu'ainsi.
+        let tried = RefCell::new(std::collections::HashSet::new());
         let view = WebViewBuilder::new()
             .with_environment(features.opener.environment.clone())
             .with_incognito(private)
+            .with_initialization_script_for_main_only(protect, false)
             .with_navigation_handler(move |u| {
+                if let Some(rest) = u.strip_prefix("http://").filter(|_| !crate::is_local_host(&u)) {
+                    let host = crate::adblock::host_of(&u);
+                    let wanted = {
+                        let s = st.lock().unwrap();
+                        s.settings.https_only && !s.http_ok.contains(&host)
+                    };
+                    if wanted && !crate::threats::blocked_url(&u) && tried.borrow_mut().insert(host) {
+                        UPGRADES.with(|p| p.borrow_mut().insert(hwnd.0 as isize, format!("https://{rest}")));
+                        let _ = PostMessageW(Some(HWND(hwnd.0)), WM_UPGRADE, WPARAM(0), LPARAM(0));
+                        return false;
+                    }
+                }
                 if crate::threats::blocked_url(&u) {
                     close();
                     let _ = px.send_event(UserEvent::NewTab(opener, u));
@@ -1104,6 +1158,11 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
             }
         };
         watch_engine(&view, format!("petite fenêtre {id}"), None);
+        // Comme dans un onglet : Google refuse sinon la connexion, et l'heure du PC trahirait le vrai pays.
+        hide_webview_brand(&view);
+        if tor {
+            set_timezone(&view, &TOR_TIMEZONE.with(|t| t.borrow().clone()));
+        }
         let wv = view.webview();
         let mut token = 0i64;
         let _ = wv.add_WindowCloseRequested(
@@ -1371,7 +1430,7 @@ fn setup_adblock(
                 let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut ctx)?;
                 let host = adblock::host_of(&uri);
-                if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && *main_nav.borrow() == uri && !crate::threats::blocked(&host) {
+                if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && without_hash(&main_nav.borrow()) == without_hash(&uri) && !crate::threats::blocked(&host) {
                     return Ok(());
                 }
                 let source = pwstr(|u| sender.Source(u));
@@ -1711,7 +1770,6 @@ pub fn thumbnail(view: &wry::WebView, tab: u32, width: f64, height: f64, proxy: 
     }
 }
 
-/// Fuseau horaire vu par les pages (onglets « autre pays »).
 /// Retire la marque « Microsoft Edge WebView2 » des Client Hints (sec-ch-ua, navigator.userAgentData).
 /// Google s'en sert pour refuser la connexion (« Ce navigateur n'est peut-être pas sécurisé »).
 /// La chaîne User-Agent reste celle de WebView2 (identique à Edge) ; seule la liste des marques change.
@@ -1770,7 +1828,9 @@ pub fn hide_webview_brand(view: &wry::WebView) {
     }
 }
 
+/// Fuseau horaire vu par les pages (onglets « autre pays »).
 pub fn set_timezone(view: &wry::WebView, tz: &str) {
+    TOR_TIMEZONE.with(|t| *t.borrow_mut() = tz.to_string());
     let params = serde_json::json!({ "timezoneId": tz }).to_string();
     unsafe {
         let _ = view.webview().CallDevToolsProtocolMethod(

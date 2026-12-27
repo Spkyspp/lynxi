@@ -77,7 +77,8 @@ fn save(base: &Path, list: &[Profile]) {
 
 pub fn create(base: &Path, name: &str, color: &str) -> Profile {
     let mut list = list(base);
-    let id = format!("p{}", crate::store::now());
+    // Deux profils créés dans la même seconde ne doivent pas partager le même dossier.
+    let id = (crate::store::now()..).map(|n| format!("p{n}")).find(|id| !list.iter().any(|p| p.id == *id) && !dir_of(base, id).exists()).unwrap_or_default();
     let color = if COLORS.contains(&color) { color.to_string() } else { COLORS[list.len() % COLORS.len()].to_string() };
     let p = Profile { id, name: clean_name(name), color };
     list.push(p.clone());
@@ -149,6 +150,9 @@ mod tests {
         let p = create(&base, "  Travail  ", "#4d8ff7");
         assert_eq!(p.name, "Travail");
         update(&base, &p.id, Some("Boulot"), Some("#3fb56b"));
+        let twin = create(&base, "Jumeau", "");
+        assert_ne!(twin.id, p.id);
+        assert!(delete(&base, &twin.id).is_ok());
         let l = list(&base);
         assert_eq!(l.len(), 2);
         assert_eq!(l[1].name, "Boulot");
