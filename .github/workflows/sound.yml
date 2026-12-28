@@ -1,0 +1,40 @@
+name: Sound
+
+# À la main (onglet Actions) : joue un son dans le vrai Lynxi, sous Windows, et vérifie que Discord ou OBS l'entendent
+# quand ils partagent sa fenêtre. À relancer si le moteur WebView2 change de façon de jouer le son.
+on:
+  workflow_dispatch:
+    inputs:
+      compare:
+        description: "Version publiée à comparer (exemple : v0.21.0), ou rien"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  sound:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Lynxi
+        run: cargo build --locked
+      - name: Get the version to compare with
+        if: inputs.compare != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.compare }}
+        run: |
+          gh release download $env:TAG --pattern Lynxi-Setup.exe --dir old
+          7z x -y -oold\files old\Lynxi-Setup.exe | Out-Null
+          Get-ChildItem -Recurse old -Filter lynxi.exe | Select-Object -ExpandProperty FullName
+      # Ces machines n'ont pas de carte son : une carte son virtuelle (VB-CABLE).
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - name: Listen to the shared window
+        shell: pwsh
+        run: |
+          $old = Get-ChildItem -Recurse old -Filter lynxi.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          python tools/ci/sound.py target\debug\lynxi.exe $old

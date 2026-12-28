@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.21.1]
+
+### Fixes
+- **Sharing Lynxi's window on Discord or OBS now includes its sound.** The web engine played it from a process too far from the window for these apps to find it.
+
 ## [0.21.0]
 
 The biggest security update so far. We went through the serious flaws found in other browsers (Chrome, Edge, Firefox, Opera, Brave, Arc, password manager extensions…), checked each one in Lynxi, and fixed everything that applied.

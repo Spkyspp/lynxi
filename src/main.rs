@@ -1168,6 +1168,9 @@ fn engine_args(st: &store::Settings) -> String {
     let mut disable = vec![
         "msWebOOUI", "msPdfOOUI", "MediaRouter", "OptimizationHints",
         "SpareRendererForSitePerProcess", "Translate", "msEdgeTranslate", "InterestFeedContentSuggestions",
+        // Le son sort du processus principal du moteur, lancé par Lynxi, et non d'un processus lancé par le moteur :
+        // Discord ou OBS, quand ils partagent la fenêtre, ne vont pas le chercher si loin (tools/ci/sound.py le vérifie).
+        "AudioServiceOutOfProcess",
     ];
     if !st.smartscreen {
         disable.push("msSmartScreenProtection");
@@ -7673,6 +7676,9 @@ mod tests {
         assert!(a.contains("--force-webrtc-ip-handling-policy=default_public_interface_only"));
         assert!(a.contains("DnsOverHttps:Fallback/true/Templates/https%3A%2F%2Fdns.quad9.net%2Fdns-query"));
         assert_eq!(a.matches("--enable-features=").count(), 1);
+        // Le moteur ne garde que la dernière liste : le son du partage d'écran en dépend.
+        assert_eq!(a.matches("--disable-features=").count(), 1);
+        assert!(a.contains("AudioServiceOutOfProcess"));
         s.doh = "off".into();
         s.block_third_party_cookies = false;
         assert!(!engine_args(&s).contains("--enable-features"));
