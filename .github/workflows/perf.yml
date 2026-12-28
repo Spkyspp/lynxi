@@ -39,6 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: general, url: "general" }
           - { name: local, url: "local" }
           - { name: youtube-video, url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ" }
           - { name: youtube-list, url: "https://www.youtube.com/@YouTube/videos" }

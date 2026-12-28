@@ -1,7 +1,7 @@
 """Mesure ce que coûte une page lourde (YouTube, TikTok, fil d'essai) dans le vrai Lynxi, sous Windows (GitHub Actions),
 face à Edge et à Lynxi privé d'une de ses parties : temps d'affichage, processeur, mémoire, fluidité.
 
-    python tools/ci/perf.py lynxi.exe résultat.json <local | adresse> [cas,cas…] [tours]
+    python tools/ci/perf.py lynxi.exe résultat.json <local | general | adresse> [cas,cas…] [tours]
 
 lynxi.exe doit être compilé avec CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true : la version publiée ignore LYNXI_DEBUG_PORT.
 Ne pas lancer sur ton PC : le profil Lynxi est effacé (refusé hors de GitHub Actions)."""
@@ -41,6 +41,10 @@ for(let k=0;k<14;k++)deep+=`<div class="yt-${k} c${n%700}-${k} style-scope" id="
 h+=`<div class=card><a href="/w?v=${n}"><img src="/img?${n}"></a><button class=menu>Menu ${n}</button><button>Regarder ${n}</button>${deep}</div>`}
 f.insertAdjacentHTML("beforeend",h);for(let i=0;i<8;i++)fetch("/api?"+n+"-"+i,{method:"POST",body:"x"})};
 add();let w=0;const t=setInterval(()=>{add();if(++w==30)clearInterval(t)},300)</script>"""
+# Sites ouverts pendant l'essai général.
+TABS = ["https://fr.wikipedia.org/wiki/Lynx", "https://github.com/rust-lang/rust", "https://www.lemonde.fr/", "https://www.bbc.com/news",
+        "https://stackoverflow.com/questions", "https://developer.mozilla.org/fr/docs/Web", "https://www.youtube.com/@YouTube/videos", "https://www.allocine.fr/"]
+hits = {}  # adresse demandée au serveur : heure de la première demande
 PIXEL = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 
 # Posé avant la page : tâches longues, images affichées par seconde.
@@ -60,6 +64,7 @@ class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
+        hits.setdefault(self.path, time.time())
         path = self.path.split("?")[0]
         body, kind = {"/feed": (FEED.encode(), "text/html"), "/img": (PIXEL, "image/gif")}.get(path, (b"<title>pret</title>", "text/html"))
         self.send_response(200)
@@ -152,20 +157,25 @@ def targets():
     return json.load(urllib.request.urlopen(f"http://127.0.0.1:{DEBUG}/json", timeout=3))
 
 
-def start(case):
+def start(case, keep=False):
+    """Lance le navigateur sur une page vide, avec un profil neuf (ou celui du lancement précédent : `keep`)."""
     stop()
+    hits.clear()
     blank, conf = f"http://localhost:{PORT}/", CASES[case]
     if conf is None:
-        shutil.rmtree(EDGE_DATA, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(EDGE_DATA, ignore_errors=True)
+        begin = time.time()
         subprocess.Popen([EDGE, f"--user-data-dir={EDGE_DATA}", f"--remote-debugging-port={DEBUG}", "--remote-allow-origins=*", "--no-first-run",
                           "--no-default-browser-check", "--window-size=1100,720", blank])
     else:
         # Tout est effacé, sauf les listes de filtres déjà prêtes.
         for d in DATA.iterdir() if DATA.exists() else []:
-            if d.name != "filters":
+            if d.name != "filters" and not keep:
                 shutil.rmtree(d, ignore_errors=True) if d.is_dir() else d.unlink(missing_ok=True)
         (DATA / "profil").mkdir(parents=True, exist_ok=True)
         (DATA / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, "auto_update": False} | conf[0]))
+        begin = time.time()
         subprocess.Popen([EXE, blank], env=os.environ | {"LYNXI_DEBUG_PORT": str(DEBUG), "LYNXI_OFF": conf[1]}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     end = time.time() + 40
     while time.time() < end:
@@ -173,7 +183,9 @@ def start(case):
             for t in targets():
                 if t["type"] == "page" and t["url"] == blank and t["title"] == "pret":
                     time.sleep(4)  # démarrage fini : seule la page est mesurée
-                    return Page(t["webSocketDebuggerUrl"])
+                    page = Page(t["webSocketDebuggerUrl"])
+                    page.started = hits["/"] - begin
+                    return page
         except OSError:
             pass
         time.sleep(0.3)
@@ -206,6 +218,43 @@ def measure(case, shot=None):
             "js": {k: round(metrics[k], 2) for k in ("ScriptDuration", "LayoutDuration", "RecalcStyleDuration", "TaskDuration")}, "heap": round(metrics["JSHeapUsedSize"] / 1048576)}
 
 
+def general(case):
+    """Démarrage (profil neuf, puis profil déjà utilisé), repos, ouverture d'un onglet, huit onglets de vrais sites."""
+    edge = CASES[case] is None
+    # Un lien ouvert depuis un autre programme : le navigateur déjà lancé l'ouvre dans un onglet.
+    opens = lambda url: subprocess.Popen([EDGE, f"--user-data-dir={EDGE_DATA}", url] if edge else [EXE, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    page = start(case)
+    first = page.started
+    page.ws.close()
+    time.sleep(3)
+    page = start(case, keep=True)
+    try:
+        time.sleep(12)
+        a = usage(edge)
+        time.sleep(10)
+        b = usage(edge)
+        opened = []
+        for i in range(4):
+            begin = time.time()
+            opens(f"http://localhost:{PORT}/tab?{i}")
+            while f"/tab?{i}" not in hits and time.time() < begin + 10:
+                time.sleep(0.005)
+            opened.append(hits.get(f"/tab?{i}", begin + 10) - begin)
+            time.sleep(1.5)
+        c = usage(edge)
+        for url in TABS:
+            opens(url)
+            time.sleep(5)
+        time.sleep(10)
+        d = usage(edge)
+        tabs = sorted(t["url"][:60] for t in targets() if t["type"] == "page")
+    finally:
+        page.ws.close()
+    mem = lambda u: by_role((r, m) for r, _, m in u.values())
+    return {"first": first, "again": page.started, "idle_mem": mem(b), "idle_cpu": spent(a, b), "idle_processes": len(b), "tab": statistics.median(opened),
+            "blank_tabs_mem": mem(c), "tabs_mem": mem(d), "tabs_processes": len(d), "tabs_cpu": spent(c, d), "tabs": tabs}
+
+
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -225,7 +274,7 @@ for turn in range(rounds):
     # L'ordre change à chaque tour : le premier ne profite pas toujours du même réseau ou d'une machine reposée.
     for case in cases[turn % len(cases):] + cases[:turn % len(cases)]:
         try:
-            r = measure(case, shot=turn == 0 and case in ("edge", "lynxi"))
+            r = general(case) if URL == "general" else measure(case, shot=turn == 0 and case in ("edge", "lynxi"))
             results[case].append(r)
             print(turn, case, json.dumps(r, ensure_ascii=False), flush=True)
         except Exception as e:
@@ -241,6 +290,13 @@ COLUMNS = {
     "proc. défilement s": lambda r: sum(r["cpu_scroll"].values()), "images/s": lambda r: r["scroll"]["fps"],
     "mémoire Mo": lambda r: sum(r["mem"].values()), "requêtes": lambda r: r["requests"], "Mo reçus": lambda r: r["MB"],
 }
+if URL == "general":
+    COLUMNS = {
+        "1er démarrage s": lambda r: r["first"], "démarrage s": lambda r: r["again"], "nouvel onglet s": lambda r: r["tab"],
+        "repos Mo": lambda r: sum(r["idle_mem"].values()), "dont lynxi.exe Mo": lambda r: r["idle_mem"].get("lynxi", 0), "processus": lambda r: r["idle_processes"],
+        "proc. au repos (10 s)": lambda r: sum(r["idle_cpu"].values()), "8 sites Mo": lambda r: sum(r["tabs_mem"].values()),
+        "8 sites processus": lambda r: r["tabs_processes"], "8 sites proc. s": lambda r: sum(r["tabs_cpu"].values()),
+    }
 lines = [f"### {URL} (médiane de {rounds})", "| cas | " + " | ".join(COLUMNS) + " |", "|---" * (len(COLUMNS) + 1) + "|"]
 for case, rs in results.items():
     if rs:
