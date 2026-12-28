@@ -15,7 +15,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 hits = []
 PAGE = b"""<!DOCTYPE html><title>Son</title><h1>Son</h1><script>
 const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=.3;o.connect(g).connect(c.destination);o.start();
-setInterval(()=>{if(c.state=="running"&&c.currentTime>1)fetch("/say?playing")},500)</script>"""
+addEventListener("click",()=>c.resume());setInterval(()=>fetch("/say?"+(c.state=="running"&&c.currentTime>1?"playing":c.state)),500)</script>"""
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -127,6 +127,27 @@ def wait(test, seconds):
         time.sleep(0.2)
 
 
+def click(pid):
+    """Clique dans la page : le moteur ne joue pas de son avant."""
+    u = ctypes.windll.user32
+
+    def each(h, _):
+        owner, r = wintypes.DWORD(), wintypes.RECT()
+        u.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        u.GetWindowRect(h, ctypes.byref(r))
+        if owner.value != pid or not u.IsWindowVisible(h) or r.right - r.left < 200 or r.bottom - r.top < 200:
+            return True
+        u.SetForegroundWindow(h)
+        u.SetCursorPos((r.left + r.right) // 2, r.top + (r.bottom - r.top) * 3 // 4)
+        time.sleep(0.2)
+        u.mouse_event(2, 0, 0, 0, 0)
+        time.sleep(0.05)
+        u.mouse_event(4, 0, 0, 0, 0)
+        return False
+
+    u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(each), 0)
+
+
 def engine():
     """Processus du moteur : [(numéro, parent, rôle)]."""
     out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
@@ -151,11 +172,17 @@ def heard(exe):
     data = pathlib.Path(os.environ["LOCALAPPDATA"]) / "Lynxi"
     shutil.rmtree(data, ignore_errors=True)
     (data / "profil").mkdir(parents=True, exist_ok=True)
-    (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, "autoplay": "allow"}))
+    (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False}))
     hits.clear()
     lynxi = subprocess.Popen([os.path.abspath(exe), f"http://localhost:{PORT}/"])
-    if not wait(lambda: "/say?playing" in hits, 60):
-        raise RuntimeError(f"the page plays nothing (seen: {hits[:5]}, exit={lynxi.poll()})")
+    wait(lambda: any("/say" in h for h in hits), 40)
+    for _ in range(5):
+        time.sleep(1)
+        click(lynxi.pid)
+        if wait(lambda: "/say?playing" in hits, 4):
+            break
+    else:
+        raise RuntimeError(f"the page plays nothing (seen: {sorted(set(hits))}, exit={lynxi.poll()})")
     tree = engine()
     print(f"   lynxi.exe {lynxi.pid}, engine (pid, parent, role): {tree}")
     player = next((p for p, _, role in tree if role == "audio"), None) or next(p for p, _, role in tree if role == "main")
@@ -164,6 +191,7 @@ def heard(exe):
     return result
 
 
+ctypes.windll.shcore.SetProcessDpiAwareness(2)
 ctypes.OleDLL("ole32").CoInitializeEx(None, 0)
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
