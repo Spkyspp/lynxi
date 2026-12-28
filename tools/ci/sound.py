@@ -12,7 +12,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("Seulement dans GitHub Actions : ce script efface le profil de Lynxi.")
 
 sys.stdout.reconfigure(encoding="utf-8")
-hits = []
+hits, names = [], {}
 PAGE = b"""<!DOCTYPE html><title>Son</title><h1>Son</h1><script>
 const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();g.gain.value=.3;o.connect(g).connect(c.destination);o.start();
 addEventListener("click",()=>c.resume());setInterval(()=>fetch("/say?"+(c.state=="running"&&c.currentTime>1?"playing":c.state)),500)</script>"""
@@ -150,12 +150,13 @@ def click(pid):
 
 def engine():
     """Processus du moteur : [(numéro, parent, rôle)]."""
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
-        "ForEach-Object { \"$($_.ProcessId)|$($_.ParentProcessId)|$($_.CommandLine)\" }"], capture_output=True, text=True).stdout
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | "
+        "ForEach-Object { \"$($_.ProcessId)|$($_.ParentProcessId)|$($_.Name)|$($_.CommandLine)\" }"], capture_output=True, text=True).stdout
+    lines = [(line.split("|", 3) + [""] * 3)[:4] for line in out.splitlines()]
+    names.update({pid: name for pid, _, name, _ in lines})
     found = []
-    for line in out.splitlines():
-        pid, parent, cmd = (line.split("|", 2) + ["", ""])[:3]
-        if pid.isdigit() and "Lynxi" in cmd:
+    for pid, parent, name, cmd in lines:
+        if name == "msedgewebview2.exe" and "Lynxi" in cmd:
             role = "audio" if "audio.mojom.AudioService" in cmd else cmd.split("--type=")[1].split()[0] if "--type=" in cmd else "main"
             found.append((int(pid), int(parent), role))
     return found
@@ -166,7 +167,7 @@ def stop():
     time.sleep(2)
 
 
-def heard(exe):
+def heard(exe, limited):
     """(son capté par la fenêtre de Lynxi, son capté directement chez le processus qui le joue)"""
     stop()
     data = pathlib.Path(os.environ["LOCALAPPDATA"]) / "Lynxi"
@@ -174,19 +175,27 @@ def heard(exe):
     (data / "profil").mkdir(parents=True, exist_ok=True)
     (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False}))
     hits.clear()
-    lynxi = subprocess.Popen([os.path.abspath(exe), f"http://localhost:{PORT}/"])
+    # Ces machines lancent tout en administrateur, et WebView2 est alors lancé par un autre programme que Lynxi.
+    # `limited` : sans ces droits, comme sur un vrai PC.
+    cmd = f'"{os.path.abspath(exe)}" http://localhost:{PORT}/'
+    subprocess.Popen(["runas", "/trustlevel:0x20000", cmd] if limited else cmd)
+    pid = wait(lambda: next((int(l.split('","')[1]) for l in subprocess.run('tasklist /FO CSV /NH /FI "IMAGENAME eq lynxi.exe"',
+        shell=True, capture_output=True, text=True).stdout.splitlines() if l.startswith('"lynxi.exe"')), None), 20)
+    if not pid:
+        raise RuntimeError("Lynxi did not start")
     wait(lambda: any("/say" in h for h in hits), 40)
     for _ in range(5):
         time.sleep(1)
-        click(lynxi.pid)
+        click(pid)
         if wait(lambda: "/say?playing" in hits, 4):
             break
     else:
-        raise RuntimeError(f"the page plays nothing (seen: {sorted(set(hits))}, exit={lynxi.poll()})")
+        raise RuntimeError(f"the page plays nothing (seen: {sorted(set(hits))})")
     tree = engine()
-    print(f"   lynxi.exe {lynxi.pid}, engine (pid, parent, role): {tree}")
+    parent = next(p for _, p, role in tree if role == "main")
+    print(f"   limited={limited} lynxi.exe {pid}, engine started by {names.get(str(parent))} {parent}, engine (pid, parent, role): {tree}")
     player = next((p for p, _, role in tree if role == "audio"), None) or next(p for p, _, role in tree if role == "main")
-    result = capture(lynxi.pid), capture(player)
+    result = capture(pid), capture(player)
     stop()
     return result
 
@@ -197,10 +206,15 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
-if len(sys.argv) > 2:
-    window, player = heard(sys.argv[2])
-    print(f"BEFORE  sound of the shared window: {window:.4f}, played by the engine: {player:.4f}", flush=True)
-window, player = heard(sys.argv[1])
-ok = window > 0.01
-print(f"{'OK     ' if ok else 'FAILED '} sound of the shared window: {window:.4f}, played by the engine: {player:.4f}")
-sys.exit(0 if ok else 1)
+failed = 0
+for name, exe in [("BEFORE", e) for e in sys.argv[2:]] + [("NOW", sys.argv[1])]:
+    for limited in (True, False):
+        try:
+            window, player = heard(exe, limited)
+            ok, text = window > 0.01, f"sound of the shared window: {window:.4f}, played by the engine: {player:.4f}"
+        except Exception as e:
+            ok, text = False, repr(e)
+            stop()
+        failed += name == "NOW" and limited and not ok
+        print(f"{'OK     ' if ok else 'SILENT '} {name} limited={limited} {text}", flush=True)
+sys.exit(1 if failed else 0)
