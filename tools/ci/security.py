@@ -5,7 +5,7 @@ de Lynxi face à un site et à une extension, plein écran, lecteur PDF.
     python tools/ci/security.py target/debug/lynxi.exe captures
 
 Ne pas lancer sur ton PC : le profil Lynxi est effacé et le fichier hosts modifié (refusé hors de GitHub Actions)."""
-import base64, ctypes, http.server, json, os, pathlib, shutil, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
+import base64, ctypes, hashlib, http.server, json, os, pathlib, shutil, socket, subprocess, sys, threading, time, urllib.request
 from ctypes import wintypes
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -46,17 +46,20 @@ PAGE2 = """<!DOCTYPE html><title>Essai</title><link rel=icon href="/icone.png"><
 const steps=[
  ()=>{location.href="http://lynxi.localhost/settings"},
  ()=>{open("http://lynxi.localhost/passwords")},
- ()=>{open("http://__LONG__/popup","d","width=420,height=320")},
+ ()=>{open("http://__LONG__/deux","d","width=420,height=320")},
  ()=>document.documentElement.requestFullscreen().then(()=>say("fullscreen","yes"),e=>say("fullscreen",e)),
 ];let n=+location.search.slice(1);addEventListener("click",()=>{const f=steps[n++];say("step"+n,1);if(f)f()});setTimeout(()=>say("ready",1),800)</script>"""
-# Extension autorisée sur tous les sites : elle raconte chaque page où elle arrive à entrer.
+# Extension autorisée sur tous les sites : elle change le titre de chaque page où elle arrive à entrer.
+# Son identifiant vient de sa clé, comme pour une vraie : le moteur et Lynxi doivent trouver le même.
+KEY = b"extension d'essai de Lynxi"
+EXTENSION_ID = "".join(chr(97 + int(c, 16)) for c in hashlib.sha256(KEY).hexdigest()[:32])
 EXTENSION = {
-    "manifest.json": json.dumps({"manifest_version": 3, "name": "Essai", "version": "1.0", "permissions": ["scripting", "tabs"],
+    "manifest.json": json.dumps({"manifest_version": 3, "name": "Essai", "version": "1.0", "key": base64.b64encode(KEY).decode(),
+        "permissions": ["scripting", "tabs"],
         "host_permissions": ["<all_urls>"], "background": {"service_worker": "sw.js"}}),
-    "sw.js": """chrome.runtime.onMessage.addListener(m=>{fetch("http://127.0.0.1:__PORT__/say?ext="+encodeURIComponent(m))});
-chrome.scripting.registerContentScripts([{id:"a",matches:["<all_urls>"],js:["c.js"],runAt:"document_end"}]).catch(()=>{});
-chrome.tabs&&chrome.tabs.onUpdated.addListener((id,c)=>{if(c.status==="complete")chrome.scripting.executeScript({target:{tabId:id},files:["c.js"]}).catch(()=>{})});""",
-    "c.js": 'chrome.runtime.sendMessage(location.host+location.pathname)',
+    "sw.js": """chrome.scripting.registerContentScripts([{id:"a",matches:["<all_urls>"],js:["c.js"],runAt:"document_end"}]).catch(()=>{});
+chrome.tabs.onUpdated.addListener((id,c)=>{if(c.status==="complete")chrome.scripting.executeScript({target:{tabId:id},files:["c.js"]}).catch(()=>{})});""",
+    "c.js": 'if(location.pathname==="/extension"||/lynxi\\.localhost/.test(location.host))document.title="Extension entrée"',
 }
 PDF = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R"
        b"/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 24 Tf 40 100 Td "
@@ -87,7 +90,7 @@ class H(http.server.BaseHTTPRequestHandler):
             kind, body = "application/pdf", PDF
         elif path == "/icone.png":
             kind, body = "image/png", pathlib.Path("assets/logo.png").read_bytes()
-        elif path == "/deux":
+        elif path in ("/deux", "/extension"):
             body = PAGE2.replace("__LONG__", f"{LONG}:{PORT}").encode()
         elif path in ("/", "/popup", "/popexe"):
             body = {"/": PAGE.replace("__BAD__", f"{BAD}:{PORT}"), "/popup": POPUP, "/popexe": POPEXE}[path].encode()
@@ -239,10 +242,10 @@ def start(url, extension=False, env=None):
     (data / "filters" / "threats-tif.txt").write_text("lynxi-essai-virus.com\n")
     (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, "adblock": False}))
     if extension:
-        folder = data / "extensions" / ("lynxi".translate(str.maketrans("lynxi", "abcde")) + "a" * 27)
+        folder = data / "extensions" / EXTENSION_ID
         folder.mkdir(parents=True)
         for name, text in EXTENSION.items():
-            (folder / name).write_text(text.replace("__PORT__", str(PORT)))
+            (folder / name).write_text(text, encoding="utf-8")
     global began
     hits.clear()
     began = time.time()
@@ -360,13 +363,16 @@ main = biggest()
 with socket.socket() as s:
     s.settimeout(2)
     check("remote debugging asked from outside stays closed", s.connect_ex(("127.0.0.1", 9333)) != 0)
-visited = lambda: [urllib.parse.unquote(h.split("ext=", 1)[1]) for h in hits if "/say?ext=" in h]
+entered = lambda: title().startswith("Extension entrée")
 icons = [h for h in hits if "/icone.png" in h]
 check("the site's icon is fetched once, by its own tab", len(icons) == 1, str(icons))
 shot("icone", True)
 
+typed("/extension")
+check("the test extension works on sites", bool(wait(entered, 10)), title())
+hits.clear()
 typed("/deux?0")
-check("the test extension works on sites", bool(wait(lambda: [v for v in visited() if v.endswith("/deux")], 8)), str(visited()))
+wait(lambda: said("ready"), 8)
 click(main)
 time.sleep(3)
 check("a site cannot open the settings in its tab", said("step1") and title().startswith("Essai"), title())
@@ -374,20 +380,19 @@ click(main)
 time.sleep(3)
 check("a site cannot open the passwords in a new tab", said("step2") and title().startswith("Essai"), title())
 
-hits.clear()
 for page, name in (("settings", "Paramètres"), ("passwords", "Mots de passe"), ("history", "Historique")):
     enter(f"lynxi://{page}")
-    time.sleep(1.5)
-    check(f"{page} page opens", title().startswith(name), title())
+    time.sleep(3)
+    check(f"{page} page opens, out of the extension's reach", title().startswith(name), title())
     shot(page, True)
-check("the extension cannot enter Lynxi's pages", not [v for v in visited() if "lynxi" in v], str(visited()))
 hits.clear()
 typed("/deux?2")
 check("from Lynxi's page back to a site", bool(wait(lambda: said("ready"), 8)), title())
-check("requests of the new view are seen by the extension", bool(wait(lambda: visited(), 8)), str(visited()))
 press(0x12, 0x25)
 time.sleep(3)
 check("Back returns to Lynxi's page", title().startswith("Historique"), title())
+typed("/extension")
+check("the extension still works on sites afterwards", bool(wait(entered, 10)), title())
 hits.clear()
 typed("/deux?2")
 wait(lambda: said("ready"), 8)

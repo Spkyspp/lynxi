@@ -27,6 +27,9 @@ The biggest security update so far. We went through the serious flaws found in o
 - **Lynxi warns you when the web engine (WebView2) is too old** and has flaws already used by hackers, and when an update is waiting for a restart.
 - **The list of stolen or cancelled security certificates is up to date again**: Lynxi was turning off the engine's component updates, which carry it.
 
+### Fixes
+- An extension the engine refuses is no longer loaded again and again in the background.
+
 ## [0.20.3]
 
 A full review of Lynxi's code. This version also includes everything from 0.20.2 below.

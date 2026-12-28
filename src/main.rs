@@ -1088,6 +1088,9 @@ struct App {
     crash_report: Option<String>,
     /// Avis « ce site est en plein écran » affiché par-dessus la page : (numéro, vue).
     fs_note: Option<(u64, WebView)>,
+    /// Extensions déjà rechargées depuis le disque (voir UserEvent::ExtList).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    ext_retried: std::collections::HashSet<String>,
     /// Barre du panneau latéral, sites ouverts dans le panneau, site affiché.
     strip: Option<WebView>,
     panel_views: std::collections::HashMap<u32, WebView>,
@@ -1852,6 +1855,7 @@ fn main() -> wry::Result<()> {
         video_pending: None,
         crash_report,
         fs_note: None,
+        ext_retried: Default::default(),
         strip: None,
         panel_views: std::collections::HashMap::new(),
         panel_open: None,
@@ -5981,10 +5985,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 win::list_extensions(&self.toolbar, self.proxy.clone());
             }
             UserEvent::ExtList(list) => {
-                // Extensions présentes sur le disque mais pas dans le profil (profil effacé) : on les recharge.
+                // Extensions présentes sur le disque mais pas dans le profil (profil effacé) : on les recharge. Une seule
+                // fois : une extension que le moteur refuse serait sinon redemandée sans fin.
                 #[cfg(windows)]
                 for e in extensions::installed(&extensions_dir(), &self.lang) {
-                    if !list.iter().any(|(id, _, _)| *id == e.id) {
+                    if !list.iter().any(|(id, _, _)| *id == e.id) && self.ext_retried.insert(e.id.clone()) {
                         win::add_extension(&self.toolbar, &extensions_dir().join(&e.id), self.proxy.clone());
                     }
                 }

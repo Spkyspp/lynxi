@@ -1237,6 +1237,10 @@ pub fn watch_engine_update(view: &wry::WebView, proxy: EventLoopProxy<UserEvent>
 fn send_icon(wv: &ICoreWebView2, tab: u32, proxy: &EventLoopProxy<UserEvent>) {
     use base64::Engine;
     let Ok(wv15) = wv.cast::<ICoreWebView2_15>() else { return };
+    // Pas de logo : le moteur donnerait un globe noir, illisible sur un thème sombre. Lynxi a le sien.
+    if pwstr(|u| unsafe { wv15.FaviconUri(u) }).is_empty() || crate::pages::own_address(&pwstr(|u| unsafe { wv.Source(u) })) {
+        return;
+    }
     let p = proxy.clone();
     unsafe {
         let _ = wv15.GetFavicon(
