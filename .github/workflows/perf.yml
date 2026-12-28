@@ -5,6 +5,9 @@ name: Perf
 on:
   workflow_dispatch:
     inputs:
+      only:
+        description: "Mesures à faire (début du nom : « onglets », « youtube »…), ou rien pour toutes"
+        default: ""
       cases:
         description: "Cas à comparer (voir tools/ci/perf.py), ou rien pour tous"
         default: ""
@@ -39,7 +42,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: general, url: "general" }
+          - { name: general, url: "general", cases: "edge,lynxi,nu,sans-eco" }
+          - { name: onglets-1, url: "onglets", cases: "edge,lynxi,nu,sans-bloqueur" }
+          - { name: onglets-2, url: "onglets", cases: "lynxi,sans-eco,veille-1min,sans-retour" }
+          - { name: onglets-3, url: "onglets", cases: "lynxi,retour-1,sans-avance,js-leger" }
+          - { name: onglets-4, url: "onglets", cases: "lynxi,gpu-128,raster-1,sans-options" }
           - { name: local, url: "local" }
           - { name: youtube-video, url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ" }
           - { name: youtube-list, url: "https://www.youtube.com/@YouTube/videos" }
@@ -54,8 +61,9 @@ jobs:
       - name: Measure
         shell: pwsh
         env:
-          CASES: ${{ inputs.cases }}
+          CASES: ${{ inputs.cases || matrix.cases }}
           ROUNDS: ${{ inputs.rounds }}
+        if: startsWith(matrix.name, inputs.only)
         run: python tools/ci/perf.py exe\lynxi.exe result.json "${{ matrix.url }}" "$env:CASES" "$env:ROUNDS"
       - uses: actions/upload-artifact@v4
         if: always()

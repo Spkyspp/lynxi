@@ -1,7 +1,7 @@
 """Mesure ce que coûte une page lourde (YouTube, TikTok, fil d'essai) dans le vrai Lynxi, sous Windows (GitHub Actions),
 face à Edge et à Lynxi privé d'une de ses parties : temps d'affichage, processeur, mémoire, fluidité.
 
-    python tools/ci/perf.py lynxi.exe résultat.json <local | general | adresse> [cas,cas…] [tours]
+    python tools/ci/perf.py lynxi.exe résultat.json <local | general | onglets | adresse> [cas,cas…] [tours]
 
 lynxi.exe doit être compilé avec CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true : la version publiée ignore LYNXI_DEBUG_PORT.
 Ne pas lancer sur ton PC : le profil Lynxi est effacé (refusé hors de GitHub Actions)."""
@@ -31,6 +31,14 @@ CASES = {
     "sans-bandeaux": ({"cookie_banners": False}, ""),
     "sans-eco": ({"eco": False}, ""),
     "sans-doh": ({"doh": "off"}, ""),
+    "veille-1min": ({"sleep_minutes": 1}, ""),
+    # Options du moteur à l'essai.
+    "sans-retour": ({}, "", "-BackForwardCache"),
+    "retour-1": ({}, "", "+BackForwardCacheSize:cache_size/1/foreground_cache_size/1"),
+    "sans-avance": ({}, "", "-Prerender2 -SpeculationRulesPrefetchFuture -LoadingPredictorPrefetch"),
+    "js-leger": ({}, "", "--js-flags=--optimize-for-size"),
+    "gpu-128": ({}, "", "--force-gpu-mem-available-mb=128"),
+    "raster-1": ({}, "", "--num-raster-threads=1"),
 }
 
 # Fil d'essai, toujours le même : 30 vagues de cartes ajoutées comme sur YouTube, avec images, boutons et requêtes.
@@ -41,9 +49,9 @@ for(let k=0;k<14;k++)deep+=`<div class="yt-${k} c${n%700}-${k} style-scope" id="
 h+=`<div class=card><a href="/w?v=${n}"><img src="/img?${n}"></a><button class=menu>Menu ${n}</button><button>Regarder ${n}</button>${deep}</div>`}
 f.insertAdjacentHTML("beforeend",h);for(let i=0;i<8;i++)fetch("/api?"+n+"-"+i,{method:"POST",body:"x"})};
 add();let w=0;const t=setInterval(()=>{add();if(++w==30)clearInterval(t)},300)</script>"""
-# Sites ouverts pendant l'essai général.
-TABS = ["https://fr.wikipedia.org/wiki/Lynx", "https://github.com/rust-lang/rust", "https://www.lemonde.fr/", "https://www.bbc.com/news",
-        "https://stackoverflow.com/questions", "https://developer.mozilla.org/fr/docs/Web", "https://www.youtube.com/@YouTube/videos", "https://www.allocine.fr/"]
+# Sites ouverts pendant l'essai des onglets.
+TABS = ["https://www.roblox.com/games/920587237/Adopt-Me", "https://github.com/spkyspp/lynxi", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"]
+VISITS = ["https://fr.wikipedia.org/wiki/Lynx", "https://www.lemonde.fr/", "https://www.bbc.com/news", "https://stackoverflow.com/questions"]
 hits = {}  # adresse demandée au serveur : heure de la première demande
 PIXEL = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 
@@ -125,7 +133,7 @@ def stop():
 
 
 def usage(edge):
-    """{numéro: (rôle, secondes de processeur, Mo privés)} de tout le navigateur."""
+    """{numéro: (rôle, secondes de processeur, Mo)} de tout le navigateur."""
     out = {}
     for p in psutil.process_iter(["name", "cmdline"]):
         try:
@@ -136,7 +144,8 @@ def usage(edge):
             if kind == "utility" and "--utility-sub-type=" in cmd:
                 kind = cmd.split("--utility-sub-type=")[1].split()[0].split(".")[0]
             t = p.cpu_times()
-            out[p.pid] = ("lynxi" if name == "lynxi.exe" else kind, t.user + t.system, p.memory_info().private / 1048576)
+            # « uss » : la mémoire que montre le Gestionnaire des tâches de Windows.
+            out[p.pid] = ("lynxi" if name == "lynxi.exe" else kind, t.user + t.system, p.memory_full_info().uss / 1048576)
         except psutil.Error:
             pass
     return out
@@ -176,7 +185,7 @@ def start(case, keep=False):
         (DATA / "profil").mkdir(parents=True, exist_ok=True)
         (DATA / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, "auto_update": False} | conf[0]))
         begin = time.time()
-        subprocess.Popen([EXE, blank], env=os.environ | {"LYNXI_DEBUG_PORT": str(DEBUG), "LYNXI_OFF": conf[1]}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen([EXE, blank], env=os.environ | {"LYNXI_DEBUG_PORT": str(DEBUG), "LYNXI_OFF": conf[1], "LYNXI_DEBUG_ARGS": conf[2] if len(conf) > 2 else ""}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     end = time.time() + 40
     while time.time() < end:
         try:
@@ -218,41 +227,59 @@ def measure(case, shot=None):
             "js": {k: round(metrics[k], 2) for k in ("ScriptDuration", "LayoutDuration", "RecalcStyleDuration", "TaskDuration")}, "heap": round(metrics["JSHeapUsedSize"] / 1048576)}
 
 
+def opens(edge, url):
+    """Un lien ouvert depuis un autre programme : le navigateur déjà lancé l'ouvre dans un onglet."""
+    subprocess.Popen([EDGE, f"--user-data-dir={EDGE_DATA}", url] if edge else [EXE, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def mem(u):
+    return by_role((r, m) for r, _, m in u.values())
+
+
 def general(case):
-    """Démarrage (profil neuf, puis profil déjà utilisé), repos, ouverture d'un onglet, huit onglets de vrais sites."""
+    """Démarrage (profil neuf, puis profil déjà utilisé), repos, ouverture d'un onglet vide."""
     edge = CASES[case] is None
-    # Un lien ouvert depuis un autre programme : le navigateur déjà lancé l'ouvre dans un onglet.
-    opens = lambda url: subprocess.Popen([EDGE, f"--user-data-dir={EDGE_DATA}", url] if edge else [EXE, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     page = start(case)
     first = page.started
     page.ws.close()
     time.sleep(3)
     page = start(case, keep=True)
-    try:
-        time.sleep(12)
-        a = usage(edge)
-        time.sleep(10)
-        b = usage(edge)
-        opened = []
-        for i in range(4):
-            begin = time.time()
-            opens(f"http://localhost:{PORT}/tab?{i}")
-            while f"/tab?{i}" not in hits and time.time() < begin + 10:
-                time.sleep(0.005)
-            opened.append(hits.get(f"/tab?{i}", begin + 10) - begin)
-            time.sleep(1.5)
-        c = usage(edge)
-        for url in TABS:
-            opens(url)
-            time.sleep(5)
-        time.sleep(10)
-        d = usage(edge)
-        tabs = sorted(t["url"][:60] for t in targets() if t["type"] == "page")
-    finally:
-        page.ws.close()
-    mem = lambda u: by_role((r, m) for r, _, m in u.values())
-    return {"first": first, "again": page.started, "idle_mem": mem(b), "idle_cpu": spent(a, b), "idle_processes": len(b), "tab": statistics.median(opened),
-            "blank_tabs_mem": mem(c), "tabs_mem": mem(d), "tabs_processes": len(d), "tabs_cpu": spent(c, d), "tabs": tabs}
+    page.ws.close()
+    time.sleep(10)
+    a = usage(edge)
+    time.sleep(10)
+    b, opened = usage(edge), []
+    for i in range(4):
+        begin = time.time()
+        opens(edge, f"http://localhost:{PORT}/tab?{i}")
+        while f"/tab?{i}" not in hits and time.time() < begin + 10:
+            time.sleep(0.005)
+        opened.append(hits.get(f"/tab?{i}", begin + 10) - begin)
+        time.sleep(1.5)
+    return {"first": first, "again": page.started, "idle": mem(b), "cpu": spent(a, b), "processes": len(b), "tab": statistics.median(opened),
+            "each": sorted(((r, round(m)) for r, _, m in b.values()), key=lambda x: -x[1])}
+
+
+def tabs(case):
+    """Mémoire de trois onglets (Roblox, GitHub, YouTube devant), deux minutes plus tard, puis après d'autres pages dans le même onglet."""
+    edge = CASES[case] is None
+    start(case).ws.close()
+    for url in TABS:
+        opens(edge, url)
+        time.sleep(8)
+    time.sleep(12)
+    a = usage(edge)
+    time.sleep(110)
+    b = usage(edge)
+    front = next(t for t in targets() if t["type"] == "page" and "youtube.com" in t["url"])
+    page = Page(front["webSocketDebuggerUrl"])
+    for url in VISITS:
+        page.send("Page.navigate", url=url)
+        page.pump(seconds=8)
+    page.ws.close()
+    c = usage(edge)
+    return {"now": mem(a), "later": mem(b), "visits": mem(c), "processes": len(a), "cpu": spent(a, b),
+            "each": sorted(((r, round(m)) for r, _, m in a.values()), key=lambda x: -x[1]), "open": sorted((t["type"], t["url"][:60]) for t in targets())}
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -274,7 +301,7 @@ for turn in range(rounds):
     # L'ordre change à chaque tour : le premier ne profite pas toujours du même réseau ou d'une machine reposée.
     for case in cases[turn % len(cases):] + cases[:turn % len(cases)]:
         try:
-            r = general(case) if URL == "general" else measure(case, shot=turn == 0 and case in ("edge", "lynxi"))
+            r = general(case) if URL == "general" else tabs(case) if URL == "onglets" else measure(case, shot=turn == 0 and case in ("edge", "lynxi"))
             results[case].append(r)
             print(turn, case, json.dumps(r, ensure_ascii=False), flush=True)
         except Exception as e:
@@ -293,9 +320,14 @@ COLUMNS = {
 if URL == "general":
     COLUMNS = {
         "1er démarrage s": lambda r: r["first"], "démarrage s": lambda r: r["again"], "nouvel onglet s": lambda r: r["tab"],
-        "repos Mo": lambda r: sum(r["idle_mem"].values()), "dont lynxi.exe Mo": lambda r: r["idle_mem"].get("lynxi", 0), "processus": lambda r: r["idle_processes"],
-        "proc. au repos (10 s)": lambda r: sum(r["idle_cpu"].values()), "8 sites Mo": lambda r: sum(r["tabs_mem"].values()),
-        "8 sites processus": lambda r: r["tabs_processes"], "8 sites proc. s": lambda r: sum(r["tabs_cpu"].values()),
+        "repos Mo": lambda r: sum(r["idle"].values()), "dont lynxi.exe Mo": lambda r: r["idle"].get("lynxi", 0), "processus": lambda r: r["processes"],
+        "proc. au repos (10 s)": lambda r: sum(r["cpu"].values()),
+    }
+elif URL == "onglets":
+    COLUMNS = {
+        "3 onglets Mo": lambda r: sum(r["now"].values()), "dont pages Mo": lambda r: r["now"].get("renderer", 0), "dont graphismes Mo": lambda r: r["now"].get("gpu-process", 0),
+        "dont moteur Mo": lambda r: r["now"].get("main", 0), "dont lynxi.exe Mo": lambda r: r["now"].get("lynxi", 0), "processus": lambda r: r["processes"],
+        "2 min après Mo": lambda r: sum(r["later"].values()), "après 4 autres pages Mo": lambda r: sum(r["visits"].values()), "proc. en 2 min s": lambda r: sum(r["cpu"].values()),
     }
 lines = [f"### {URL} (médiane de {rounds})", "| cas | " + " | ".join(COLUMNS) + " |", "|---" * (len(COLUMNS) + 1) + "|"]
 for case, rs in results.items():
