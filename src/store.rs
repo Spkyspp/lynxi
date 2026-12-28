@@ -17,6 +17,8 @@ pub struct Settings {
     pub engine: String,
     /// Mise en veille des onglets inactifs après ce nombre de minutes (0 = jamais).
     pub sleep_minutes: u32,
+    /// Ajustements des valeurs par défaut déjà faits sur ces réglages (voir `adjust`).
+    pub adjusted: u32,
     /// Mode économie de mémoire (moins de processus, services de fond coupés).
     pub eco: bool,
     /// Rouvrir les onglets de la dernière fois au démarrage.
@@ -215,7 +217,8 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             engine: "google".into(),
-            sleep_minutes: 10,
+            sleep_minutes: 5,
+            adjusted: 0,
             eco: true,
             restore_session: true,
             suggest: true,
@@ -308,6 +311,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Réglages enregistrés par une ancienne version : la mise en veille passe de 10 minutes (l'ancienne valeur par
+    /// défaut) à 5, une seule fois. Un autre choix, ou 10 minutes choisies ensuite, reste.
+    fn adjust(&mut self) {
+        if self.adjusted < 1 && self.sleep_minutes == 10 {
+            self.sleep_minutes = 5;
+        }
+        self.adjusted = 1;
+    }
+
     /// Choix de confidentialité de l'installateur (None : pas demandé, la valeur par défaut reste).
     #[cfg(any(windows, test))]
     fn apply_setup(&mut self, suggest: Option<bool>, secure_dns: Option<bool>) {
@@ -659,6 +671,7 @@ impl Store {
         }
         let next_download = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         let mut settings: Settings = load(&dir.join("settings.json"));
+        settings.adjust();
         // Aucun réglage enregistré (premier lancement, nouveau profil) : choix faits dans l'installateur.
         #[cfg(windows)]
         if !dir.join("settings.json").exists() {
@@ -1246,6 +1259,20 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn veille_plus_tot() {
+        let read = |j: &str| {
+            let mut s: Settings = serde_json::from_str(j).unwrap();
+            s.adjust();
+            s.sleep_minutes
+        };
+        assert_eq!(read("{}"), 5);
+        assert_eq!(read(r#"{"sleep_minutes":10}"#), 5);
+        assert_eq!(read(r#"{"sleep_minutes":0}"#), 0);
+        assert_eq!(read(r#"{"sleep_minutes":30}"#), 30);
+        assert_eq!(read(r#"{"sleep_minutes":10,"adjusted":1}"#), 10);
+    }
 
     #[test]
     fn choix_de_l_installateur() {

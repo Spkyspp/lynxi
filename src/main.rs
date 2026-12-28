@@ -1184,6 +1184,9 @@ fn engine_args(st: &store::Settings) -> String {
     if st.eco {
         // Moins de processus de rendu : les onglets d'un même site partagent le leur.
         args.push_str(" --process-per-site --renderer-process-limit=4");
+        // JavaScript garde au plus 4 Mo d'objets tout neufs par page avant de faire le ménage. Mesuré (tools/ci/perf.py) :
+        // 50 à 80 Mo de moins sur YouTube et TikTok, sans processeur en plus.
+        args.push_str(" --js-flags=--max-semi-space-size=4");
     }
     if st.webrtc_protect {
         // WebRTC n'utilise que l'interface publique : l'adresse IP locale n'est pas révélée.
@@ -5382,19 +5385,24 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             }
         }
         // Économie de batterie : sur batterie, mise en veille au bout de 2 minutes.
-        let (minutes, saver) = {
+        let (minutes, saver, notifying) = {
             let st = self.store.lock().unwrap();
-            (st.settings.sleep_minutes, st.settings.battery_saver)
+            let notifying: Vec<String> =
+                st.settings.site_perms.iter().filter(|p| p.allow && p.kind == "notifications").map(|p| p.origin.clone()).collect();
+            (st.settings.sleep_minutes, st.settings.battery_saver, notifying)
         };
-        let minutes = if saver && on_battery() { if minutes == 0 { 2 } else { minutes.min(2) } } else { minutes };
+        let battery = saver && on_battery();
+        let minutes = if battery { if minutes == 0 { 2 } else { minutes.min(2) } } else { minutes };
         if minutes == 0 {
             return;
         }
-        let limit = Duration::from_secs(minutes as u64 * 60);
         for t in &mut self.tabs {
             if t.suspended || t.pip || t.id == self.active {
                 continue;
             }
+            // Site autorisé à envoyer des notifications (messagerie…) : endormi, il n'en enverrait plus. Il a 10 minutes.
+            let notifies = !battery && passwords::origin_of(&t.url).is_some_and(|o| notifying.contains(&o));
+            let limit = Duration::from_secs(if notifies { minutes.max(10) } else { minutes } as u64 * 60);
             if t.hidden_since.map(|h| h.elapsed() >= limit).unwrap_or(false) {
                 #[cfg(windows)]
                 {
@@ -7712,9 +7720,12 @@ mod tests {
         // Le moteur ne garde que la dernière liste : le son du partage d'écran en dépend.
         assert_eq!(a.matches("--disable-features=").count(), 1);
         assert!(a.contains("AudioServiceOutOfProcess"));
+        assert_eq!(a.matches("--js-flags=").count(), 1);
         s.doh = "off".into();
         s.block_third_party_cookies = false;
         assert!(!engine_args(&s).contains("--enable-features"));
+        s.eco = false;
+        assert!(!engine_args(&s).contains("--js-flags"));
     }
 
     #[test]

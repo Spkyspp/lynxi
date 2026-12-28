@@ -33,6 +33,7 @@ CASES = {
     "sans-doh": ({"doh": "off"}, ""),
     "veille-1min": ({"sleep_minutes": 1}, ""),
     # Options du moteur à l'essai (« ! » : retire une option que Lynxi met).
+    "avant": ({"sleep_minutes": 10, "adjusted": 1}, "", "!--js-flags"),  # Lynxi 0.21.1
     "js-leger": ({}, "", "--js-flags=--optimize-for-size"),
     "js-2": ({}, "", "--js-flags=--max-semi-space-size=2"),
     "js-4": ({}, "", "--js-flags=--max-semi-space-size=4"),
@@ -42,7 +43,9 @@ CASES = {
     "o-son": ({}, "", "!AudioServiceOutOfProcess"),
     "o-cookies": ({}, "", "!--test-third-party-cookie-phaseout !ThirdPartyStoragePartitioning"),
     "o-fonctions": ({}, "", "!SpareRendererForSitePerProcess !OptimizationHints !MediaRouter !InterestFeedContentSuggestions"),
-    "o-ip": ({}, "", "!--force-webrtc-ip-handling-policy !DnsOverHttps"),
+    "o-divers": ({}, "", "!--no-pings !Translate !msEdgeTranslate !--process-per-site !--renderer-process-limit"),
+    "o-moitie": ({}, "", "!--autoplay-policy !AudioServiceOutOfProcess !--test-third-party-cookie-phaseout !ThirdPartyStoragePartitioning"),
+    "o-ip": ({}, "", "!--force-webrtc-ip-handling-policy !DnsOverHttps:Fallback/true/Templates/https%3A%2F%2Fdns.quad9.net%2Fdns-query"),
 }
 
 # Fil d'essai, toujours le même : 30 vagues de cartes ajoutées comme sur YouTube, avec images, boutons et requêtes.
@@ -137,7 +140,7 @@ def stop():
 
 
 def usage(edge):
-    """{numéro: (rôle, secondes de processeur, Mo)} de tout le navigateur."""
+    """{numéro: (rôle, secondes de processeur, Mo, Mo réservés)} de tout le navigateur. Réservés : même ce que Windows a sorti de la mémoire vive."""
     out = {}
     for p in psutil.process_iter(["name", "cmdline"]):
         try:
@@ -149,7 +152,8 @@ def usage(edge):
                 kind = cmd.split("--utility-sub-type=")[1].split()[0].split(".")[0]
             t = p.cpu_times()
             # « uss » : la mémoire que montre le Gestionnaire des tâches de Windows.
-            out[p.pid] = ("lynxi" if name == "lynxi.exe" else kind, t.user + t.system, p.memory_full_info().uss / 1048576)
+            m = p.memory_full_info()
+            out[p.pid] = ("lynxi" if name == "lynxi.exe" else kind, t.user + t.system, m.uss / 1048576, m.private / 1048576)
         except psutil.Error:
             pass
     return out
@@ -163,7 +167,7 @@ def by_role(rows):
 
 
 def spent(a, b):
-    return by_role((role, t - (a[pid][1] if pid in a else 0)) for pid, (role, t, _) in b.items())
+    return by_role((role, t - (a[pid][1] if pid in a else 0)) for pid, (role, t, *_) in b.items())
 
 
 def targets():
@@ -227,7 +231,7 @@ def measure(case, shot=None):
     finally:
         page.ws.close()
     return {"info": info, "end": end, "requests": page.requests, "MB": round(page.bytes / 1048576, 2), "scroll": scroll,
-            "cpu_load": spent(a, b), "cpu_scroll": spent(c, d), "mem": by_role((r, m) for r, _, m in d.values()),
+            "cpu_load": spent(a, b), "cpu_scroll": spent(c, d), "mem": mem(d), "commit": commit(d),
             "js": {k: round(metrics[k], 2) for k in ("ScriptDuration", "LayoutDuration", "RecalcStyleDuration", "TaskDuration")}, "heap": round(metrics["JSHeapUsedSize"] / 1048576)}
 
 
@@ -237,7 +241,11 @@ def opens(edge, url):
 
 
 def mem(u):
-    return by_role((r, m) for r, _, m in u.values())
+    return by_role((p[0], p[2]) for p in u.values())
+
+
+def commit(u):
+    return round(sum(p[3] for p in u.values()))
 
 
 def general(case):
@@ -261,7 +269,7 @@ def general(case):
         opened.append(hits.get(f"/tab?{i}", begin + 10) - begin)
         time.sleep(1.5)
     return {"first": first, "again": page.started, "idle": mem(b), "cpu": spent(a, b), "processes": len(b), "tab": statistics.median(opened),
-            "each": sorted(((r, round(m)) for r, _, m in b.values()), key=lambda x: -x[1])}
+            "each": sorted(((p[0], round(p[2])) for p in b.values()), key=lambda x: -x[1])}
 
 
 def tabs(case):
@@ -282,8 +290,8 @@ def tabs(case):
         page.pump(seconds=8)
     page.ws.close()
     c = usage(edge)
-    return {"now": mem(a), "later": mem(b), "visits": mem(c), "processes": len(a), "cpu": spent(a, b),
-            "each": sorted(((r, round(m)) for r, _, m in a.values()), key=lambda x: -x[1]), "open": sorted((t["type"], t["url"][:60]) for t in targets())}
+    return {"now": mem(a), "later": mem(b), "visits": mem(c), "commit": commit(a), "commit_later": commit(b), "processes": len(a), "cpu": spent(a, b),
+            "each": sorted(((p[0], round(p[2])) for p in a.values()), key=lambda x: -x[1]), "open": sorted((t["type"], t["url"][:60]) for t in targets())}
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -331,7 +339,7 @@ elif URL == "onglets":
     COLUMNS = {
         "3 onglets Mo": lambda r: sum(r["now"].values()), "dont pages Mo": lambda r: r["now"].get("renderer", 0), "dont graphismes Mo": lambda r: r["now"].get("gpu-process", 0),
         "dont moteur Mo": lambda r: r["now"].get("main", 0), "dont lynxi.exe Mo": lambda r: r["now"].get("lynxi", 0), "processus": lambda r: r["processes"],
-        "2 min après Mo": lambda r: sum(r["later"].values()), "après 4 autres pages Mo": lambda r: sum(r["visits"].values()), "proc. en 2 min s": lambda r: sum(r["cpu"].values()),
+        "réservés Mo": lambda r: r["commit"], "2 min après Mo": lambda r: sum(r["later"].values()), "réservés 2 min après Mo": lambda r: r["commit_later"], "après 4 autres pages Mo": lambda r: sum(r["visits"].values()), "proc. en 2 min s": lambda r: sum(r["cpu"].values()),
     }
 lines = [f"### {URL} (médiane de {rounds})", "| cas | " + " | ".join(COLUMNS) + " |", "|---" * (len(COLUMNS) + 1) + "|"]
 for case, rs in results.items():
