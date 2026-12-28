@@ -44,8 +44,6 @@ jobs:
         include:
           - { name: general, url: "general", cases: "edge,avant,lynxi" }
           - { name: onglets, url: "onglets", cases: "edge,avant,lynxi,veille-1min" }
-          - { name: onglets-options-1, url: "onglets", cases: "lynxi,sans-options,o-ip" }
-          - { name: onglets-options-2, url: "onglets", cases: "lynxi,o-divers,o-moitie" }
           - { name: youtube-video, url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ", cases: "edge,avant,lynxi" }
           - { name: youtube-list, url: "https://www.youtube.com/@YouTube/videos", cases: "edge,avant,lynxi" }
           - { name: tiktok, url: "https://www.tiktok.com/@tiktok", cases: "edge,avant,lynxi" }

@@ -32,20 +32,12 @@ CASES = {
     "sans-eco": ({"eco": False}, ""),
     "sans-doh": ({"doh": "off"}, ""),
     "veille-1min": ({"sleep_minutes": 1}, ""),
-    # Options du moteur à l'essai (« ! » : retire une option que Lynxi met).
+    # Options du moteur à l'essai (« ! » : retire une option que Lynxi met). « js-leger » : 150 Mo de moins, mais 45 % de processeur en plus en défilant.
     "avant": ({"sleep_minutes": 10, "adjusted": 1}, "", "!--js-flags"),  # Lynxi 0.21.1
     "js-leger": ({}, "", "--js-flags=--optimize-for-size"),
     "js-2": ({}, "", "--js-flags=--max-semi-space-size=2"),
     "js-4": ({}, "", "--js-flags=--max-semi-space-size=4"),
     "js-8": ({}, "", "--js-flags=--max-semi-space-size=8"),
-    "o-reseau": ({}, "", "!--disable-background-networking !--metrics-recording-only !--disable-breakpad !--disable-domain-reliability !--disable-sync"),
-    "o-video": ({}, "", "!--autoplay-policy"),
-    "o-son": ({}, "", "!AudioServiceOutOfProcess"),
-    "o-cookies": ({}, "", "!--test-third-party-cookie-phaseout !ThirdPartyStoragePartitioning"),
-    "o-fonctions": ({}, "", "!SpareRendererForSitePerProcess !OptimizationHints !MediaRouter !InterestFeedContentSuggestions"),
-    "o-divers": ({}, "", "!--no-pings !Translate !msEdgeTranslate !--process-per-site !--renderer-process-limit"),
-    "o-moitie": ({}, "", "!--autoplay-policy !AudioServiceOutOfProcess !--test-third-party-cookie-phaseout !ThirdPartyStoragePartitioning"),
-    "o-ip": ({}, "", "!--force-webrtc-ip-handling-policy !DnsOverHttps:Fallback/true/Templates/https%3A%2F%2Fdns.quad9.net%2Fdns-query"),
 }
 
 # Fil d'essai, toujours le même : 30 vagues de cartes ajoutées comme sur YouTube, avec images, boutons et requêtes.

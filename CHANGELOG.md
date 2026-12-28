@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.2]
+
+### Lighter
+- **Heavy sites use less memory**: about 65 to 80 MB less on YouTube and TikTok, with no extra work for the processor. In our tests, with Roblox, GitHub and YouTube open, Lynxi uses 567 MB and Edge 761 MB.
+- **Hidden tabs go to sleep after 5 minutes instead of 10**, and wake up as soon as you click them. Sites you allowed to send notifications keep 10 minutes, and tabs playing sound never sleep. If you had chosen another delay in the settings, it doesn't change.
+
 ## [0.21.1]
 
 ### Fixes
