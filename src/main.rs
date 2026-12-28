@@ -1208,7 +1208,21 @@ fn engine_args(st: &store::Settings) -> String {
     if !enable.is_empty() {
         args.push_str(&format!(" --enable-features={}", enable.join(",")));
     }
+    if measuring_without("options") {
+        args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection");
+    }
+    // Mesures (tools/ci/perf.py), jamais dans la version publiée.
+    #[cfg(debug_assertions)]
+    if let Some(port) = std::env::var("LYNXI_DEBUG_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+        args.push_str(&format!(" --remote-debugging-port={port} --remote-allow-origins=*"));
+    }
     args
+}
+
+/// Mesures (tools/ci/perf.py) : LYNXI_OFF coupe une partie de Lynxi (« scripts », « requests », « options », « youtube ») pour
+/// voir ce qu'elle coûte. Compilation de développement seulement : la version publiée l'ignore.
+pub fn measuring_without(part: &str) -> bool {
+    cfg!(debug_assertions) && std::env::var("LYNXI_OFF").is_ok_and(|v| v.split(',').any(|p| p == part))
 }
 
 fn with_engine_options<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBuilder<'a> {
@@ -2497,6 +2511,7 @@ impl App {
         // Fond de la couleur du thème : pas de flash blanc pendant le chargement d'une page.
         let (r, g, b) = theme::background(&self.store.lock().unwrap().settings);
         let pw_enabled = self.store.lock().unwrap().settings.passwords;
+        let js = |script: String| if measuring_without("scripts") { String::new() } else { script };
         let mut builder = with_engine_options(base, &args)
             .with_bounds(bounds)
             .with_url(&target)
@@ -2505,9 +2520,9 @@ impl App {
             .with_focused(!self.quiet_focus)
             .with_incognito(private)
             .with_devtools(true)
-            .with_initialization_script(self.keys_js.clone())
-            .with_initialization_script(pw_js(&self.lang, pw_enabled))
-            .with_initialization_script_for_main_only(self.privacy_js.clone(), false)
+            .with_initialization_script(js(self.keys_js.clone()))
+            .with_initialization_script(js(pw_js(&self.lang, pw_enabled)))
+            .with_initialization_script_for_main_only(js(self.privacy_js.clone()), false)
             .with_navigation_handler({
                 let (st, px) = (self.store.clone(), self.proxy.clone());
                 let tor = tor_port.is_some();
@@ -2714,7 +2729,7 @@ impl App {
 
         // Bouton « Télécharger » au survol des vidéos (jamais dans les onglets « autre pays » : Tor).
         if tor_port.is_none() {
-            builder = builder.with_initialization_script(video_btn_js(&self.lang));
+            builder = builder.with_initialization_script(js(video_btn_js(&self.lang)));
         }
         #[cfg(not(windows))]
         if let Some(p) = tor_port {
@@ -5644,7 +5659,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     let host = adblock::host_of(&url);
                     let yt = (host == "youtube.com" || host.ends_with(".youtube.com"))
                         && self.store.lock().unwrap().adblock_on(&host);
-                    if yt {
+                    if yt && !measuring_without("youtube") {
                         if let Some(Some(v)) = self.tab(id).map(|t| t.view.as_ref()) {
                             let _ = v.evaluate_script(adblock::YOUTUBE_JS);
                         }

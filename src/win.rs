@@ -1409,6 +1409,9 @@ pub fn clear_saved(view: &wry::WebView, passwords: bool, autofill: bool) {
 /// Demande à WebView2 de montrer à Lynxi les requêtes de cette vue (sauf vidéos et polices, pour ne pas ralentir la
 /// lecture).
 unsafe fn watch_requests(wv: &ICoreWebView2) -> windows_core::Result<()> {
+    if crate::measuring_without("requests") {
+        return Ok(());
+    }
     for ctx in [
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,

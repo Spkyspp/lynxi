@@ -1,0 +1,64 @@
+name: Perf
+
+# À la main (onglet Actions) : mesure ce que coûtent les pages lourdes dans Lynxi, face à Edge et à Lynxi privé d'une
+# de ses parties. Les tableaux sont dans le résumé de l'exécution.
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "Cas à comparer (voir tools/ci/perf.py), ou rien pour tous"
+        default: ""
+      rounds:
+        description: "Nombre de tours"
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      # Aussi rapide que la version publiée, avec les options de mesure en plus.
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lynxi-perf
+          path: target/release/lynxi.exe
+          retention-days: 3
+
+  measure:
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: local, url: "local" }
+          - { name: youtube-video, url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ" }
+          - { name: youtube-list, url: "https://www.youtube.com/@YouTube/videos" }
+          - { name: tiktok, url: "https://www.tiktok.com/@tiktok" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lynxi-perf
+          path: exe
+      - run: pip install psutil==7.* websocket-client==1.*
+      - name: Measure
+        shell: pwsh
+        env:
+          CASES: ${{ inputs.cases }}
+          ROUNDS: ${{ inputs.rounds }}
+        run: python tools/ci/perf.py exe\lynxi.exe result.json "${{ matrix.url }}" "$env:CASES" "$env:ROUNDS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-${{ matrix.name }}
+          path: result.json
+          retention-days: 14
