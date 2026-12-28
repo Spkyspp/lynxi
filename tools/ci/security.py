@@ -232,6 +232,11 @@ def pixel(x, y):
     return c & 255, c >> 8 & 255, c >> 16 & 255
 
 
+# Le logo d'essai (orange) est-il dans l'onglet ? Sa place est la même : la fenêtre est agrandie au démarrage.
+def logo():
+    return any(r > 170 and g < 160 and b < 110 for x in range(56, 76, 2) for y in range(16, 32, 2) for r, g, b in [pixel(x, y)])
+
+
 def start(url, extension=False, env=None):
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     time.sleep(1.5)
@@ -367,6 +372,7 @@ entered = lambda: title().startswith("Extension entrée")
 icons = [h for h in hits if "/icone.png" in h]
 check("the site's icon is fetched once, by its own tab", len(icons) == 1, str(icons))
 shot("icone", True)
+check("the site's icon is in its tab", logo())
 
 typed("/extension")
 check("the test extension works on sites", bool(wait(entered, 10)), title())
@@ -385,6 +391,7 @@ for page, name in (("settings", "Paramètres"), ("passwords", "Mots de passe"), 
     time.sleep(3)
     check(f"{page} page opens, out of the extension's reach", title().startswith(name), title())
     shot(page, True)
+    check(f"no site icon on the {page} page", not logo())
 hits.clear()
 typed("/deux?2")
 check("from Lynxi's page back to a site", bool(wait(lambda: said("ready"), 8)), title())
@@ -401,6 +408,7 @@ click(main)
 time.sleep(5)
 titles = [w[1] for w in windows()]
 shot("nom-tres-long", True)
+check("the icon is back after Lynxi's pages", logo())
 check("a long site name keeps its end in a small window", any(t.startswith("…") and t.endswith(".lynxi-essai.com - Lynxi") for t in titles), str(titles))
 for w in windows():
     if w[0] != main[0]:

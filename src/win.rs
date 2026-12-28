@@ -17,6 +17,8 @@ use windows_core::{w, Interface, BOOL, PWSTR};
 use wry::WebViewExtWindows;
 
 thread_local! {
+    /// Image que le moteur donne à la place d'un logo absent (voir send_icon).
+    static GLOBE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Lien trouvé par la page au dernier clic droit : (onglet, adresse).
     static CONTEXT_LINK: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
     /// Téléchargements en cours, pour pouvoir les annuler.
@@ -545,7 +547,7 @@ pub fn setup(
             wv15.add_FaviconChanged(
                 &FaviconChangedEventHandler::create(Box::new(move |sender, _| {
                     if let Some(s) = sender {
-                        send_icon(&s, tab, &p);
+                        send_icon(&s, tab, 3, &p);
                     }
                     Ok(())
                 })),
@@ -560,7 +562,7 @@ pub fn setup(
             &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
                 // Même logo que la page d'avant (autre adresse du même site) : le moteur ne l'annonce pas une deuxième fois.
                 if let Some(s) = sender {
-                    send_icon(&s, tab, &p);
+                    send_icon(&s, tab, 3, &p);
                 }
                 if let Some(args) = args {
                     let mut ok = BOOL::default();
@@ -1118,16 +1120,19 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // Page vide que l'autre page remplit elle-même : c'est ce site-là qui parle.
     let from = crate::adblock::host_of(&pwstr(|u| unsafe { features.opener.webview.Source(u) }));
+    let size = features.size.unwrap_or(wry::dpi::LogicalSize::new(500.0, 650.0));
+    let width = size.width.clamp(360.0, 2000.0);
+    // Ce qui tient dans la barre de titre, à côté des boutons : Windows couperait la fin, qui dit à qui est le site.
+    let room = ((width - 170.0) / 7.5) as usize;
     let site = move |u: &str| {
         let host = if u.starts_with("http") { crate::adblock::host_of(u) } else { from.clone() };
-        if host.is_empty() { "Lynxi".to_string() } else { format!("{} - Lynxi", crate::shown_host(&host)) }
+        if host.is_empty() { "Lynxi".to_string() } else { format!("{} - Lynxi", crate::host_end(&host, room.min(48))) }
     };
     unsafe {
-        let size = features.size.unwrap_or(wry::dpi::LogicalSize::new(500.0, 650.0));
         let front = GetForegroundWindow();
         let scale = windows::Win32::UI::HiDpi::GetDpiForWindow(front).max(96) as f64 / 96.0;
         let style = WS_OVERLAPPEDWINDOW;
-        let mut r = RECT { left: 0, top: 0, right: (size.width.clamp(300.0, 2000.0) * scale) as i32, bottom: (size.height.clamp(200.0, 1400.0) * scale) as i32 };
+        let mut r = RECT { left: 0, top: 0, right: (width * scale) as i32, bottom: (size.height.clamp(200.0, 1400.0) * scale) as i32 };
         let _ = AdjustWindowRectEx(&mut r, style, false, WINDOW_EX_STYLE(0));
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         // Au milieu de la fenêtre de Lynxi (la page ne choisit pas l'endroit : elle pourrait la cacher).
@@ -1233,12 +1238,20 @@ pub fn watch_engine_update(view: &wry::WebView, proxy: EventLoopProxy<UserEvent>
     }
 }
 
+/// Redemande le logo d'un onglet (voir send_icon).
+pub fn icon_again(view: &wry::WebView, tab: u32, tries: u8, proxy: &EventLoopProxy<UserEvent>) {
+    send_icon(&view.webview(), tab, tries, proxy);
+}
+
 /// Logo du site, demandé au moteur : il l'a déjà chargé avec les cookies et les protections de cet onglet.
-fn send_icon(wv: &ICoreWebView2, tab: u32, proxy: &EventLoopProxy<UserEvent>) {
+///
+/// Sans logo, ou tant qu'il charge, le moteur donne un globe noir, illisible sur un thème sombre : il est reconnu grâce
+/// aux pages qui n'ont pas de logo, jamais affiché, et le vrai est redemandé un peu plus tard (`tries` fois au plus).
+fn send_icon(wv: &ICoreWebView2, tab: u32, tries: u8, proxy: &EventLoopProxy<UserEvent>) {
     use base64::Engine;
     let Ok(wv15) = wv.cast::<ICoreWebView2_15>() else { return };
-    // Pas de logo : le moteur donnerait un globe noir, illisible sur un thème sombre. Lynxi a le sien.
-    if pwstr(|u| unsafe { wv15.FaviconUri(u) }).is_empty() || crate::pages::own_address(&pwstr(|u| unsafe { wv.Source(u) })) {
+    let none = pwstr(|u| unsafe { wv15.FaviconUri(u) }).is_empty();
+    if none && GLOBE.with(|g| !g.borrow().is_empty()) {
         return;
     }
     let p = proxy.clone();
@@ -1255,7 +1268,16 @@ fn send_icon(wv: &ICoreWebView2, tab: u32, proxy: &EventLoopProxy<UserEvent>) {
                     }
                     png.extend_from_slice(&buf[..n as usize]);
                 }
-                if png.starts_with(b"\x89PNG") {
+                if none {
+                    GLOBE.with(|g| *g.borrow_mut() = png);
+                } else if GLOBE.with(|g| *g.borrow() == png) {
+                    if tries > 0 {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(1200));
+                            let _ = p.send_event(UserEvent::IconAgain(tab, tries - 1));
+                        });
+                    }
+                } else if png.starts_with(b"\x89PNG") {
                     let data = base64::engine::general_purpose::STANDARD.encode(&png);
                     let _ = p.send_event(UserEvent::Icon(tab, format!("data:image/png;base64,{data}")));
                 }

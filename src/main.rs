@@ -392,6 +392,8 @@ pub enum UserEvent {
     NewTab(u32, String),         // une page demande à ouvrir un lien dans un nouvel onglet
     Switch(u32, String),         // la page va vers une adresse qui n'a pas le droit d'être dans la même vue
     #[cfg_attr(not(windows), allow(dead_code))]
+    IconAgain(u32, u8),          // le logo de l'onglet n'était pas encore chargé : redemandé (essais restants)
+    #[cfg_attr(not(windows), allow(dead_code))]
     EngineUpdated,               // une nouvelle version du moteur web est installée (au prochain lancement)
     #[cfg_attr(not(windows), allow(dead_code))]
     ExtLink(String),             // lien cliqué dans la petite fenêtre d'une extension
@@ -1234,8 +1236,13 @@ fn own_view(url: &str) -> bool {
 /// Nom d'un site dans un message ou un titre. Un nom très long garde sa fin, qui dit à qui il appartient :
 /// « accounts.google.com.(…).pirate.fr » coupé à droite passerait pour Google.
 pub fn shown_host(host: &str) -> String {
+    host_end(host, 48)
+}
+
+/// Fin d'un nom de site, en `max` caractères.
+pub fn host_end(host: &str, max: usize) -> String {
     let n = host.chars().count();
-    if n <= 48 { host.to_string() } else { format!("…{}", host.chars().skip(n - 47).collect::<String>()) }
+    if n <= max { host.to_string() } else { format!("…{}", host.chars().skip(n + 1 - max).collect::<String>()) }
 }
 
 /// Image donnée par un site que l'interface de Lynxi peut charger elle-même : elle le fait sans bloqueur, donc jamais
@@ -4942,15 +4949,15 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
     fn dispatch(&mut self, ev: UserEvent) -> bool {
         use UserEvent as E;
         let tab = match &ev {
-            E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _)
-            | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..)
+            E::Key(id, _) | E::Load(id, ..) | E::Title(id, _) | E::NewTab(id, _) | E::PageFullscreen(id, _) | E::Icon(id, _) | E::IconAgain(id, _)
+            | E::Blocked(id, _) | E::Password(id, _) | E::Audio(id, _) | E::Upgrade(id, ..) | E::NavDone(id, ..) | E::Switch(id, _)
             | E::Permission(id, ..) | E::Thumb(id, _) | E::Pdf(id, _) | E::Video(id, _) | E::Clean(id, _) | E::Danger(id, _) | E::PopupClosed(id, _) | E::TabEngineGone(id) | E::OpenLink(id, ..)
             | E::Cosmetic(id, _) | E::Picked(id, _) | E::Media(id, _) => Some(*id),
             _ => None,
         };
         if let Some(id) = tab {
             // Onglet déchargé : sa page qui se ferme (voir win::retire) ne change plus son adresse ni son titre.
-            let closing = matches!(ev, E::Load(..) | E::Title(..) | E::Icon(..) | E::NavDone(..) | E::Audio(..) | E::Media(..) | E::Blocked(..));
+            let closing = matches!(ev, E::Load(..) | E::Title(..) | E::Icon(..) | E::IconAgain(..) | E::NavDone(..) | E::Audio(..) | E::Media(..) | E::Blocked(..));
             if closing && self.all_tabs().any(|t| t.id == id && t.view.is_none()) {
                 return false;
             }
@@ -5686,6 +5693,13 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     adblock::expect_navigation(id);
                     self.go(id, &url);
                 }
+            }
+            UserEvent::IconAgain(id, tries) => {
+                #[cfg(windows)]
+                if let Some(v) = self.view_of(id) { win::icon_again(v, id, tries, &self.proxy); }
+                #[cfg(not(windows))]
+                let _ = (id, tries);
+                return false;
             }
             UserEvent::EngineUpdated => {
                 let text = self.tr("Le moteur web a reçu une mise à jour de sécurité : ferme puis rouvre Lynxi pour en profiter.", &[]);
@@ -7589,6 +7603,7 @@ mod tests {
     fn noms_de_sites_tres_longs() {
         assert_eq!(shown_host("accounts.google.com"), "accounts.google.com");
         let s = shown_host(&format!("accounts.google.com.{}.pirate.fr", "a".repeat(60)));
+        assert_eq!(host_end("accounts.google.com.pirate.fr", 14), "…com.pirate.fr");
         assert!(s.starts_with('…') && s.ends_with(".pirate.fr") && !s.contains("google") && s.chars().count() == 48);
     }
 
