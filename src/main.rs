@@ -1204,15 +1204,22 @@ fn engine_args(st: &store::Settings) -> String {
     if st.autoplay != "allow" {
         args.push_str(" --autoplay-policy=document-user-activation-required");
     }
-    // Mesures (tools/ci/perf.py) : LYNXI_DEBUG_ARGS="-Fonction +Fonction --option". Jamais dans la version publiée.
+    // Mesures (tools/ci/perf.py) : LYNXI_DEBUG_ARGS="-Fonction +Fonction --option", et « ! » devant pour retirer ce que
+    // Lynxi met lui-même. Jamais dans la version publiée.
     #[cfg(debug_assertions)]
     let extra = std::env::var("LYNXI_DEBUG_ARGS").unwrap_or_default();
     #[cfg(debug_assertions)]
     for a in extra.split_whitespace() {
-        match (a.starts_with("--"), a.strip_prefix('-'), a.strip_prefix('+')) {
-            (false, Some(f), _) => disable.push(f),
-            (_, _, Some(f)) => enable.push(f.into()),
-            _ => args.push_str(&format!(" {a}")),
+        if let Some(gone) = a.strip_prefix('!') {
+            args = args.split_whitespace().filter(|x| !x.starts_with(gone)).collect::<Vec<_>>().join(" ");
+            disable.retain(|f| *f != gone);
+            enable.retain(|f| f != gone);
+        } else if a.starts_with("--") {
+            args.push_str(&format!(" {a}"));
+        } else if let Some(f) = a.strip_prefix('-') {
+            disable.push(f);
+        } else if let Some(f) = a.strip_prefix('+') {
+            enable.push(f.into());
         }
     }
     args.push_str(&format!(" --disable-features={}", disable.join(",")));

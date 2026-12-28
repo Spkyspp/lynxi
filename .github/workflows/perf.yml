@@ -42,15 +42,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: general, url: "general", cases: "edge,lynxi,nu,sans-eco" }
-          - { name: onglets-1, url: "onglets", cases: "edge,lynxi,nu,sans-bloqueur" }
-          - { name: onglets-2, url: "onglets", cases: "lynxi,sans-eco,veille-1min,sans-retour" }
-          - { name: onglets-3, url: "onglets", cases: "lynxi,retour-1,sans-avance,js-leger" }
-          - { name: onglets-4, url: "onglets", cases: "lynxi,gpu-128,raster-1,sans-options" }
-          - { name: local, url: "local" }
-          - { name: youtube-video, url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ" }
-          - { name: youtube-list, url: "https://www.youtube.com/@YouTube/videos" }
-          - { name: tiktok, url: "https://www.tiktok.com/@tiktok" }
+          - { name: general, url: "general", cases: "edge,lynxi,nu" }
+          - { name: onglets, url: "onglets", cases: "edge,lynxi,nu" }
+          - { name: onglets-js, url: "onglets", cases: "lynxi,js-2,js-4,js-8" }
+          - { name: onglets-options-1, url: "onglets", cases: "lynxi,sans-options,o-reseau,o-video" }
+          - { name: onglets-options-2, url: "onglets", cases: "lynxi,o-son,o-cookies,o-fonctions" }
+          - { name: local, url: "local", cases: "edge,lynxi,nu" }
+          - { name: youtube-video, url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ", cases: "lynxi,js-2,js-4,js-8,js-leger" }
+          - { name: youtube-list, url: "https://www.youtube.com/@YouTube/videos", cases: "lynxi,js-2,js-4,js-8,js-leger" }
+          - { name: tiktok, url: "https://www.tiktok.com/@tiktok", cases: "lynxi,js-2,js-4,js-8" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

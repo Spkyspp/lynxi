@@ -32,13 +32,17 @@ CASES = {
     "sans-eco": ({"eco": False}, ""),
     "sans-doh": ({"doh": "off"}, ""),
     "veille-1min": ({"sleep_minutes": 1}, ""),
-    # Options du moteur à l'essai.
-    "sans-retour": ({}, "", "-BackForwardCache"),
-    "retour-1": ({}, "", "+BackForwardCacheSize:cache_size/1/foreground_cache_size/1"),
-    "sans-avance": ({}, "", "-Prerender2 -SpeculationRulesPrefetchFuture -LoadingPredictorPrefetch"),
+    # Options du moteur à l'essai (« ! » : retire une option que Lynxi met).
     "js-leger": ({}, "", "--js-flags=--optimize-for-size"),
-    "gpu-128": ({}, "", "--force-gpu-mem-available-mb=128"),
-    "raster-1": ({}, "", "--num-raster-threads=1"),
+    "js-2": ({}, "", "--js-flags=--max-semi-space-size=2"),
+    "js-4": ({}, "", "--js-flags=--max-semi-space-size=4"),
+    "js-8": ({}, "", "--js-flags=--max-semi-space-size=8"),
+    "o-reseau": ({}, "", "!--disable-background-networking !--metrics-recording-only !--disable-breakpad !--disable-domain-reliability !--disable-sync"),
+    "o-video": ({}, "", "!--autoplay-policy"),
+    "o-son": ({}, "", "!AudioServiceOutOfProcess"),
+    "o-cookies": ({}, "", "!--test-third-party-cookie-phaseout !ThirdPartyStoragePartitioning"),
+    "o-fonctions": ({}, "", "!SpareRendererForSitePerProcess !OptimizationHints !MediaRouter !InterestFeedContentSuggestions"),
+    "o-ip": ({}, "", "!--force-webrtc-ip-handling-policy !DnsOverHttps"),
 }
 
 # Fil d'essai, toujours le même : 30 vagues de cartes ajoutées comme sur YouTube, avec images, boutons et requêtes.
