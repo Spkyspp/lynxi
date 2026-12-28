@@ -306,7 +306,7 @@ pub fn referer_for(page: &str, target: &str) -> String {
 }
 
 /// Adresse d'une redirection (relative ou absolue).
-fn join(base: &str, loc: &str) -> Option<String> {
+pub fn join(base: &str, loc: &str) -> Option<String> {
     if loc.starts_with("https://") || loc.starts_with("http://") {
         return Some(loc.to_string());
     }

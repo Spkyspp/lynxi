@@ -480,8 +480,6 @@ pub struct Store {
     pub sync_status: String,
     /// Liste de lecture.
     pub reading: Vec<ReadingItem>,
-    /// Clé qui autorise le lecteur PDF à télécharger un document (change à chaque lancement).
-    pub pdf_key: String,
     /// État de Tor (onglets « autre pays »).
     pub tor_status: serde_json::Value,
     /// Onglets à envoyer à l'autre PC à la prochaine synchronisation : (adresse, titre).
@@ -695,11 +693,6 @@ impl Store {
             open_tabs: Vec::new(),
             inbox: Vec::new(),
             remote_tabs: Vec::new(),
-            pdf_key: {
-                let mut b = [0u8; 16];
-                let _ = getrandom::getrandom(&mut b);
-                b.iter().map(|x| format!("{x:02x}")).collect()
-            },
             settings,
             bookmarks: load(&dir.join("bookmarks.json")),
             history: load(&dir.join("history.json")),

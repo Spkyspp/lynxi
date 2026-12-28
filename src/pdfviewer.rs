@@ -1,8 +1,8 @@
 // Lecteur PDF de Lynxi : PDF.js (Mozilla, Apache-2.0) intégré à l'exécutable.
 // Permet de lire, surligner, écrire, dessiner, ajouter des images et enregistrer le PDF annoté.
 //
-// Le viewer est servi par les pages internes (/pdfjs/…) et lit le document via /pdf-file,
-// que Lynxi télécharge lui-même (les sites ne permettent pas de le lire directement).
+// Le viewer est servi à sa propre adresse (http://lynxipdf.localhost/pdfjs/…), à part des pages internes, et lit le
+// document via /pdf-file, que Lynxi télécharge lui-même (les sites ne permettent pas de le lire directement).
 
 use crate::pages::percent_decode;
 use std::collections::HashMap;
@@ -89,16 +89,31 @@ fn param(url: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Adresse du lecteur pour un PDF.
-pub fn viewer_url(pdf: &str, key: &str) -> String {
-    let file = format!("/pdf-file?k={key}&u={}", encode(pdf));
-    format!("{}?file={}", crate::pages::internal_url("pdfjs/web/viewer.html"), encode(&file))
+/// Clé d'un document, connue de Lynxi seul : le lecteur ne peut lire que le PDF pour lequel il a été ouvert.
+pub fn key(pdf: &str) -> String {
+    use sha2::{Digest, Sha256};
+    static SECRET: OnceLock<String> = OnceLock::new();
+    let secret = SECRET.get_or_init(crate::random_token);
+    Sha256::digest(format!("{secret}\n{pdf}")).iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
-/// Adresse du PDF affiché par le lecteur.
+/// Adresse du lecteur pour un PDF.
+pub fn viewer_url(pdf: &str) -> String {
+    let file = format!("/pdf-file?k={}&u={}", key(pdf), encode(pdf));
+    format!("{}?file={}", crate::pages::pdf_url("pdfjs/web/viewer.html"), encode(&file))
+}
+
+/// Adresse du PDF affiché par le lecteur. None si ce lecteur n'a pas été ouvert par Lynxi : un site ne peut pas
+/// s'en servir pour mettre une autre adresse que la sienne dans la barre.
 pub fn original(viewer: &str) -> Option<String> {
-    let file = param(viewer, "file")?;
-    param(&file, "u")
+    let (k, pdf) = request_params(&param(viewer, "file")?);
+    (k == key(&pdf)).then_some(pdf)
+}
+
+/// PDF d'un lecteur resté dans la session d'une autre fois (sa clé n'est plus valable) : le même, avec la clé du moment.
+pub fn renewed(viewer: &str) -> Option<String> {
+    let (_, pdf) = request_params(&param(viewer, "file")?);
+    (!pdf.is_empty()).then(|| viewer_url(&pdf))
 }
 
 /// Paramètres de /pdf-file : (clé, adresse du PDF).
@@ -142,6 +157,8 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     }
     let cfg = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(120)))
+        // Redirections suivies une par une, plus bas.
+        .max_redirects(0)
         .user_agent(crate::user_agent());
     #[cfg(windows)]
     let cfg = cfg.tls_config(
@@ -150,8 +167,22 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build(),
     );
-    let mut resp = cfg.build().new_agent().get(url).call().map_err(|e| e.to_string())?;
-    resp.body_mut().with_config().limit(500 << 20).read_to_vec().map_err(|e| e.to_string())
+    let agent = cfg.build().new_agent();
+    let mut cur = url.to_string();
+    for _ in 0..10 {
+        let mut resp = agent.get(&cur).call().map_err(|e| e.to_string())?;
+        if !resp.status().is_redirection() {
+            return resp.body_mut().with_config().limit(500 << 20).read_to_vec().map_err(|e| e.to_string());
+        }
+        let next = resp.headers().get("location").and_then(|v| v.to_str().ok()).and_then(|l| crate::accel::join(&cur, l)).ok_or("redirection invalide")?;
+        // Une redirection ne contourne aucune protection : ni site dangereux, ni appareil de la maison, ni retour en http.
+        let home = crate::threats::reaches_home(&crate::adblock::host_of(&cur), &crate::adblock::host_of(&next));
+        if home || crate::threats::blocked_url(&next) || (cur.starts_with("https://") && !next.starts_with("https://")) {
+            return Err("redirection vers une adresse non sécurisée".into());
+        }
+        cur = next;
+    }
+    Err("trop de redirections".into())
 }
 
 #[cfg(test)]
@@ -164,10 +195,15 @@ mod tests {
         assert!(file("build/pdf.mjs").map(|b| b.len() > 100_000).unwrap_or(false));
         assert_eq!(mime("build/pdf.worker.mjs"), "text/javascript; charset=utf-8");
         let pdf = "https://exemple.fr/docs/Mon%20fichier.pdf?x=1&y=2";
-        let v = viewer_url(pdf, "abc");
+        let v = viewer_url(pdf);
         assert_eq!(original(&v).as_deref(), Some(pdf));
         let file = param(&v, "file").unwrap();
-        assert_eq!(request_params(&file), ("abc".to_string(), pdf.to_string()));
+        assert_eq!(request_params(&file), (key(pdf), pdf.to_string()));
+        // Lecteur ouvert par un site, avec l'adresse d'un autre : jamais affichée.
+        let forged = v.replace(&key(pdf), &key("https://pirate.fr/x.pdf"));
+        assert_eq!(original(&forged), None);
+        assert_eq!(crate::pages::display_url(&forged), forged);
+        assert_eq!(renewed(&forged).as_deref(), Some(v.as_str()));
         assert!(looks_like_pdf("https://a.fr/b.PDF?x"));
         assert!(!looks_like_pdf("https://a.fr/pdf"));
         assert_eq!(file_name(pdf), "Mon fichier.pdf");

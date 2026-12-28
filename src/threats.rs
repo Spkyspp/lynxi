@@ -188,9 +188,17 @@ pub fn allow(url: &str) {
 /// Un site d'Internet n'a rien à faire sur les appareils de la maison (box, imprimante, caméra).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn reaches_home(page_host: &str, host: &str) -> bool {
-    use std::net::Ipv4Addr;
-    let home = |h: &str| h.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_link_local());
-    let local = |h: &str| home(h) || !h.contains('.') || h.starts_with("127.") || [".localhost", ".local", ".lan", ".home", ".internal", ".test", ".arpa"].iter().any(|s| h.ends_with(s));
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let v4 = |ip: Ipv4Addr| ip.is_private() || ip.is_link_local() || ip.octets()[0] == 0;
+    // Les mêmes appareils en IPv6, ou une adresse IPv4 écrite en IPv6 (« [::ffff:192.168.1.1] »).
+    let v6 = |ip: Ipv6Addr| match ip.to_ipv4_mapped() {
+        Some(ip) => v4(ip) || ip.is_loopback(),
+        None => ip.is_unspecified() || ip.segments()[0] & 0xfe00 == 0xfc00 || ip.segments()[0] & 0xffc0 == 0xfe80,
+    };
+    let inner = |h: &str| h.trim_start_matches('[').trim_end_matches(']').parse::<Ipv6Addr>().ok();
+    let named = |h: &str| [".local", ".lan", ".home", ".home.arpa"].iter().any(|s| h.ends_with(s));
+    let home = |h: &str| h.parse::<Ipv4Addr>().is_ok_and(v4) || inner(h).is_some_and(v6) || named(h);
+    let local = |h: &str| home(h) || inner(h).is_some_and(|ip| ip.is_loopback()) || (!h.contains('.') && !h.contains(':')) || h.starts_with("127.") || [".localhost", ".internal", ".test", ".arpa"].iter().any(|s| h.ends_with(s));
     home(host) && !local(page_host)
 }
 
@@ -355,6 +363,12 @@ mod tests {
     fn reseau_de_la_maison() {
         assert!(reaches_home("site.example", "192.168.1.1") && reaches_home("site.example", "10.0.0.1"));
         assert!(!reaches_home("192.168.1.1", "192.168.1.1") && !reaches_home("nas.local", "192.168.1.5"));
+        // Autres écritures des mêmes appareils (« 0.0.0.0 day », IPv6, nom donné par la box).
+        for h in ["0.0.0.0", "[::]", "[fe80::1]", "[fd00::1]", "[::ffff:192.168.1.1]", "[::ffff:7f00:1]", "nas.local", "box.lan", "livebox.home"] {
+            assert!(reaches_home("site.example", h), "{h}");
+            assert!(reaches_home("[2001:db8::1]", h) && !reaches_home("192.168.1.2", h) && !reaches_home("localhost", h) && !reaches_home("[fd00::2]", h), "{h}");
+        }
+        assert!(!reaches_home("site.example", "[2606:4700::1111]") && !reaches_home("site.example", "localhost") && !reaches_home("site.example", "[::1]"));
         assert!(!reaches_home("site.example", "8.8.8.8") && !reaches_home("site.example", "cdn.example") && !reaches_home("site.example", "127.0.0.1"));
     }
 

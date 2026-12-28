@@ -322,8 +322,18 @@ url.addEventListener("focus", () => {
 });
 // Délai pour laisser le temps de cliquer sur une suggestion.
 url.addEventListener("blur", () => {
-  closeTimer = setTimeout(() => { send("suggestclose"); if (!editing) url.value = S.url || ""; }, 250);
+  closeTimer = setTimeout(() => { send("suggestclose"); if (!editing) { url.value = S.url || ""; showHost(); } }, 250);
 });
+// Nom de site plus long que la barre : elle montre sa fin, qui dit à qui il appartient. Sinon
+// « https://accounts.google.com.(…).pirate.fr » n'afficherait que « accounts.google.com ».
+const ruler = document.createElement("canvas").getContext("2d");
+function showHost() {
+  if (document.activeElement === url) return;
+  const host = /^https?:\/\/[^/?#]*/.exec(url.value);
+  ruler.font = getComputedStyle(url).font;
+  url.scrollLeft = host ? Math.max(0, ruler.measureText(host[0]).width - url.clientWidth + 4) : 0;
+}
+addEventListener("resize", showHost);
 function focusUrl() { url.focus(); url.select(); }
 function previewSuggest(t) { url.value = t; editing = true; }
 function doneEditing() { editing = false; url.value = S.url || ""; url.blur(); }
@@ -656,7 +666,7 @@ function render(s) {
   $("wmax").innerHTML = s.maximized ? ICON_RESTORE : ICON_MAX;
   $("wmax").title = s.maximized ? T("Restaurer") : T("Agrandir");
   if ((!drag || !drag.moved) && !s.vertical) renderTabs(s);
-  if (!editing) { url.value = s.url; if (document.activeElement === url) url.select(); }
+  if (!editing) { url.value = s.url; showHost(); if (document.activeElement === url) url.select(); }
   $("reload").innerHTML = s.loading ? ICON_STOP : ICON_RELOAD;
   $("reload").title = s.loading ? "Arrêter le chargement" : "Actualiser (F5)";
   $("star").classList.toggle("on", s.star);

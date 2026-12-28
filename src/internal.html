@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<script>{{I18N}}</script>
+<script nonce="{{NONCE}}">{{I18N}}</script>
 <title>Nouvel onglet</title>
 <style>
   :root { --bg: var(--c1); --card: var(--c4); --line: var(--c5); }
@@ -203,7 +203,7 @@
 </head>
 <body>
 <div id="app"></div>
-<script>
+<script nonce="{{NONCE}}">
 const PAGE = "{{PAGE}}", TOKEN = "{{TOKEN}}";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
@@ -260,6 +260,16 @@ function confirmButton(btn, label, fn) {
   };
 }
 
+// Icône d'un site introuvable : sa première lettre à la place, ou rien. (Pas de « onerror=… » dans le HTML : la page
+// n'exécute que ses propres scripts, voir page_policy.)
+addEventListener("error", (e) => {
+  const i = e.target;
+  if (!(i instanceof HTMLImageElement)) return;
+  const box = i.parentNode;
+  if (i.dataset.letter && box) { box.textContent = i.dataset.letter; box.style.background = `hsl(${+i.dataset.hue} 85% 68%)`; }
+  else i.style.visibility = "hidden";
+}, true);
+
 // ---------- Nouvel onglet ----------
 async function newtab() {
   document.title = "Nouvel onglet";
@@ -277,7 +287,7 @@ async function newtab() {
       <form id="f"><input id="q" autofocus autocomplete="off" placeholder="${esc(T("Rechercher avec {0}", d.engine.name))}"></form>
       <div class="tiles">${d.bookmarks.map(b => `
         <a class="tile" href="${safeHref(b.url)}" title="${esc(b.title + "\n" + b.url)}">
-          ${b.icon ? `<div class="ic" style="background:var(--c4)"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" onerror="this.parentNode.textContent='${esc(host(b.url).charAt(0).toUpperCase())}';this.parentNode.style.background='hsl(${hue(host(b.url))} 85% 68%)'"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
+          ${b.icon ? `<div class="ic" style="background:var(--c4)"><img src="${esc(b.icon)}" style="width:28px;height:28px;object-fit:contain" data-letter="${esc(host(b.url).charAt(0).toUpperCase())}" data-hue="${hue(host(b.url))}"></div>` : `<div class="ic" style="background:hsl(${hue(host(b.url))} 85% 68%)">${esc(host(b.url).charAt(0).toUpperCase())}</div>`}
           <div class="nm">${esc(!b.title.trim() || /^https?:\/\//i.test(b.title.trim()) ? host(b.url) : b.title)}</div>
         </a>`).join("")}</div>
       ${d.blocked ? `<a class="shieldline" href="${location.origin}/privacy">🛡 <span>${T("{0} pubs et traqueurs bloqués", `<b>${(d.blocked).toLocaleString(LANG)}</b>`)}</span></a>` : ""}
@@ -1075,6 +1085,7 @@ async function extensions() {
           <div class="opt ext">
             ${e.icon ? `<img src="${esc(e.icon)}" alt="">` : `<span class="eic">${esc(e.name.charAt(0))}</span>`}
             <div><b>${esc(e.name)}</b> <span class="hint">${esc(e.version)}</span><p>${esc(e.description)}</p>
+              ${e.everywhere ? `<p class="hint">⚠ ${esc(T("Peut lire et modifier toutes les pages web."))}</p>` : ""}
               <p class="acts">${e.popup ? `<button data-open="${e.id}">${esc(T("Ouvrir"))}</button>` : ""}${e.options ? `<button data-options="${e.id}">${esc(T("Options"))}</button>` : ""}<button class="danger" data-remove="${e.id}">${esc(T("Supprimer"))}</button></p></div>
             <label class="switch"><input type="checkbox" data-ext="${e.id}" ${enabled || !loaded ? "checked" : ""}><span></span></label>
           </div>`).join("") : `<p class="hint">${esc(T("Aucune extension pour l'instant."))}</p>`}
@@ -1112,7 +1123,7 @@ async function tasks() {
         <section class="card">
           <h3>Onglets</h3>
           ${d.tabs.map(t => `<div class="opt task">
-            ${t.icon ? `<img src="${esc(t.icon)}" alt="" onerror="this.style.visibility='hidden'">` : `<span class="eic"></span>`}
+            ${t.icon ? `<img src="${esc(t.icon)}" alt="">` : `<span class="eic"></span>`}
             <div><b>${t.audible ? "🔊 " : ""}${esc(t.title)}</b><p>${esc(T(STATE[t.state]))}${t.pid ? " · PID " + t.pid : ""}</p></div>
             <span class="mem">${t.state === "discarded" ? "0 " + esc(T("Mo")) : mb(t.mem)}</span>
             ${t.state === "open" || t.state === "asleep" ? `<button data-discard="${t.tab}" title="${esc(T("Libère toute la mémoire de l'onglet. Il se recharge quand tu cliques dessus."))}">${esc(T("Décharger"))}</button>` : `<span style="width:92px"></span>`}
@@ -1280,7 +1291,7 @@ async function reading() {
   const list = await api("reading");
   const unread = list.filter(r => !r.read), read = list.filter(r => r.read);
   const row = (r) => `<div class="row rd ${r.read ? "done" : ""}" data-u="${esc(r.url)}">
-      ${r.icon ? `<img class="fav" src="${esc(r.icon)}" alt="" onerror="this.style.visibility='hidden'">` : `<span class="fav"></span>`}
+      ${r.icon ? `<img class="fav" src="${esc(r.icon)}" alt="">` : `<span class="fav"></span>`}
       <div class="main"><span class="t" dir="auto">${esc(r.title || host(r.url))}</span><span class="u">${esc(host(r.url))} · ${esc(ago(r.time))}</span></div>
       <button class="sm" data-read="${r.read ? 0 : 1}" title="${esc(T(r.read ? "Marquer comme non lu" : "Marquer comme lu"))}">${r.read ? "↺" : "✓"}</button>
       <button class="sm" data-del title="${esc(T("Retirer"))}">✕</button></div>`;

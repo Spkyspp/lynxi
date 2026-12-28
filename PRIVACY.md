@@ -57,7 +57,8 @@ You can delete this data in Lynxi at any time. The uninstaller also offers to de
 
 - **Microsoft Edge WebView2** displays the pages. It is part of Windows or installed from Microsoft, and may
   send diagnostic data to Microsoft depending on your Windows settings (Settings → Privacy & security →
-  Diagnostics & feedback). See the [Microsoft Privacy Statement](https://www.microsoft.com/en-us/privacy/privacystatement).
+  Diagnostics & feedback). It also downloads its security components from Microsoft, such as the list of revoked
+  certificates. See the [Microsoft Privacy Statement](https://www.microsoft.com/en-us/privacy/privacystatement).
 - **Sites and extensions** follow their own privacy policies.
 - **GitHub** hosts the project and its downloads. It shows the maintainer only totals, such as downloads and page views.
 

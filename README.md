@@ -152,7 +152,7 @@ Click a category to expand it.
 - **Site permissions**: camera, microphone, location, notifications… asked in an info bar and remembered per site
 - **Privacy report**: ads and trackers blocked, most blocked domains, pages upgraded to HTTPS, cookie banners rejected
 - **Virus and scam protection**: dangerous sites, scripts and downloads blocked ([HaGeZi's Threat Intelligence Feeds](https://github.com/hagezi/dns-blocklists) and uBlock Origin's badware list, compared locally), disguised programs deleted, trap commands removed from the clipboard, risky Windows links blocked, optional Microsoft SmartScreen
-- No telemetry: Edge background services, SmartScreen (unless you turn it on), sync, crash reports and component updates are turned off
+- No telemetry: Edge background services, SmartScreen (unless you turn it on), sync and crash reports are turned off (the engine still downloads its own security components from Microsoft, such as the list of revoked certificates)
 
 </details>
 

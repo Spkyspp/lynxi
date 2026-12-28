@@ -1,10 +1,11 @@
 """Essaie les protections de Lynxi sur un vrai Windows (GitHub Actions) : site dangereux, script dangereux, commande
-piégée dans le presse-papiers, programme déguisé, petite fenêtre, lien vers un outil de Windows, notifications.
+piégée dans le presse-papiers, programme déguisé, petite fenêtre, lien vers un outil de Windows, notifications, pages
+de Lynxi face à un site et à une extension, plein écran, lecteur PDF.
 
     python tools/ci/security.py target/debug/lynxi.exe captures
 
 Ne pas lancer sur ton PC : le profil Lynxi est effacé et le fichier hosts modifié (refusé hors de GitHub Actions)."""
-import base64, ctypes, http.server, json, os, pathlib, shutil, subprocess, sys, threading, time, urllib.request
+import base64, ctypes, http.server, json, os, pathlib, shutil, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 from ctypes import wintypes
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -17,6 +18,7 @@ u, k = ctypes.windll.user32, ctypes.windll.kernel32
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 DOWNLOADS = pathlib.Path(os.environ["USERPROFILE"]) / "Downloads"
 BAD = "piege.lynxi-essai-virus.com"  # inscrit dans la liste des sites dangereux, renvoyé vers ce PC par « hosts »
+LONG = "accounts.google.com." + "a" * 50 + ".lynxi-essai.com"  # site qui se fait passer pour un autre
 hits, failed, began = [], 0, time.time()
 pe = bytearray(70_000)
 pe[:2], pe[60], pe[128:132] = b"MZ", 128, b"PE\0\0"
@@ -38,6 +40,27 @@ const steps=[
  ()=>{location.href=BAD+"/link"},
  ()=>{open("/onglet")},
 ];let n=+location.search.slice(1);addEventListener("click",()=>{const f=steps[n++];p.textContent=n;say("step"+n,1);if(f)f()});setTimeout(()=>say("ready",1),1500)</script>"""
+# Deuxième essai : les pages de Lynxi, le plein écran, le nom des petites fenêtres.
+PAGE2 = """<!DOCTYPE html><title>Essai</title><link rel=icon href="/icone.png"><style>*{margin:0}body{height:100vh;background:#cde}</style>
+<script>const say=(w,v)=>fetch("/say?"+w+"="+encodeURIComponent(v));
+const steps=[
+ ()=>{location.href="http://lynxi.localhost/settings"},
+ ()=>{open("http://lynxi.localhost/passwords")},
+ ()=>{open("http://__LONG__/popup","d","width=420,height=320")},
+ ()=>document.documentElement.requestFullscreen().then(()=>say("fullscreen","yes"),e=>say("fullscreen",e)),
+];let n=+location.search.slice(1);addEventListener("click",()=>{const f=steps[n++];say("step"+n,1);if(f)f()});setTimeout(()=>say("ready",1),800)</script>"""
+# Extension autorisée sur tous les sites : elle raconte chaque page où elle arrive à entrer.
+EXTENSION = {
+    "manifest.json": json.dumps({"manifest_version": 3, "name": "Essai", "version": "1.0", "permissions": ["scripting", "tabs"],
+        "host_permissions": ["<all_urls>"], "background": {"service_worker": "sw.js"}}),
+    "sw.js": """chrome.runtime.onMessage.addListener(m=>{fetch("http://127.0.0.1:__PORT__/say?ext="+encodeURIComponent(m))});
+chrome.scripting.registerContentScripts([{id:"a",matches:["<all_urls>"],js:["c.js"],runAt:"document_end"}]).catch(()=>{});
+chrome.tabs&&chrome.tabs.onUpdated.addListener((id,c)=>{if(c.status==="complete")chrome.scripting.executeScript({target:{tabId:id},files:["c.js"]}).catch(()=>{})});""",
+    "c.js": 'chrome.runtime.sendMessage(location.host+location.pathname)',
+}
+PDF = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R"
+       b"/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 24 Tf 40 100 Td "
+       b"(Bonjour Lynxi) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n")
 POPUP = """<!DOCTYPE html><title>Connexion</title><h1>Connexion</h1><script>
 fetch("/say?popup-opener="+!!window.opener);setTimeout(()=>{opener&&opener.postMessage("connecte","*");setTimeout(()=>window.close(),2500)},1500)</script>"""
 POPEXE = """<!DOCTYPE html><title>x</title><script>fetch("/say?popexe=open");setTimeout(()=>location.href="/virus-setup.exe",500)</script>"""
@@ -60,6 +83,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if path in ("/photo.jpg", "/virus-setup.exe"):
             kind, body = "application/octet-stream", bytes(pe)
             extra = {"Content-Disposition": f'attachment; filename="{path[1:]}"'}
+        elif path == "/doc.pdf":
+            kind, body = "application/pdf", PDF
+        elif path == "/icone.png":
+            kind, body = "image/png", pathlib.Path("assets/logo.png").read_bytes()
+        elif path == "/deux":
+            body = PAGE2.replace("__LONG__", f"{LONG}:{PORT}").encode()
         elif path in ("/", "/popup", "/popexe"):
             body = {"/": PAGE.replace("__BAD__", f"{BAD}:{PORT}"), "/popup": POPUP, "/popexe": POPEXE}[path].encode()
         self.send_response(200)
@@ -149,11 +178,15 @@ def press(*keys):
 
 # Adresse tapée dans la barre (Ctrl+L, coller, Entrée).
 def typed(path, host="127.0.0.1"):
+    enter(f"http://{host}:{PORT}{path}")
+
+
+def enter(address):
     u.SetForegroundWindow(main[0])
     press(0x11, 0x4C)
     time.sleep(0.4)
     # Une autre application copie pendant que Lynxi surveille le presse-papiers : cela doit marcher du premier coup.
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard 'http://{host}:{PORT}{path}'"], capture_output=True, text=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard '{address}'"], capture_output=True, text=True)
     if r.stderr.strip():
         check("another program can copy", False, r.stderr.strip()[:90])
     press(0x11, 0x56)
@@ -185,7 +218,18 @@ def shield(name, n):
     check(f"requests are still filtered, {name}", said("script") == "blocked" and not from_bad(), str(said("script")))
 
 
-def start(url):
+def biggest():
+    return max(windows(), key=lambda w: (w[2][2] - w[2][0]) * (w[2][3] - w[2][1]))
+
+
+def pixel(x, y):
+    dc = u.GetDC(0)
+    c = ctypes.windll.gdi32.GetPixel(dc, x, y)
+    u.ReleaseDC(0, dc)
+    return c & 255, c >> 8 & 255, c >> 16 & 255
+
+
+def start(url, extension=False, env=None):
     subprocess.run("taskkill /F /IM lynxi.exe /T", shell=True, capture_output=True)
     time.sleep(1.5)
     data = pathlib.Path(os.environ["LOCALAPPDATA"]) / "Lynxi"
@@ -194,15 +238,20 @@ def start(url):
     (data / "profil").mkdir()
     (data / "filters" / "threats-tif.txt").write_text("lynxi-essai-virus.com\n")
     (data / "profil" / "settings.json").write_text(json.dumps({"language": "fr", "welcomed": True, "default_prompt": False, "adblock": False}))
+    if extension:
+        folder = data / "extensions" / ("lynxi".translate(str.maketrans("lynxi", "abcde")) + "a" * 27)
+        folder.mkdir(parents=True)
+        for name, text in EXTENSION.items():
+            (folder / name).write_text(text.replace("__PORT__", str(PORT)))
     global began
     hits.clear()
     began = time.time()
     log = open(OUT / "lynxi.log", "a", encoding="utf-8", errors="replace")
-    subprocess.Popen([EXE, url], stdout=log, stderr=log)
+    subprocess.Popen([EXE, url], stdout=log, stderr=log, env={**os.environ, **(env or {})})
 
 
 with open(r"C:\Windows\System32\drivers\etc\hosts", "a") as f:
-    f.write(f"\n127.0.0.1 {BAD}\n")
+    f.write(f"\n127.0.0.1 {BAD}\n127.0.0.1 {LONG}\n")
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 PORT = server.server_address[1]
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -228,7 +277,7 @@ shot("redirection", True)
 start(f"http://127.0.0.1:{PORT}/")
 check("normal page opens", bool(wait(lambda: said("ready"), 40)))
 time.sleep(2)
-main = max(windows(), key=lambda w: (w[2][2] - w[2][0]) * (w[2][3] - w[2][1]))
+main = biggest()
 check("script from a dangerous site is blocked", said("script") == "blocked" and not from_bad(), str(said("script")))
 check("notifications refused without a click", said("notif") in ("denied", "default"), str(said("notif")))
 
@@ -301,6 +350,76 @@ u.SetForegroundWindow(main[0])
 press(0x11, 0x57)
 time.sleep(1.5)
 warned("after a link opened in a new tab", 8)
+
+# ----- Deuxième essai -----
+# Un voleur de cookies lance Lynxi avec un port d'espionnage : il doit rester fermé.
+start(f"http://127.0.0.1:{PORT}/deux?0", True, {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333"})
+check("second page opens", bool(wait(lambda: said("ready"), 40)))
+time.sleep(4)
+main = biggest()
+with socket.socket() as s:
+    s.settimeout(2)
+    check("remote debugging asked from outside stays closed", s.connect_ex(("127.0.0.1", 9333)) != 0)
+visited = lambda: [urllib.parse.unquote(h.split("ext=", 1)[1]) for h in hits if "/say?ext=" in h]
+icons = [h for h in hits if "/icone.png" in h]
+check("the site's icon is fetched once, by its own tab", len(icons) == 1, str(icons))
+shot("icone", True)
+
+typed("/deux?0")
+check("the test extension works on sites", bool(wait(lambda: [v for v in visited() if v.endswith("/deux")], 8)), str(visited()))
+click(main)
+time.sleep(3)
+check("a site cannot open the settings in its tab", said("step1") and title().startswith("Essai"), title())
+click(main)
+time.sleep(3)
+check("a site cannot open the passwords in a new tab", said("step2") and title().startswith("Essai"), title())
+
+hits.clear()
+for page, name in (("settings", "Paramètres"), ("passwords", "Mots de passe"), ("history", "Historique")):
+    enter(f"lynxi://{page}")
+    time.sleep(1.5)
+    check(f"{page} page opens", title().startswith(name), title())
+    shot(page, True)
+check("the extension cannot enter Lynxi's pages", not [v for v in visited() if "lynxi" in v], str(visited()))
+hits.clear()
+typed("/deux?2")
+check("from Lynxi's page back to a site", bool(wait(lambda: said("ready"), 8)), title())
+check("requests of the new view are seen by the extension", bool(wait(lambda: visited(), 8)), str(visited()))
+press(0x12, 0x25)
+time.sleep(3)
+check("Back returns to Lynxi's page", title().startswith("Historique"), title())
+hits.clear()
+typed("/deux?2")
+wait(lambda: said("ready"), 8)
+
+click(main)
+time.sleep(5)
+titles = [w[1] for w in windows()]
+shot("nom-tres-long", True)
+check("a long site name keeps its end in a small window", any(t.startswith("…") and t.endswith(".lynxi-essai.com - Lynxi") for t in titles), str(titles))
+for w in windows():
+    if w[0] != main[0]:
+        u.PostMessageW(w[0], 0x10, 0, 0)
+time.sleep(2)
+
+typed("/deux?3")
+wait(lambda: said("ready"), 8)
+click(main)
+check("page goes full screen", bool(wait(lambda: said("fullscreen"), 8)), str(said("fullscreen")))
+time.sleep(2)
+shot("plein-ecran", True)
+note = (u.GetSystemMetrics(0) // 2 - 300, 50)
+check("Lynxi says which site is in full screen", pixel(*note) == (29, 29, 31), str(pixel(*note)))
+time.sleep(6)
+check("the notice goes away", pixel(*note) != (29, 29, 31), str(pixel(*note)))
+press(0x1B)
+time.sleep(2)
+
+hits.clear()
+typed("/doc.pdf")
+time.sleep(4)
+shot("pdf", True)
+check("PDF opens in Lynxi's viewer", any("/doc.pdf" in h for h in hits) and "pdf" in title().lower(), title())
 
 running = lambda: subprocess.run('tasklist /FI "IMAGENAME eq lynxi.exe"', shell=True, capture_output=True, text=True).stdout
 check("Lynxi is still running", "lynxi.exe" in running().lower())

@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.21.0]
+
+The biggest security update so far. We went through the serious flaws found in other browsers (Chrome, Edge, Firefox, Opera, Brave, Arc, password manager extensions…), checked each one in Lynxi, and fixed everything that applied.
+
+### Your passwords and settings
+- **Lynxi's own pages (passwords, settings, history…) are now completely separate from websites and extensions.** They run in their own engine profile where no extension is installed, so even an extension allowed on every site can't read them. *(Opera, 2024: extensions could reach the browser's private pages.)*
+- **Websites can't open those pages any more**, not even with a link or a new tab.
+- **Nothing written by a website can run as code in Lynxi's pages**: a trapped page title or bookmark name stays plain text.
+- **Passwords are never filled in an invisible, tiny or transparent form**, nor in a secure page that would send them unencrypted. *(2025: this trick worked on most password manager extensions.)*
+- **Password-stealing programs can't plug into Lynxi** through the engine's remote debugging settings any more. *(A common way to steal cookies from Chrome and Edge.)*
+- **The Extensions page tells you which ones can read and change every website.**
+
+### No more fake sites
+- **Full screen: Lynxi now shows which site is in full screen** and how to leave, on top of the page. A site can no longer quietly draw a fake address bar. *(Chrome, Firefox and Safari all had this problem.)*
+- **Very long site names always show their end**, the part that says who really owns the site, in the address bar, small windows and messages.
+- **A permission request disappears when you change tab or page**, so you can't allow the wrong site by mistake.
+- An empty small window filled in by a site now shows that site's name.
+
+### Your home network and privacy
+- **PDFs, icons and album covers can't be used to reach your router** or other devices at home, or a dangerous site. Each PDF now has its own key, and the viewer can't contact any other site.
+- **More home addresses are protected**: IPv6 and names like `nas.local`.
+- **A tab's icon comes from the engine itself**, so a site can no longer link your containers together through it.
+
+### The web engine
+- **Lynxi warns you when the web engine (WebView2) is too old** and has flaws already used by hackers, and when an update is waiting for a restart.
+- **The list of stolen or cancelled security certificates is up to date again**: Lynxi was turning off the engine's component updates, which carry it.
+
 ## [0.20.3]
 
 A full review of Lynxi's code. This version also includes everything from 0.20.2 below.

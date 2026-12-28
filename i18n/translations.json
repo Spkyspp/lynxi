@@ -9600,6 +9600,66 @@
       "ja": "インポートするサイトはありません。",
       "hi": "आयात करने के लिए कोई साइट नहीं।",
       "ar": "لا توجد مواقع لاستيرادها."
+    },
+    "{0} est en plein écran": {
+      "en": "{0} is in full screen",
+      "es": "{0} está en pantalla completa",
+      "de": "{0} ist im Vollbildmodus",
+      "it": "{0} è a schermo intero",
+      "pt": "{0} está em tela cheia",
+      "ru": "{0} открыт на весь экран",
+      "zh": "{0} 正在全屏显示",
+      "ja": "{0} は全画面表示中です",
+      "hi": "{0} पूर्ण स्क्रीन में है",
+      "ar": "{0} في وضع ملء الشاشة"
+    },
+    "Échap pour quitter": {
+      "en": "Press Esc to exit",
+      "es": "Pulsa Esc para salir",
+      "de": "Zum Beenden Esc drücken",
+      "it": "Premi Esc per uscire",
+      "pt": "Pressione Esc para sair",
+      "ru": "Нажмите Esc, чтобы выйти",
+      "zh": "按 Esc 退出",
+      "ja": "Esc キーで終了",
+      "hi": "बाहर निकलने के लिए Esc दबाएँ",
+      "ar": "اضغط على Esc للخروج"
+    },
+    "Le moteur web de Windows (WebView2 {0}) est trop ancien : il a des failles déjà utilisées par des pirates.": {
+      "en": "The Windows web engine (WebView2 {0}) is too old: it has flaws that hackers already use.",
+      "es": "El motor web de Windows (WebView2 {0}) es demasiado antiguo: tiene fallos que los piratas ya aprovechan.",
+      "de": "Die Web-Engine von Windows (WebView2 {0}) ist zu alt: Sie hat Lücken, die Hacker bereits ausnutzen.",
+      "it": "Il motore web di Windows (WebView2 {0}) è troppo vecchio: ha falle già sfruttate dai pirati informatici.",
+      "pt": "O motor web do Windows (WebView2 {0}) é antigo demais: tem falhas que hackers já exploram.",
+      "ru": "Веб-движок Windows (WebView2 {0}) слишком старый: в нём есть уязвимости, которыми уже пользуются хакеры.",
+      "zh": "Windows 网页引擎（WebView2 {0}）版本过旧：其中的漏洞已被黑客利用。",
+      "ja": "Windows のウェブエンジン（WebView2 {0}）が古すぎます。すでに悪用されている脆弱性があります。",
+      "hi": "Windows का वेब इंजन (WebView2 {0}) बहुत पुराना है: इसमें ऐसी कमियाँ हैं जिनका हैकर पहले से फ़ायदा उठा रहे हैं।",
+      "ar": "محرك الويب في ويندوز (WebView2 {0}) قديم جدًا: فيه ثغرات يستغلها المخترقون بالفعل."
+    },
+    "Le moteur web a reçu une mise à jour de sécurité : ferme puis rouvre Lynxi pour en profiter.": {
+      "en": "The web engine has received a security update: close and reopen Lynxi to use it.",
+      "es": "El motor web ha recibido una actualización de seguridad: cierra y vuelve a abrir Lynxi para aplicarla.",
+      "de": "Die Web-Engine hat ein Sicherheitsupdate erhalten: Schließe Lynxi und öffne es erneut, um es zu nutzen.",
+      "it": "Il motore web ha ricevuto un aggiornamento di sicurezza: chiudi e riapri Lynxi per usarlo.",
+      "pt": "O motor web recebeu uma atualização de segurança: feche e abra o Lynxi de novo para usá-la.",
+      "ru": "Веб-движок получил обновление безопасности: закройте и снова откройте Lynxi, чтобы оно заработало.",
+      "zh": "网页引擎已收到安全更新：请关闭并重新打开 Lynxi 以生效。",
+      "ja": "ウェブエンジンのセキュリティ更新が届きました。Lynxi を閉じて開き直すと適用されます。",
+      "hi": "वेब इंजन को सुरक्षा अपडेट मिला है: इसे लागू करने के लिए Lynxi को बंद करके फिर से खोलें।",
+      "ar": "تلقى محرك الويب تحديثًا أمنيًا: أغلق Lynxi ثم أعد فتحه للاستفادة منه."
+    },
+    "Peut lire et modifier toutes les pages web.": {
+      "en": "Can read and change every web page.",
+      "es": "Puede leer y modificar todas las páginas web.",
+      "de": "Kann alle Webseiten lesen und ändern.",
+      "it": "Può leggere e modificare tutte le pagine web.",
+      "pt": "Pode ler e alterar todas as páginas da web.",
+      "ru": "Может читать и изменять все веб-страницы.",
+      "zh": "可以读取和修改所有网页。",
+      "ja": "すべてのウェブページを読み取り、変更できます。",
+      "hi": "सभी वेब पेज पढ़ और बदल सकता है।",
+      "ar": "يمكنها قراءة جميع صفحات الويب وتعديلها."
     }
   }
 }

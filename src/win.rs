@@ -486,6 +486,8 @@ pub fn setup(
         // Lynxi gère lui-même le zoom (Ctrl +/-, Ctrl+molette) et les raccourcis.
         let settings = wv.Settings()?;
         settings.SetIsZoomControlEnabled(false)?;
+        // Aucun objet de Lynxi n'est donné aux pages : la porte reste fermée.
+        settings.SetAreHostObjectsAllowed(false)?;
         if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
             s3.SetAreBrowserAcceleratorKeysEnabled(false)?;
         }
@@ -537,11 +539,29 @@ pub fn setup(
         };
         apply_profile(view, &level, &scheme);
 
+        if let Ok(wv15) = wv.cast::<ICoreWebView2_15>() {
+            let p = proxy.clone();
+            let mut t = 0i64;
+            wv15.add_FaviconChanged(
+                &FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(s) = sender {
+                        send_icon(&s, tab, &p);
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            )?;
+        }
+
         // Fin de navigation : sert à proposer HTTP quand un site ne répond pas en HTTPS.
         let p = proxy.clone();
         let mut tn = 0i64;
         wv.add_NavigationCompleted(
-            &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+            &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+                // Même logo que la page d'avant (autre adresse du même site) : le moteur ne l'annonce pas une deuxième fois.
+                if let Some(s) = sender {
+                    send_icon(&s, tab, &p);
+                }
                 if let Some(args) = args {
                     let mut ok = BOOL::default();
                     args.IsSuccess(&mut ok)?;
@@ -1096,9 +1116,11 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
         return None;
     }
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let site = |u: &str| match crate::adblock::host_of(u) {
-        h if h.is_empty() || !u.starts_with("http") => "Lynxi".to_string(),
-        h => format!("{h} - Lynxi"),
+    // Page vide que l'autre page remplit elle-même : c'est ce site-là qui parle.
+    let from = crate::adblock::host_of(&pwstr(|u| unsafe { features.opener.webview.Source(u) }));
+    let site = move |u: &str| {
+        let host = if u.starts_with("http") { crate::adblock::host_of(u) } else { from.clone() };
+        if host.is_empty() { "Lynxi".to_string() } else { format!("{} - Lynxi", crate::shown_host(&host)) }
     };
     unsafe {
         let size = features.size.unwrap_or(wry::dpi::LogicalSize::new(500.0, 650.0));
@@ -1188,6 +1210,54 @@ pub fn popup(url: &str, opener: u32, features: wry::NewWindowFeatures, private: 
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         Some(wv)
+    }
+}
+
+/// La page affichée a-t-elle une page précédente dans cette vue ?
+pub fn can_go_back(view: &wry::WebView) -> bool {
+    let mut yes = BOOL::default();
+    unsafe { view.webview().CanGoBack(&mut yes).is_ok() && yes.as_bool() }
+}
+
+/// Windows a installé une version plus récente du moteur : ses failles corrigées ne le sont dans Lynxi qu'une fois relancé.
+pub fn watch_engine_update(view: &wry::WebView, proxy: EventLoopProxy<UserEvent>) {
+    let mut token = 0i64;
+    unsafe {
+        let _ = view.environment().add_NewBrowserVersionAvailable(
+            &NewBrowserVersionAvailableEventHandler::create(Box::new(move |_, _| {
+                let _ = proxy.send_event(UserEvent::EngineUpdated);
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+/// Logo du site, demandé au moteur : il l'a déjà chargé avec les cookies et les protections de cet onglet.
+fn send_icon(wv: &ICoreWebView2, tab: u32, proxy: &EventLoopProxy<UserEvent>) {
+    use base64::Engine;
+    let Ok(wv15) = wv.cast::<ICoreWebView2_15>() else { return };
+    let p = proxy.clone();
+    unsafe {
+        let _ = wv15.GetFavicon(
+            COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+            &GetFaviconCompletedHandler::create(Box::new(move |err, stream| {
+                let (Ok(()), Some(stream)) = (err, stream) else { return Ok(()) };
+                let (mut png, mut buf) = (Vec::new(), [0u8; 4096]);
+                while png.len() < 200_000 {
+                    let mut n = 0u32;
+                    if stream.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut n)).is_err() || n == 0 {
+                        break;
+                    }
+                    png.extend_from_slice(&buf[..n as usize]);
+                }
+                if png.starts_with(b"\x89PNG") {
+                    let data = base64::engine::general_purpose::STANDARD.encode(&png);
+                    let _ = p.send_event(UserEvent::Icon(tab, format!("data:image/png;base64,{data}")));
+                }
+                Ok(())
+            })),
+        );
     }
 }
 

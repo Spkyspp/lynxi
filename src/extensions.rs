@@ -33,6 +33,16 @@ pub struct Installed {
     pub options: Option<String>,
     /// Icône en data: URL.
     pub icon: String,
+    /// Peut lire et modifier tous les sites.
+    pub everywhere: bool,
+}
+
+/// L'extension a-t-elle accès à tous les sites ?
+fn everywhere(m: &serde_json::Value) -> bool {
+    let scripts = m.get("content_scripts").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|s| s.get("matches"));
+    ["host_permissions", "permissions"].iter().filter_map(|k| m.get(*k)).chain(scripts).filter_map(|v| v.as_array()).flatten()
+        .filter_map(|v| v.as_str())
+        .any(|p| p == "<all_urls>" || p.split_once("://").is_some_and(|(_, r)| r.starts_with("*/")))
 }
 
 /// Identifiant d'extension (32 lettres de a à p) trouvé dans un texte ou une adresse du Web Store.
@@ -318,6 +328,7 @@ pub fn installed(root: &Path, lang: &str) -> Vec<Installed> {
             popup,
             options,
             icon,
+            everywhere: everywhere(&m),
             id,
         });
     }
@@ -357,6 +368,14 @@ mod tests {
         shield_installed(&root);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), once);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn acces_a_tous_les_sites() {
+        let all = |t: &str| everywhere(&serde_json::from_str(t).unwrap());
+        assert!(all(r#"{"host_permissions":["https://a.fr/*","<all_urls>"]}"#) && all(r#"{"permissions":["tabs","*://*/*"]}"#));
+        assert!(all(r#"{"content_scripts":[{"matches":["https://*/*"]}]}"#));
+        assert!(!all(r#"{"permissions":["storage"],"host_permissions":["*://*.youtube.com/*"],"content_scripts":[{"matches":["*://a.fr/*"]}]}"#));
     }
 
     #[test]

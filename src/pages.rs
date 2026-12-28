@@ -12,6 +12,9 @@ use tao::event_loop::EventLoopProxy;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "lynxi";
+/// Le lecteur PDF a sa propre adresse : un PDF piégé qui prendrait le contrôle du lecteur ne pourrait lire
+/// ni les mots de passe ni les réglages (faille « MyFlaw » d'Opera, failles de PDF.js).
+pub const PDF_SCHEME: &str = "lynxipdf";
 pub const PAGES: &[&str] = &["newtab", "history", "bookmarks", "downloads", "settings", "passwords", "privacy", "extensions", "tasks", "welcome", "reading", "profiles", "country", "notes", "danger"];
 
 /// Adresse réelle d'une page interne (WebView2 la sert en http://lynxi.localhost/).
@@ -23,8 +26,37 @@ pub fn internal_url(page: &str) -> String {
     }
 }
 
+/// Adresse d'un fichier du lecteur PDF.
+pub fn pdf_url(path: &str) -> String {
+    if cfg!(windows) {
+        format!("http://{PDF_SCHEME}.localhost/{path}")
+    } else {
+        format!("{PDF_SCHEME}://localhost/{path}")
+    }
+}
+
+/// Adresse servie par Lynxi lui-même (pages internes, lecteur PDF) : un site n'a rien à y ouvrir.
+pub fn own_address(url: &str) -> bool {
+    internal_page(url).is_some() || [SCHEME, PDF_SCHEME].iter().any(|s| {
+        url.get(..s.len() + 3).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{s}://"))) || crate::adblock::host_of(url) == format!("{s}.localhost")
+    })
+}
+
+/// Pages internes sans rien de secret, affichées dans la même vue que les sites.
+const OPEN_PAGES: &[&str] = &["newtab", "danger", "country"];
+
+/// Page interne qui montre ou change des données de l'utilisateur (mots de passe, réglages, historique…). Elle a son
+/// propre profil du moteur, sans extensions : une extension autorisée « sur tous les sites » ne peut ni la lire ni
+/// s'en servir (faille « CrossBarking » d'Opera).
+pub fn guarded(url: &str) -> bool {
+    internal_page(url).is_some_and(|p| p != "pdf" && !OPEN_PAGES.contains(&p))
+}
+
 /// Si l'adresse est une page interne, renvoie son nom.
 pub fn internal_page(url: &str) -> Option<&str> {
+    if url.strip_prefix(&pdf_url("")).is_some_and(|r| r.starts_with("pdfjs/")) {
+        return Some("pdf");
+    }
     let rest = url
         .strip_prefix(&format!("http://{SCHEME}.localhost/"))
         .or_else(|| url.strip_prefix(&format!("{SCHEME}://localhost/")))
@@ -34,6 +66,7 @@ pub fn internal_page(url: &str) -> Option<&str> {
         .or_else(|| url.strip_prefix("http://lynxeye.localhost/"))
         .or_else(|| url.strip_prefix("lynxeye://localhost/"))?;
     let page = rest.split(['?', '#']).next().unwrap_or("");
+    // Lecteur PDF des versions d'avant, encore présent dans les sessions enregistrées.
     if page.starts_with("pdfjs/") {
         return Some("pdf");
     }
@@ -44,8 +77,8 @@ pub fn internal_page(url: &str) -> Option<&str> {
 pub fn display_url(url: &str) -> String {
     match internal_page(url) {
         Some("newtab") | Some("country") => String::new(),
-        // Lecteur PDF : on affiche l'adresse du document.
-        Some("pdf") => crate::pdfviewer::original(url).unwrap_or_default(),
+        // Lecteur PDF : on affiche l'adresse du document (celle d'un lecteur ouvert par Lynxi, sinon la vraie).
+        Some("pdf") => crate::pdfviewer::original(url).unwrap_or_else(|| url.to_string()),
         Some(p) => format!("{SCHEME}://{p}"),
         None if url == "about:blank" => String::new(),
         None => url.to_string(),
@@ -103,6 +136,33 @@ fn image_mime(b: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Ce qu'une page interne a le droit de charger : seuls ses propres scripts s'exécutent (`nonce` tiré à chaque
+/// ouverture), même si le titre ou l'adresse d'un site arrivait à y glisser du code.
+fn page_policy(nonce: &str) -> String {
+    format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src 'self' data: https: http:; \
+         connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+}
+
+/// Lecteur PDF : aucun contact avec un autre site, même si un PDF piégé y exécutait du code.
+const PDF_POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data: blob:; \
+    connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+fn with_policy(mut r: Resp, policy: &str) -> Resp {
+    if let Ok(v) = policy.parse() {
+        r.headers_mut().insert("Content-Security-Policy", v);
+    }
+    r
+}
+
+/// La demande vise-t-elle bien l'adresse de Lynxi ? Le moteur transmet tout ce qui commence par « http://lynxi. » :
+/// sans ce tri, « http://lynxi.site-pirate.com/passwords » recevrait la vraie page des mots de passe.
+fn addressed_to_us(req: &Request<Vec<u8>>) -> bool {
+    req.uri().authority().is_some_and(|a| a.as_str() == "localhost")
+}
+
 pub fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
     Response::builder()
         .status(status)
@@ -111,7 +171,7 @@ pub fn respond(status: u16, mime: &str, body: Vec<u8>) -> Resp {
         // Un site ne peut ni afficher une page de Lynxi dans un cadre invisible (pour faire cliquer
         // sur « Désactiver le bloqueur » ou « Exporter les mots de passe » sans le savoir), ni charger ses fichiers.
         .header("X-Frame-Options", "DENY")
-        .header("Content-Security-Policy", "frame-ancestors 'none'")
+        .header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         .header("X-Content-Type-Options", "nosniff")
         .header("Cross-Origin-Resource-Policy", "same-origin")
         .header("Referrer-Policy", "no-referrer")
@@ -123,7 +183,45 @@ fn json_resp(v: Value) -> Resp {
     respond(200, "application/json", v.to_string().into_bytes())
 }
 
+/// Lecteur PDF : ses fichiers, et le document que Lynxi télécharge en arrière-plan (la fenêtre reste fluide).
+pub fn pdf_handler() -> impl Fn(wry::WebViewId, Request<Vec<u8>>, wry::RequestAsyncResponder) + 'static {
+    move |_id, req, responder| {
+        if !addressed_to_us(&req) {
+            return responder.respond(respond(404, "text/plain", b"introuvable".to_vec()));
+        }
+        if let Some(f) = req.uri().path().strip_prefix("/pdfjs/") {
+            return responder.respond(match crate::pdfviewer::file(f) {
+                Some(data) => with_policy(respond(200, crate::pdfviewer::mime(f), data), PDF_POLICY),
+                None => respond(404, "text/plain", b"introuvable".to_vec()),
+            });
+        }
+        if req.uri().path() != "/pdf-file" {
+            return responder.respond(respond(404, "text/plain", b"introuvable".to_vec()));
+        }
+        // Sans la clé de ce document, rien n'est téléchargé : sinon un site ouvert dans un onglet « autre pays »
+        // pourrait faire contacter son serveur par Lynxi, sans Tor, et un PDF piégé lire les autres PDF du PC.
+        let (key, url) = crate::pdfviewer::request_params(&req.uri().to_string());
+        let ok = key == crate::pdfviewer::key(&url);
+        std::thread::spawn(move || {
+            responder.respond(match ok.then(|| crate::pdfviewer::fetch(&url)) {
+                None => respond(403, "text/plain", b"interdit".to_vec()),
+                Some(Ok(data)) => {
+                    let mut r = respond(200, "application/pdf", data);
+                    if let Ok(v) = format!("inline; filename=\"{}\"", crate::pdfviewer::file_name(&url)).parse() {
+                        r.headers_mut().insert("content-disposition", v);
+                    }
+                    r
+                }
+                Some(Err(e)) => respond(502, "text/plain", e.into_bytes()),
+            });
+        });
+    }
+}
+
+/// Pages internes. `full` : cette vue a le droit d'afficher les pages protégées (voir `guarded`) et de s'en servir ;
+/// une vue qui affiche des sites n'a que le nouvel onglet, l'avertissement et le choix du pays.
 pub fn handler(
+    full: bool,
     store: Arc<Mutex<Store>>,
     vault: Arc<Mutex<Vault>>,
     token: String,
@@ -134,12 +232,8 @@ pub fn handler(
         #[cfg(debug_assertions)]
         eprintln!("page interne : {path}");
 
-        // Fichiers du lecteur PDF (PDF.js).
-        if let Some(f) = path.strip_prefix("pdfjs/") {
-            return match crate::pdfviewer::file(f) {
-                Some(data) => respond(200, crate::pdfviewer::mime(f), data),
-                None => respond(404, "text/plain", b"introuvable".to_vec()),
-            };
+        if !addressed_to_us(&req) {
+            return respond(404, "text/plain", b"introuvable".to_vec());
         }
         // Le navigateur indique d'où vient la demande : une demande venant d'ailleurs (site, extension)
         // est refusée, même si elle connaissait le jeton.
@@ -149,7 +243,7 @@ pub fn handler(
             let foreign_origin = header("origin").is_some_and(|o| o != "http://lynxi.localhost" && o != "https://lynxi.localhost" && o != "lynxi://localhost");
             let ok = !foreign_site && !foreign_origin
                 && req.headers().get("x-token").and_then(|v| v.to_str().ok()) == Some(token.as_str());
-            if !ok {
+            if !ok || !(full || ["newtab", "tor", "action"].contains(&api)) {
                 return respond(403, "text/plain", b"interdit".to_vec());
             }
             // Recherche dans le texte des pages visitées (index local, voir fts.rs).
@@ -295,6 +389,9 @@ pub fn handler(
                     }
                     let s = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let n = |k: &str| a.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+                    if !full && !["danger-allow", "tor-country"].contains(&s("cmd").as_str()) {
+                        return respond(403, "text/plain", b"interdit".to_vec());
+                    }
                     match s("cmd").as_str() {
                         "set-keep" => {
                             // Un site par ligne : on garde le nom de domaine seul (sans https://, www., chemin).
@@ -826,13 +923,16 @@ pub fn handler(
             return respond(403, "text/plain", b"interdit".to_vec());
         }
         match PAGES.iter().find(|p| **p == path) {
+            Some(page) if !full && !OPEN_PAGES.contains(page) => respond(403, "text/plain", b"interdit".to_vec()),
             Some(page) => {
+                let nonce = crate::random_token();
                 let head = crate::theme::head(&store.lock().unwrap().settings);
                 let html = include_str!("internal.html")
                     .replace("{{I18N}}", &head)
                     .replace("{{PAGE}}", page)
-                    .replace("{{TOKEN}}", &token);
-                respond(200, "text/html; charset=utf-8", html.into_bytes())
+                    .replace("{{TOKEN}}", &token)
+                    .replace("{{NONCE}}", &nonce);
+                with_policy(respond(200, "text/html; charset=utf-8", html.into_bytes()), &page_policy(&nonce))
             }
             None => respond(404, "text/html; charset=utf-8", b"<h1>Page introuvable</h1>".to_vec()),
         }
@@ -842,6 +942,41 @@ pub fn handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_protegees() {
+        for p in ["passwords", "settings", "history", "extensions", "profiles", "welcome", "notes"] {
+            assert!(guarded(&internal_url(p)) && guarded(&format!("{}?x#y", internal_url(p))), "{p}");
+        }
+        for u in [internal_url("newtab"), internal_url("danger"), pdf_url("pdfjs/web/viewer.html"), "https://exemple.fr/passwords".into(), internal_url("inconnue")] {
+            assert!(!guarded(&u), "{u}");
+        }
+        for u in ["http://lynxi.localhost/x", "http://LYNXI.localhost:80/", "https://lynxi.localhost", "lynxi://localhost/settings", "Lynxi://x", "http://a@lynxipdf.localhost/pdfjs/", "http://rustfox.localhost/settings"] {
+            assert!(own_address(u), "{u}");
+        }
+        for u in ["https://lynxi.fr/", "http://lynxi.localhost.pirate.fr/", "https://a.fr/?u=http://lynxi.localhost/", ""] {
+            assert!(!own_address(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn demandes_vers_une_autre_adresse() {
+        let ok = |u: &str| addressed_to_us(&Request::builder().uri(u).body(Vec::new()).unwrap());
+        assert!(ok("lynxi://localhost/passwords"));
+        // Ce que devient « http://lynxi.pirate.com/passwords » une fois passé par le moteur.
+        assert!(!ok("lynxi://pirate.com/passwords") && !ok("lynxi://localhost.pirate.com/passwords") && !ok("lynxi://localhost:8080/passwords") && !ok("lynxi://a@localhost/passwords"));
+    }
+
+    #[test]
+    fn scripts_des_pages() {
+        // Tous les scripts portent le numéro de la page, et aucun n'est écrit dans un attribut (il serait refusé).
+        let html = include_str!("internal.html");
+        assert_eq!(html.matches("<script").count(), html.matches("<script nonce=\"{{NONCE}}\">").count());
+        assert!(!["onclick=\"", "onerror=\"", "onload=\"", "onchange=\"", "oninput=\""].iter().any(|h| html.contains(h)));
+        assert!(page_policy("abc").contains("script-src 'nonce-abc';"));
+        let r = with_policy(respond(200, "text/html", Vec::new()), &page_policy("abc"));
+        assert_eq!(r.headers().get_all("Content-Security-Policy").iter().count(), 1);
+    }
 
     #[test]
     fn decodage_adresse() {
