@@ -32,9 +32,25 @@ wry = { version = "0.58", features = ["devtools"] }
 
 [target.'cfg(not(windows))'.dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Les mêmes listes de filtres, converties en règles de blocage pour WebKit (Mac et Linux).
+adblock = { version = "0.13.9", default-features = false, features = ["content-blocking"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_40"] }
+webkit2gtk-sys = { version = "3", features = ["v2_40"] }
+soup = { package = "soup3", version = "0.9" }
+# Clé des mots de passe dans le trousseau du bureau (GNOME, KDE…).
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Clé des mots de passe dans le Trousseau d'accès.
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSURL", "NSKeyValueCoding", "NSValue"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebViewConfiguration", "WKPreferences"] }
+muda = { version = "0.22", default-features = false }
 
 [target."cfg(windows)".dependencies]
 webview2-com = "0.39"

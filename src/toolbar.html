@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" class="{{OS}}">
 <head>
 <meta charset="utf-8">
 <script>{{I18N}}</script>
@@ -30,6 +30,10 @@
   #winbtns svg { width: 10px; height: 10px; stroke-width: 1.1; }
   #wclose:hover { background: #e81123; color: #fff; }
   #wclose:active { background: #a70f1a; color: #fff; }
+  /* Mac : les boutons de macOS sont à gauche, au-dessus des onglets */
+  .macos #winbtns, .macos .rz { display: none; }
+  .macos #tabs-row { padding: 0 6px 0 80px; }
+  .macos.fs #tabs-row { padding-left: 6px; }
   body.vertical #tabs, body.vertical #newtab { display: none; }
   /* Épinglés, groupes, son */
   .tab.pinned { flex: none; width: 40px; min-width: 40px; padding: 0; justify-content: center; }
@@ -651,6 +655,7 @@ function render(s) {
   }
   lastInfo = info;
   document.body.classList.toggle("maximized", !!s.maximized);
+  document.documentElement.classList.toggle("fs", !!s.fullscreen);
   $("exts").style.display = s.exts > 0 ? "" : "none";
   $("media").style.display = s.media ? "" : "none";
   // Bouton de profil : visible dès qu'il y a plusieurs profils.

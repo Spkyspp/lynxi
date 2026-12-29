@@ -42,6 +42,8 @@ pub struct Vault {
     pub logins: Vec<Login>,
     pub removed: Vec<Removed>,
     next_id: u64,
+    /// Trousseau fermé (Mac, Linux) : le fichier est intact, il ne faut surtout pas l'écraser.
+    locked: bool,
 }
 
 /// Origine (schéma + hôte + port) d'une adresse.
@@ -58,25 +60,40 @@ pub fn origin_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{}", auth.to_ascii_lowercase()))
 }
 
+/// Le trousseau du système a-t-il refusé de donner la clé ? (Windows n'en a pas besoin.)
+fn keyring_locked() -> bool {
+    #[cfg(not(windows))]
+    return crate::secrets::locked();
+    #[cfg(windows)]
+    false
+}
+
 impl Vault {
     pub fn open(dir: PathBuf) -> Self {
         let path = dir.join("passwords.bin");
+        let mut locked = false;
         let file: VaultFile = match crate::store::read_data(&path) {
             None => VaultFile::default(),
             Some(b) => match unprotect(&b).and_then(|b| serde_json::from_slice(&b).ok()) {
                 Some(f) => f,
                 // Impossible à déchiffrer (autre compte Windows, fichier abîmé…) : on le garde de côté.
                 None => {
-                    crate::store::keep_broken(&path);
+                    locked = keyring_locked();
+                    if !locked {
+                        crate::store::keep_broken(&path);
+                    }
                     VaultFile::default()
                 }
             },
         };
         let next_id = file.logins.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-        Vault { path, logins: file.logins, removed: file.removed, next_id }
+        Vault { path, logins: file.logins, removed: file.removed, next_id, locked }
     }
 
     pub fn save(&self) {
+        if self.locked {
+            return;
+        }
         let file = VaultFile { logins: self.logins.clone(), removed: self.removed.clone() };
         if let Some(data) = serde_json::to_vec(&file).ok().and_then(|j| protect(&j)) {
             let _ = crate::store::write_atomic(&self.path, &data);
@@ -331,15 +348,8 @@ pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
     dpapi(data, false)
 }
 
-// Hors Windows (tests) : pas de chiffrement système disponible.
 #[cfg(not(windows))]
-pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
-    Some(data.to_vec())
-}
-#[cfg(not(windows))]
-pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
-    Some(data.to_vec())
-}
+pub use crate::secrets::{protect, unprotect};
 
 #[cfg(test)]
 mod tests {

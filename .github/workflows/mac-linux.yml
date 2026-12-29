@@ -19,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04]
+        # Deux sortes de Mac : puce Apple (macos-latest) et Intel.
+        os: [macos-latest, macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,15 +39,18 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings -A clippy::style -A clippy::complexity
       - name: Build
         run: cargo build --locked
+      - name: Test sites
+        run: echo "127.0.0.1 securepubads.doubleclick.net cdn.exemple-propre.com" | sudo tee -a /etc/hosts
       - name: Start Lynxi (Mac)
         if: runner.os == 'macOS'
-        run: tools/ci/smoke_unix.sh target/debug/lynxi lynxi-mac.png
+        env: { VUE: 1 }
+        run: python3 tools/ci/essai_unix.py target/debug/lynxi lynxi-mac.png
       - name: Start Lynxi (Linux)
         if: runner.os == 'Linux'
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" bash -c 'openbox & sleep 1; tools/ci/smoke_unix.sh target/debug/lynxi lynxi-linux.png'
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" bash -c 'openbox & sleep 1; python3 tools/ci/essai_unix.py target/debug/lynxi lynxi-linux.png'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: captures-${{ runner.os }}
+          name: captures-${{ matrix.os }}
           path: lynxi-*.*
           retention-days: 14

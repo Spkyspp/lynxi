@@ -28,6 +28,12 @@ pub fn warm_up() {
     });
 }
 
+/// Tous les domaines de la liste (Mac et Linux : voir rules.rs).
+#[cfg(not(windows))]
+pub fn domains() -> impl Iterator<Item = &'static str> {
+    list().iter().copied()
+}
+
 /// Le domaine (ou un de ses parents) est-il dans la liste ?
 pub fn is_blocked(host: &str) -> bool {
     let list = list();

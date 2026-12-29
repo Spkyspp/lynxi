@@ -75,7 +75,7 @@ fn build_lock() -> &'static Mutex<()> {
     L.get_or_init(|| Mutex::new(()))
 }
 
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     crate::data_dir().join("filters")
 }
 
@@ -92,6 +92,14 @@ fn wanted(enabled: &[String], lang: &str) -> Vec<(String, String)> {
             }
         })
         .collect()
+}
+
+/// Texte de chaque liste activée, déjà téléchargée, et filtres personnels à la fin (Mac et Linux : voir rules.rs).
+#[cfg(not(windows))]
+pub fn texts(enabled: &[String], user: &str, lang: &str) -> Vec<String> {
+    let mut out: Vec<String> = wanted(enabled, lang).iter().filter_map(|(id, _)| std::fs::read_to_string(dir().join(format!("{id}.txt"))).ok()).collect();
+    out.push(user.to_string());
+    out
 }
 
 fn age(path: &Path) -> Option<Duration> {

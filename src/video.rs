@@ -234,8 +234,10 @@ pub fn downloads_dir() -> PathBuf {
             }
         }
     }
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    home.join("Downloads")
+    #[cfg(not(windows))]
+    return crate::native::user_dir("DOWNLOAD", "Downloads");
+    #[cfg(windows)]
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Downloads")
 }
 
 /// Nom de fichier provisoire (affiché pendant le téléchargement) d'après le titre de la vidéo.

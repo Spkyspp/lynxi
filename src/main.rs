@@ -16,11 +16,21 @@ mod i18n;
 mod cookies;
 mod importer;
 mod instance;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(not(windows))]
+mod native;
 mod pages;
 mod passwords;
 mod pdfviewer;
 mod pwcheck;
 mod profiles;
+#[cfg(not(windows))]
+mod rules;
+#[cfg(not(windows))]
+mod secrets;
 mod store;
 mod suggest;
 mod sync;
@@ -453,6 +463,12 @@ pub enum UserEvent {
     ImportCookies(Arc<Mutex<Vec<cookies::Cookie>>>), // connexions importées d'un autre navigateur, à ajouter au profil
     Media(u32, String),          // lecteur de la page : titre, artiste, image, lecture ou pause (JSON)
     Filters,                     // les listes de filtres ont été rechargées
+    #[cfg(not(windows))]
+    Rules(Vec<rules::RuleList>), // règles à faire compiler par WebKit (Mac et Linux)
+    #[cfg(not(windows))]
+    RulesReady,                  // WebKit les a compilées : à poser sur les pages ouvertes
+    #[cfg(target_os = "macos")]
+    Quit,                        // Quitter, dans le menu de l'application
 }
 
 /// Fenêtre à créer (traité dans la boucle d'événements, qui seule peut créer des fenêtres).
@@ -976,6 +992,7 @@ fn retire(view: WebView, id: u32) {
     #[cfg(not(windows))]
     {
         let _ = id;
+        native::forget(&view);
         drop(view);
     }
 }
@@ -1699,6 +1716,18 @@ fn build_host(target: &tao::event_loop::EventLoopWindowTarget<UserEvent>, near: 
         use tao::platform::windows::WindowBuilderExtWindows;
         builder.with_undecorated_shadow(true)
     };
+    // Mac : les trois boutons ronds de macOS, posés sur la barre d'onglets.
+    #[cfg(target_os = "macos")]
+    let builder = {
+        use tao::platform::macos::WindowBuilderExtMacOS;
+        builder
+            .with_decorations(true)
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true)
+            .with_fullsize_content_view(true)
+            .with_traffic_light_inset(LogicalPosition::new(13.0, 19.0))
+            .with_automatic_window_tabbing(false)
+    };
     let window = builder.build(target).ok()?;
 
     #[cfg(target_os = "linux")]
@@ -1830,6 +1859,13 @@ fn main() -> wry::Result<()> {
     let privacy_script = privacy_js(&store.lock().unwrap().settings);
     let keys_script = keys_js(&store.lock().unwrap().settings);
     let mut context = WebContext::new(Some(dir));
+    #[cfg(not(windows))]
+    {
+        let lists = rules::last(&filters::dir(), store.lock().unwrap().settings.adblock);
+        if !lists.is_empty() {
+            native::load_rules(lists, &base_dir().join("webkit-rules"), proxy.clone());
+        }
+    }
     let lang = i18n::resolve(&store.lock().unwrap().settings.language);
     let head = theme::head(&store.lock().unwrap().settings);
     {
@@ -2075,6 +2111,8 @@ fn main() -> wry::Result<()> {
     // Clic droit sur l'icône de Lynxi dans la barre des tâches : nouvel onglet, fenêtre, fenêtre privée.
     #[cfg(windows)]
     win::set_jump_list(&app.lang);
+    #[cfg(target_os = "macos")]
+    mac::set_menu(&app.tr("Quitter Lynxi", &[]), &app.tr("Édition", &[]), &app.tr("Fenêtre", &[]), app.proxy.clone());
 
     event_loop.run(move |event, target, control_flow| {
         if Instant::now() >= app.next_tick {
@@ -2109,6 +2147,12 @@ fn main() -> wry::Result<()> {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => false,
             Event::WindowEvent { window_id, event, .. } => app.window_event(window_id, event),
             Event::UserEvent(ev) => app.dispatch(ev),
+            // Mac : lien ou fichier ouvert depuis une autre application (Lynxi navigateur par défaut).
+            #[cfg(target_os = "macos")]
+            Event::Opened { urls } => {
+                let urls: Vec<String> = urls.iter().map(|u| u.to_string()).filter(|u| u.starts_with("http") || u.starts_with("file://")).take(50).collect();
+                if !urls.is_empty() { app.dispatch(UserEvent::Open(urls, instance::Launch::Default)) } else { false }
+            }
             _ => false,
         };
         // Fenêtres demandées pendant l'événement (seule la boucle peut les créer).
@@ -2152,6 +2196,8 @@ fn main() -> wry::Result<()> {
         if exit {
             #[cfg(windows)]
             win::close_popups();
+            #[cfg(target_os = "linux")]
+            linux::close_popups();
             // Téléchargements accélérés : mis en pause, ils reprendront au prochain démarrage.
             accel::pause_all();
             video::pause_all();
@@ -2224,7 +2270,8 @@ impl App {
 
     /// Bordure de redimensionnement (aucune en plein écran ou fenêtre agrandie).
     fn border(&self) -> f64 {
-        if self.fullscreen || self.page_fullscreen || self.host.window.is_maximized() { 0.0 } else { BORDER }
+        // Sur Mac, macOS s'occupe lui-même des bords de la fenêtre.
+        if cfg!(target_os = "macos") || self.fullscreen || self.page_fullscreen || self.host.window.is_maximized() { 0.0 } else { BORDER }
     }
 
     fn toolbar_height(&self) -> f64 {
@@ -2513,9 +2560,12 @@ impl App {
                 .or_insert_with(|| WebContext::new(Some(data_dir().join("containers").join(c.to_string()))));
         }
 
-        let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let (p1, p2, p3) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        #[cfg(not(target_os = "linux"))]
+        let p4 = self.proxy.clone();
         #[cfg(windows)]
         let (st4, popup_tor, p5) = (self.store.clone(), tor_port.is_some(), self.proxy.clone());
+        #[cfg(not(target_os = "linux"))]
         let background = self.background_tabs.clone();
         let register_protocol = if tor_port.is_some() {
             cfg!(windows) || !std::mem::replace(&mut self.tor_protocol, true)
@@ -2675,41 +2725,55 @@ impl App {
             })
             .with_document_title_changed_handler(move |title| {
                 let _ = p3.send_event(UserEvent::Title(id, title));
-            })
-            .with_new_window_req_handler(move |url, features| {
-                // Refusée ou ouverte dans un onglet : la vue doit redemander ses requêtes (voir win::watch_again).
-                #[cfg(windows)]
-                let _again = OnDrop(|| {
-                    let _ = p5.send_event(UserEvent::PopupClosed(id, false));
-                });
-                // Onglet caché : refusé (pas de popup ni d'onglet ouvert « dans le dos » de l'utilisateur).
-                if background.lock().map(|b| b.contains(&id)).unwrap_or(false) {
-                    return wry::NewWindowResponse::Deny;
-                }
-                // Une vraie fenêtre popup (window.open avec une taille), comme « Se connecter avec Google » :
-                // elle doit rester liée à la page qui l'ouvre (window.opener), sinon elle reste grise.
-                // Vers une régie de pub, elle passe par le contrôle des nouveaux onglets (bloquée ou non).
-                if features.size.is_some()
-                    && (url.starts_with("https://") || url.is_empty() || url == "about:blank" || (url.starts_with("http://") && is_local_host(&url)))
-                    && !adblock::is_blocked(&adblock::host_of(&url))
-                    && !threats::blocked_url(&url)
-                {
-                    // Sous Windows, la petite fenêtre a les mêmes protections qu'un onglet (sites dangereux,
-                    // bloqueur, programmes téléchargés) ; celle de WebView2 n'en aurait aucune.
-                    #[cfg(windows)]
-                    return match win::popup(&url, id, features, private, popup_tor, st4.clone(), p4.clone()) {
-                        Some(webview) => wry::NewWindowResponse::Create { webview },
-                        None => {
-                            let _ = p4.send_event(UserEvent::NewTab(id, url));
-                            wry::NewWindowResponse::Deny
-                        }
-                    };
-                    #[cfg(not(windows))]
-                    return wry::NewWindowResponse::Allow;
-                }
-                let _ = p4.send_event(UserEvent::NewTab(id, url));
-                wry::NewWindowResponse::Deny
             });
+        // Sous Linux, linux.rs s'en charge : wry n'y dit pas si la page voulait une petite fenêtre.
+        #[cfg(not(target_os = "linux"))]
+        {
+            builder = builder.with_new_window_req_handler(move |url, features| {
+                    // Refusée ou ouverte dans un onglet : la vue doit redemander ses requêtes (voir win::watch_again).
+                    #[cfg(windows)]
+                    let _again = OnDrop(|| {
+                        let _ = p5.send_event(UserEvent::PopupClosed(id, false));
+                    });
+                    // Onglet caché : refusé (pas de popup ni d'onglet ouvert « dans le dos » de l'utilisateur).
+                    if background.lock().map(|b| b.contains(&id)).unwrap_or(false) {
+                        return wry::NewWindowResponse::Deny;
+                    }
+                    // Une vraie fenêtre popup (window.open avec une taille), comme « Se connecter avec Google » :
+                    // elle doit rester liée à la page qui l'ouvre (window.opener), sinon elle reste grise.
+                    // Vers une régie de pub, elle passe par le contrôle des nouveaux onglets (bloquée ou non).
+                    if features.size.is_some()
+                        && (url.starts_with("https://") || url.is_empty() || url == "about:blank" || (url.starts_with("http://") && is_local_host(&url)))
+                        && !adblock::is_blocked(&adblock::host_of(&url))
+                        && !threats::blocked_url(&url)
+                    {
+                        // Sous Windows, la petite fenêtre a les mêmes protections qu'un onglet (sites dangereux,
+                        // bloqueur, programmes téléchargés) ; celle de WebView2 n'en aurait aucune.
+                        #[cfg(windows)]
+                        return match win::popup(&url, id, features, private, popup_tor, st4.clone(), p4.clone()) {
+                            Some(webview) => wry::NewWindowResponse::Create { webview },
+                            None => {
+                                let _ = p4.send_event(UserEvent::NewTab(id, url));
+                                wry::NewWindowResponse::Deny
+                            }
+                        };
+                        #[cfg(not(windows))]
+                        return wry::NewWindowResponse::Allow;
+                    }
+                    let _ = p4.send_event(UserEvent::NewTab(id, url));
+                    wry::NewWindowResponse::Deny
+                });
+        }
+
+        // Mac : sans ce réglage, wry accorderait la caméra et le micro à tous les sites sans rien demander.
+        // « Default » : macOS demande à l'utilisateur, en nommant le site.
+        #[cfg(target_os = "macos")]
+        {
+            let hidden = self.background_tabs.clone();
+            builder = builder.with_permission_handler(move |_| {
+                if hidden.lock().map(|b| b.contains(&id)).unwrap_or(true) { wry::PermissionResponse::Deny } else { wry::PermissionResponse::Default }
+            });
+        }
 
         if register_protocol {
             // Hors Windows (essais), toutes les vues d'un contexte partagent les mêmes pages.
@@ -2720,8 +2784,8 @@ impl App {
                 .with_asynchronous_custom_protocol(pages::PDF_SCHEME.into(), pages::pdf_handler());
         }
 
-        // Hors Windows : téléchargements sans progression détaillée.
-        #[cfg(not(windows))]
+        // Mac : téléchargements sans progression détaillée. Linux : voir linux.rs.
+        #[cfg(target_os = "macos")]
         {
             let (s1, s2, px) = (self.store.clone(), self.store.clone(), self.proxy.clone());
             let px2 = self.proxy.clone();
@@ -2729,10 +2793,10 @@ impl App {
             let ids2 = ids.clone();
             builder = builder
                 .with_download_started_handler(move |url, path| {
-                    if let Some(dl) = dirs_download() {
-                        let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "fichier".into());
-                        *path = dl.join(name);
-                    }
+                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let dir = video::downloads_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    *path = native::free_path(&dir, &name);
                     let id = s1.lock().unwrap().start_download(url.clone(), path.display().to_string(), 0, private, tor_port.is_some());
                     ids.lock().unwrap().insert(url, id);
                     let _ = px.send_event(UserEvent::Downloads);
@@ -2770,6 +2834,14 @@ impl App {
             }
         };
 
+        #[cfg(target_os = "linux")]
+        linux::setup(&view, id, private, tor_port.is_some(), self.proxy.clone(), self.store.clone());
+        #[cfg(target_os = "macos")]
+        mac::apply_rules(&view, self.store.lock().unwrap().settings.adblock);
+        #[cfg(not(windows))]
+        if self.tab(id).map(|t| t.muted).unwrap_or(false) {
+            native::set_muted(&view, true);
+        }
         #[cfg(windows)]
         {
             let _ = win::setup(&view, id, private, tor_port.is_some(), self.proxy.clone(), self.store.clone());
@@ -3090,6 +3162,7 @@ impl App {
             "exts": st.ext_loaded.iter().filter(|e| e.2).count(),
             "profile": profile,
             "maximized": self.host.window.is_maximized(),
+            "fullscreen": self.fullscreen || self.page_fullscreen,
             "info": self.info.as_ref().map(|i| json!({
                 "text": i.text,
                 "buttons": i.buttons.iter().map(|(l, c, p)| json!({ "label": l, "cmd": c, "primary": p })).collect::<Vec<_>>(),
@@ -3161,6 +3234,8 @@ impl App {
         self.answer_perm(None);
         #[cfg(windows)]
         win::cancel_shown_risky();
+        #[cfg(target_os = "linux")]
+        linux::cancel_shown_risky();
         self.info_seq += 1;
         let id = self.info_seq;
         self.info = Some(Info { id, text, buttons });
@@ -3180,7 +3255,9 @@ impl App {
         let Some(PendingPerm { req, origin, kind, private, .. }) = self.pending_perm.take() else { return };
         #[cfg(windows)]
         win::answer_permission(req, allow.unwrap_or(false));
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        linux::answer_permission(req, allow.unwrap_or(false));
+        #[cfg(target_os = "macos")]
         let _ = req;
         // Onglet privé ou « autre pays » : le choix vaut pour cette fois, rien n'est enregistré
         // (sinon la liste des sites autorisés garderait une trace de la navigation privée).
@@ -3193,6 +3270,8 @@ impl App {
         self.answer_perm(None);
         #[cfg(windows)]
         win::cancel_shown_risky();
+        #[cfg(target_os = "linux")]
+        linux::cancel_shown_risky();
         if self.info.take().is_some() {
             self.layout();
             self.sync();
@@ -3335,6 +3414,8 @@ impl App {
             let Some(v) = &t.view else { continue };
             #[cfg(windows)]
             win::set_muted(v, on || t.muted);
+            #[cfg(not(windows))]
+            native::set_muted(v, on || t.muted);
             if on {
                 let _ = v.evaluate_script("window.__lxMedia && window.__lxMedia('pause')");
             }
@@ -3353,13 +3434,26 @@ impl App {
             let st = self.store.lock().unwrap();
             (st.settings.adblock, st.settings.filter_lists.clone(), st.settings.user_filters.clone())
         };
+        #[cfg(not(windows))]
+        let cookies = self.store.lock().unwrap().settings.block_third_party_cookies;
         if !on || (lists.is_empty() && user.trim().is_empty()) {
             filters::clear();
+            #[cfg(not(windows))]
+            {
+                let p = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = p.send_event(UserEvent::Rules(rules::build(&filters::dir(), &[], on, cookies)));
+                });
+            }
             return;
         }
         let (lang, p) = (self.lang.clone(), self.proxy.clone());
         std::thread::spawn(move || {
+            #[cfg(not(windows))]
+            let (l2, u2, g2) = (lists.clone(), user.clone(), lang.clone());
             filters::refresh(lists, user, lang, force);
+            #[cfg(not(windows))]
+            let _ = p.send_event(UserEvent::Rules(rules::build(&filters::dir(), &filters::texts(&l2, &u2, &g2), true, cookies)));
             let _ = p.send_event(UserEvent::Filters);
         });
     }
@@ -4210,7 +4304,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 win::thumbnail(v, id, w, h, self.proxy.clone());
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        if let Some(v) = self.tab(id).filter(|t| !t.private).and_then(|t| t.view.as_ref()) {
+            linux::thumbnail(v, id, self.proxy.clone());
+        }
+        #[cfg(target_os = "macos")]
         let _ = id;
     }
 
@@ -4552,6 +4650,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     t.muted = !t.muted;
                     #[cfg(windows)]
                     if let Some(v) = &t.view { win::set_muted(v, t.muted); }
+                    #[cfg(not(windows))]
+                    if let Some(v) = &t.view { native::set_muted(v, t.muted); }
                 }
                 self.sync();
             }
@@ -5649,6 +5749,15 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                         self.sweep_origins.insert(format!("{}://{host}", url.split("://").next().unwrap_or("https")));
                     }
                 }
+                #[cfg(not(windows))]
+                if started {
+                    let ads = self.store.lock().unwrap().adblock_on(&adblock::host_of(&url));
+                    if let Some(v) = self.view_of(id) {
+                        native::apply_rules(v, ads);
+                        #[cfg(target_os = "macos")]
+                        mac::set_page_background(v, internal_page(&url).is_none());
+                    }
+                }
                 // La page qui demandait une autorisation est partie : la réponse irait à la suivante.
                 if started && self.pending_perm.as_ref().is_some_and(|p| p.tab == id) {
                     self.close_info();
@@ -5936,7 +6045,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             UserEvent::AccelProbe(id, req) => {
                 #[cfg(windows)]
                 win::accel_decide(id, req, self.store.clone(), self.proxy.clone());
-                #[cfg(not(windows))]
+                #[cfg(target_os = "linux")]
+                linux::accel_decide(id, req, self.store.clone(), self.proxy.clone());
+                #[cfg(target_os = "macos")]
                 let _ = (id, req);
             }
             UserEvent::Video(tab, msg) => self.video_event(tab, msg),
@@ -5955,7 +6066,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 self.show_info(text, buttons, None);
                 #[cfg(windows)]
                 win::risky_shown(rid);
-                #[cfg(not(windows))]
+                #[cfg(target_os = "linux")]
+                linux::risky_shown(rid);
+                #[cfg(target_os = "macos")]
                 let _ = rid;
             }
             UserEvent::Permission(id, req, origin, kind) => {
@@ -5964,6 +6077,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 if self.background_tabs.lock().map(|b| b.contains(&id)).unwrap_or(false) {
                     #[cfg(windows)]
                     win::answer_permission(req, false);
+                    #[cfg(target_os = "linux")]
+                    linux::answer_permission(req, false);
                     return false;
                 }
                 let what = match kind.as_str() {
@@ -6224,6 +6339,23 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 self.sync();
             }
             UserEvent::Filters => {}
+            #[cfg(not(windows))]
+            UserEvent::Rules(lists) => native::load_rules(lists, &base_dir().join("webkit-rules"), self.proxy.clone()),
+            #[cfg(not(windows))]
+            UserEvent::RulesReady => self.for_all_windows(|a| {
+                let views = a.tabs.iter().filter_map(|t| t.view.as_ref().map(|v| (v, t.url.as_str())));
+                for (v, url) in views {
+                    native::apply_rules(v, a.store.lock().unwrap().adblock_on(&adblock::host_of(url)));
+                }
+                for v in a.panel_views.values() {
+                    native::apply_rules(v, a.store.lock().unwrap().settings.adblock);
+                }
+            }),
+            #[cfg(target_os = "macos")]
+            UserEvent::Quit => {
+                self.quit_all = true;
+                return true;
+            }
         }
         false
     }
@@ -6628,7 +6760,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
                     win::screenshot(v, name == "screenshotfull", self.proxy.clone());
                 }
-                #[cfg(not(windows))]
+                #[cfg(target_os = "linux")]
+                if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
+                    linux::screenshot(v, name == "screenshotfull", self.proxy.clone());
+                }
+                #[cfg(target_os = "macos")]
                 {
                     let text = self.tr("Les captures d'écran ne sont disponibles que sous Windows.", &[]);
                     self.show_info(text, vec![], Some(5));
@@ -6652,6 +6788,10 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 #[cfg(windows)]
                 if let Ok(rid) = arg.parse::<u64>() {
                     win::answer_risky(rid, name == "dlkeep");
+                }
+                #[cfg(target_os = "linux")]
+                if let Ok(rid) = arg.parse::<u64>() {
+                    linux::answer_risky(rid, name == "dlkeep");
                 }
                 self.close_info();
             }
@@ -6733,6 +6873,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 if url.starts_with("http") {
                     self.store.lock().unwrap().toggle_adblock_site(&adblock::host_of(&url));
                     if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
+                        #[cfg(not(windows))]
+                        native::apply_rules(v, self.store.lock().unwrap().adblock_on(&adblock::host_of(&url)));
                         let _ = v.reload();
                     }
                     self.sync();
@@ -6743,7 +6885,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             "savepage" => {
                 #[cfg(windows)]
                 let ok = self.current().and_then(|t| t.view.as_ref()).map(win::save_page).unwrap_or(false);
-                #[cfg(not(windows))]
+                #[cfg(target_os = "linux")]
+                let ok = self.current().and_then(|t| t.view.as_ref()).map(linux::save_page).unwrap_or(false);
+                #[cfg(target_os = "macos")]
                 let ok = false;
                 if !ok {
                     let text = self.tr("Enregistrer la page n'est pas disponible avec cette version de WebView2. Mets Windows à jour, ou utilise Imprimer → Enregistrer au format PDF.", &[]);
@@ -7289,7 +7433,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 } else {
                     #[cfg(windows)]
                     let r = win::cancel_pending(id) || !win::cancel_download(id);
-                    #[cfg(not(windows))]
+                    #[cfg(target_os = "linux")]
+                    let r = !linux::cancel_download(id);
+                    #[cfg(target_os = "macos")]
                     let r = true;
                     r
                 };
@@ -7391,9 +7537,17 @@ pub fn risky_file(path: &str) -> bool {
         "searchconnector-ms", "ppkg", "wsb", "vsto", "mdb", "accda", "accdr", "mda", "mdw", "mdt", "vhds",
         "osdx", "shb", "shs", "fxp", "prg", "crt", "der",
     ];
+    // Ce qui s'installe ou se lance sur Mac et Linux.
+    #[cfg(not(windows))]
+    const UNIX: &[&str] = &[
+        "deb", "rpm", "appimage", "flatpakref", "flatpakrepo", "snap", "run", "bin", "sh", "bash", "zsh", "desktop", "dmg", "pkg", "mpkg", "app",
+        "command", "tool", "workflow", "action", "scpt", "applescript", "mobileconfig", "terminal", "webloc", "inetloc", "fileloc", "pl", "rb",
+    ];
+    #[cfg(windows)]
+    const UNIX: &[&str] = &[];
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
     let name = name.trim_end_matches(['.', ' ']);
-    name.rsplit_once('.').map(|(_, e)| EXT.contains(&e)).unwrap_or(false)
+    name.rsplit_once('.').map(|(_, e)| EXT.contains(&e) || UNIX.contains(&e)).unwrap_or(false)
 }
 
 fn open_path(path: &str, reveal: bool) {
@@ -7417,11 +7571,6 @@ fn open_path(path: &str, reveal: bool) {
     }
 }
 
-#[cfg(not(windows))]
-fn dirs_download() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Downloads"))
-}
-
 /// Dossier des données : %LOCALAPPDATA%\Lynxi sous Windows, ~/.local/share/lynxi ailleurs.
 /// Dossier des données du profil ouvert.
 /// Le PC fonctionne-t-il sur batterie (portable débranché) ?
@@ -7432,8 +7581,10 @@ fn on_battery() -> bool {
         if unsafe { windows::Win32::System::Power::GetSystemPowerStatus(&mut st) }.is_ok() {
             return st.ACLineStatus == 0;
         }
+        false
     }
-    false
+    #[cfg(not(windows))]
+    native::on_battery()
 }
 
 fn data_dir() -> std::path::PathBuf {
@@ -7626,6 +7777,7 @@ fn toolbar_html(head: &str, keys: &str) -> String {
     include_str!("toolbar.html")
         .replace("{{ENGINES}}", &options)
         .replace("{{KEYS}}", keys)
+        .replace("{{OS}}", std::env::consts::OS)
         .replace("{{I18N}}", head)
 }
 
