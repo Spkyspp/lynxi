@@ -30,9 +30,11 @@ sys-locale = "0.3.2"
 tao = "0.38"
 wry = { version = "0.58", features = ["devtools"] }
 
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [target."cfg(windows)".dependencies]
 webview2-com = "0.39"

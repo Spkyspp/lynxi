@@ -1,0 +1,52 @@
+name: Mac et Linux
+
+# Lynxi avec le moteur WebKit du système : compilation, tests, Clippy et démarrage réel, avec une capture d'écran.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev xvfb openbox imagemagick dbus-x11
+      - name: Tests
+        run: cargo test --locked --no-fail-fast
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings -A clippy::style -A clippy::complexity
+      - name: Build
+        run: cargo build --locked
+      - name: Start Lynxi (Mac)
+        if: runner.os == 'macOS'
+        run: tools/ci/smoke_unix.sh target/debug/lynxi lynxi-mac.png
+      - name: Start Lynxi (Linux)
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" bash -c 'openbox & sleep 1; tools/ci/smoke_unix.sh target/debug/lynxi lynxi-linux.png'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-${{ runner.os }}
+          path: lynxi-*.*
+          retention-days: 14

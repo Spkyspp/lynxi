@@ -1001,6 +1001,12 @@ impl Host {
             use wry::WebViewExtUnix;
             let _ = view.reparent(&self.fixed);
         }
+        #[cfg(target_os = "macos")]
+        {
+            use tao::platform::macos::WindowExtMacOS;
+            use wry::WebViewExtMacOS;
+            let _ = view.reparent(self.window.ns_window() as *mut _);
+        }
     }
 
     fn build(&self, builder: WebViewBuilder) -> wry::Result<WebView> {
