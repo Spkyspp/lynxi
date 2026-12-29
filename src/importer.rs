@@ -56,6 +56,9 @@ pub(crate) fn source(id: &str) -> Option<&'static (&'static str, &'static str, K
 /// Dossier du profil du navigateur, s'il est installé.
 pub(crate) fn profile_dir(id: &str) -> Option<PathBuf> {
     let (_, _, kind, rel) = source(id)?;
+    #[cfg(not(windows))]
+    return unix_profile(id, kind, rel);
+    #[cfg(windows)]
     match kind {
         Kind::Chromium => chromium_profile(env_dir("LOCALAPPDATA")?.join(rel)),
         // Opera garde ses données à la racine, ou (versions récentes) dans « Default ».
@@ -67,6 +70,50 @@ pub(crate) fn profile_dir(id: &str) -> Option<PathBuf> {
         }
         Kind::Firefox => firefox_profile(env_dir("APPDATA")?.join(rel)),
     }
+}
+
+/// Mac et Linux : les mêmes navigateurs, rangés ailleurs.
+#[cfg(not(windows))]
+fn unix_profile(id: &str, kind: &Kind, rel: &str) -> Option<PathBuf> {
+    let home = env_dir("HOME")?;
+    // Le dossier de chaque navigateur sous Linux (dans ~/.config, ou à la racine pour la famille Firefox).
+    let linux: &[&str] = match id {
+        "chrome" => &[".config/google-chrome", ".var/app/com.google.Chrome/config/google-chrome"],
+        "chromebeta" => &[".config/google-chrome-beta"],
+        "edge" => &[".config/microsoft-edge", ".var/app/com.microsoft.Edge/config/microsoft-edge"],
+        "edgebeta" => &[".config/microsoft-edge-beta"],
+        "edgedev" => &[".config/microsoft-edge-dev"],
+        "brave" => &[".config/BraveSoftware/Brave-Browser", ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser", "snap/brave/current/.config/BraveSoftware/Brave-Browser"],
+        "vivaldi" => &[".config/vivaldi"],
+        "chromium" => &[".config/chromium", "snap/chromium/common/chromium", ".var/app/org.chromium.Chromium/config/chromium"],
+        "yandex" => &[".config/yandex-browser"],
+        "thorium" => &[".config/thorium"],
+        "opera" => &[".config/opera", "snap/opera/current/.config/opera"],
+        "firefox" => &[".mozilla/firefox", ".config/mozilla/firefox", "snap/firefox/common/.mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox"],
+        "waterfox" => &[".waterfox"],
+        "librewolf" => &[".librewolf", ".var/app/io.gitlab.librewolf-community/.librewolf"],
+        "floorp" => &[".floorp"],
+        "zen" => &[".zen", ".var/app/app.zen_browser.zen/.zen"],
+        _ => &[],
+    };
+    let mac = match id {
+        "firefox" => "Firefox/Profiles".to_string(),
+        "opera" => "com.operasoftware.Opera".into(),
+        "operagx" => "com.operasoftware.OperaGX".into(),
+        "operaair" => "com.operasoftware.OperaAir".into(),
+        "chromecanary" => "Google/Chrome Canary".into(),
+        "edge" => "Microsoft Edge".into(),
+        "edgebeta" => "Microsoft Edge Beta".into(),
+        "edgedev" => "Microsoft Edge Dev".into(),
+        _ => rel.trim_end_matches("/User Data").to_string(),
+    };
+    let dirs: Vec<PathBuf> =
+        if cfg!(target_os = "macos") { vec![home.join("Library/Application Support").join(mac)] } else { linux.iter().map(|d| home.join(d)).collect() };
+    dirs.into_iter().find_map(|d| match kind {
+        Kind::Firefox => firefox_profile(d),
+        Kind::Opera => [d.clone(), d.join("Default")].into_iter().find(|p| p.join("Bookmarks").exists() || p.join("History").exists()),
+        Kind::Chromium => chromium_profile(d),
+    })
 }
 
 pub(crate) fn is_firefox(id: &str) -> bool {

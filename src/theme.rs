@@ -150,6 +150,13 @@ pub fn head(settings: &Settings) -> String {
     let rtl = if lang == "ar" { "document.documentElement.dir = \"rtl\";" } else { "" };
     // Style personnalisé : coins carrés, police de l'interface.
     let mut css = String::new();
+    // Options qui dépendent de WebView2 ou de Windows : cachées sur Mac et Linux.
+    if !cfg!(windows) {
+        css.push_str(".win-only{display:none!important}");
+    }
+    if cfg!(target_os = "macos") {
+        css.push_str(".no-mac{display:none!important}");
+    }
     if settings.corners == "square" {
         css.push_str("*,*::before,*::after{border-radius:0!important}");
     }

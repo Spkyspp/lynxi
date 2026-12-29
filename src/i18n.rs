@@ -5,6 +5,9 @@ use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
 const SOURCE: &str = include_str!("../i18n/translations.json");
+/// Mac et Linux : textes à la place de ceux qui parlent de Windows, y compris en français (langue « fr »).
+#[cfg_attr(windows, allow(dead_code))]
+const UNIX: &str = include_str!("../i18n/unix.json");
 
 static DATA: OnceLock<Value> = OnceLock::new();
 
@@ -20,7 +23,8 @@ fn data() -> &'static Value {
                 }
             }
         }
-        if let Some(strings) = src["strings"].as_object() {
+        let unix: Value = if cfg!(windows) { Value::Null } else { serde_json::from_str(UNIX).unwrap_or(Value::Null) };
+        for strings in [&src["strings"], &unix].into_iter().filter_map(|v| v.as_object()) {
             for (fr, tr) in strings {
                 for (code, text) in tr.as_object().into_iter().flatten() {
                     if let Some(Value::Object(m)) = by_lang.get_mut(code) {
@@ -82,7 +86,12 @@ pub fn tr(lang: &str, fr: &str, args: &[&str]) -> String {
     for (i, a) in args.iter().enumerate() {
         s = s.replace(&format!("{{{i}}}"), a);
     }
-    s
+    if cfg!(target_os = "macos") { mac_keys(&s) } else { s }
+}
+
+/// Mac : la touche Commande joue le rôle de Ctrl (les scripts acceptent les deux).
+pub fn mac_keys(s: &str) -> String {
+    s.replace("Ctrl+", "⌘+").replace("Strg+", "⌘+").replace("Ctrl ", "⌘ ").replace("Strg ", "⌘ ")
 }
 
 /// Script injecté dans chaque page de l'interface : traduit les textes et définit T().
@@ -90,21 +99,23 @@ pub fn script(lang: &str) -> String {
     let dict = &data()["strings"][lang];
     let dict = if dict.is_object() { dict.to_string() } else { "{}".into() };
     format!(
-        r#"window.LANG = {lang:?}; window.L = {dict};
+        r#"window.LANG = {lang:?}; window.L = {dict}; window.MAC = {mac};
 window.T = function (s) {{ var a = arguments; return (L[s] || s).replace(/\{{(\d)\}}/g, function (_, i) {{ return a[+i + 1]; }}); }};
 (function () {{
-  if (!Object.keys(L).length) return;
+  if (!MAC && !Object.keys(L).length) return;
+  var keys = function (s) {{ return MAC ? s.replace(/\b(Ctrl|Strg)(?=[+ ][^ ])/g, "⌘") : s; }};
   function tr(n) {{
-    if (n.nodeType === 3) {{ var k = n.nodeValue.trim(), v = L[k]; if (v && v !== k) n.nodeValue = n.nodeValue.replace(k, v); }}
+    if (n.nodeType === 3) {{ var k = n.nodeValue.trim(), v = keys(L[k] || k); if (v !== k) n.nodeValue = n.nodeValue.replace(k, function () {{ return v; }}); }}
     else if (n.nodeType === 1) {{
-      ["title", "placeholder"].forEach(function (a) {{ var v = n.getAttribute(a), t = v && L[v]; if (t && t !== v) n.setAttribute(a, t); }});
+      ["title", "placeholder"].forEach(function (a) {{ var v = n.getAttribute(a), t = v && keys(L[v] || v); if (t && t !== v) n.setAttribute(a, t); }});
       for (var c = n.firstChild; c; c = c.nextSibling) tr(c);
     }}
   }}
   new MutationObserver(function (ms) {{ ms.forEach(function (m) {{ if (m.type === "childList") m.addedNodes.forEach(tr); else tr(m.target); }}); }})
     .observe(document.documentElement, {{ subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["title", "placeholder"] }});
   document.addEventListener("DOMContentLoaded", function () {{ tr(document.documentElement); }});
-}})();"#
+}})();"#,
+        mac = cfg!(target_os = "macos")
     )
 }
 
@@ -117,6 +128,20 @@ mod tests {
         assert_eq!(super::tr("fr", "Nouvel onglet", &[]), "Nouvel onglet");
         assert_eq!(super::resolve("ja"), "ja");
         assert!(super::languages().len() >= 10);
+    }
+
+    /// Textes de Mac et Linux : toutes les langues, français compris.
+    #[test]
+    fn textes_unix() {
+        let src: serde_json::Value = serde_json::from_str(super::UNIX).expect("i18n/unix.json invalide");
+        for (fr, tr) in src.as_object().unwrap() {
+            for (l, _) in super::languages() {
+                assert!(tr[&l].as_str().is_some_and(|t| !t.is_empty()), "« {fr} » : texte {l} manquant");
+            }
+        }
+        #[cfg(not(windows))]
+        assert_eq!(super::tr("fr", "Comme Windows", &[]), "Comme le système");
+        assert_eq!(super::mac_keys("Fermer (Ctrl+W)"), "Fermer (⌘+W)");
     }
 
     /// Chaque texte est traduit dans toutes les langues (sauf le français, langue d'origine).

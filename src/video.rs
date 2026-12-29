@@ -49,8 +49,12 @@ const YTDLP_KEY_E: u32 = 65537;
 const YTDLP_SUMS: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
 #[cfg(windows)]
 const YTDLP_ASSET: &str = "yt-dlp.exe";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const YTDLP_ASSET: &str = "yt-dlp_macos";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const YTDLP_ASSET: &str = "yt-dlp_linux";
+#[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
+const YTDLP_ASSET: &str = "yt-dlp_linux_aarch64";
 
 /// Archive à version fixe : (adresse, empreinte SHA-256 de l'archive, fichiers à extraire :
 /// (chemin dans l'archive, nom dans le dossier des outils, empreinte SHA-256 du fichier)).

@@ -131,9 +131,20 @@ fn windows_version() -> String {
     format!("{name} {display} (build {build})")
 }
 
+const ENGINE: &str = if cfg!(windows) { "WebView2" } else { "WebKit" };
+
 #[cfg(not(windows))]
 fn windows_version() -> String {
-    std::env::consts::OS.to_string()
+    let run = |cmd: &str, args: &[&str]| {
+        let out = std::process::Command::new(cmd).args(args).output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|t| !t.is_empty())
+    };
+    if cfg!(target_os = "macos") {
+        return format!("macOS {}", run("sw_vers", &["-productVersion"]).unwrap_or_default());
+    }
+    let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|n| n.trim_matches('"').to_string());
+    format!("{} {}", name.unwrap_or_else(|| "Linux".into()), std::env::var("XDG_SESSION_TYPE").unwrap_or_default())
 }
 
 /// Rapport complet : versions (Lynxi, Windows, WebView2), langue, le dernier plantage et les derniers arrêts du moteur.
@@ -141,9 +152,9 @@ fn windows_version() -> String {
 pub fn report(dir: &Path, lang: &str) -> String {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|t| tail(&t));
     let crash = read("crash-previous.log");
-    let engine = read("engine.log").map(|t| format!("\n\nWebView2 stopped:\n{t}")).unwrap_or_default();
+    let engine = read("engine.log").map(|t| format!("\n\n{ENGINE} stopped:\n{t}")).unwrap_or_default();
     format!(
-        "Lynxi {}\n{} {}\nWebView2 {}\nLanguage: {lang}\n\n{}{engine}",
+        "Lynxi {}\n{} {}\n{ENGINE} {}\nLanguage: {lang}\n\n{}{engine}",
         env!("CARGO_PKG_VERSION"),
         windows_version(),
         std::env::consts::ARCH,
@@ -174,9 +185,9 @@ mod tests {
         assert_eq!(super::take_report(&dir).as_deref(), Some("a\nb"));
         assert!(!dir.join("crash.log").exists());
         let r = super::report(&dir, "en");
-        assert!(!r.contains("WebView2 stopped"));
+        assert!(!r.contains(" stopped"));
         std::fs::write(dir.join("engine.log"), "arrêt\n").unwrap();
-        assert!(super::report(&dir, "en").ends_with("WebView2 stopped:\narrêt"));
+        assert!(super::report(&dir, "en").ends_with(&format!("{} stopped:\narrêt", super::ENGINE)));
         assert!(r.contains("a\nb") && r.contains(env!("CARGO_PKG_VERSION")));
         assert!(super::issue_url(&r).starts_with("https://github.com/"));
         let _ = std::fs::remove_dir_all(&dir);

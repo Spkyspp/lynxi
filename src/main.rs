@@ -467,6 +467,8 @@ pub enum UserEvent {
     Rules(Vec<rules::RuleList>), // règles à faire compiler par WebKit (Mac et Linux)
     #[cfg(not(windows))]
     RulesReady,                  // WebKit les a compilées : à poser sur les pages ouvertes
+    #[cfg(not(windows))]
+    PageCrashed(u32),            // le moteur d'une page s'est arrêté : à recharger
     #[cfg(target_os = "macos")]
     Quit,                        // Quitter, dans le menu de l'application
 }
@@ -604,8 +606,9 @@ fn keys_js(st: &store::Settings) -> String {
     let map = script_json(&serde_json::to_string(&map).unwrap_or_else(|_| "{}".into()));
     let mut js = KEYS_JS.replace("__KEYMAP__", &map);
     // Lecture automatique bloquée : dans tous les cadres (les lecteurs intégrés aussi).
-    if st.autoplay == "block" {
-        js.push_str(AUTOPLAY_JS);
+    // « Seulement sans le son » : WebView2 a une option pour ça, WebKit non.
+    if st.autoplay == "block" || (st.autoplay == "mute" && !cfg!(windows)) {
+        js.push_str(&AUTOPLAY_JS.replace("__MUTED_OK__", if st.autoplay == "mute" { "1" } else { "0" }));
     }
     if st.gestures {
         let lang = i18n::resolve(&st.language);
@@ -1101,6 +1104,9 @@ struct App {
     /// Effacement des cookies des sites fermés : numéro de la dernière demande, sites visités.
     sweep_gen: u32,
     sweep_origins: std::collections::HashSet<String>,
+    /// Pages rechargées après l'arrêt de leur moteur : (onglet, quand).
+    #[cfg(not(windows))]
+    crashes: Vec<(u32, Instant)>,
     /// Mesure de mémoire demandée par le limiteur (et non par le gestionnaire des tâches).
     ram_check: bool,
     /// Mise à jour proposée (en attente d'un clic sur « Mettre à jour »).
@@ -1277,9 +1283,14 @@ fn with_engine_options<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBu
         builder.with_additional_browser_args(args).with_browser_extensions_enabled(true)
     }
     #[cfg(not(windows))]
-    {
-        let _ = args;
-        builder
+    let _ = args;
+    #[cfg(target_os = "linux")]
+    return builder;
+    // Mac : les données de chaque profil sont rangées par WebKit, pas dans le dossier de Lynxi.
+    #[cfg(target_os = "macos")]
+    match mac::store_id(None) {
+        Some(id) => wry::WebViewBuilderExtDarwin::with_data_store_identifier(builder, id),
+        None => builder,
     }
 }
 
@@ -1546,8 +1557,13 @@ const PICKER_JS: &str = r##"(() => {
 const AUTOPLAY_JS: &str = r#"(() => {
   if (window.__lxAutoplay) return; window.__lxAutoplay = 1;
   const active = () => navigator.userActivation ? navigator.userActivation.hasBeenActive : false;
-  addEventListener("play", (e) => { const m = e.target; if (m instanceof HTMLMediaElement && !active()) m.pause(); }, true);
+  addEventListener("play", (e) => { const m = e.target; if (m instanceof HTMLMediaElement && !active() && !(__MUTED_OK__ && (m.muted || !m.volume))) m.pause(); }, true);
 })();
+"#;
+
+#[cfg(not(windows))]
+const NO_WEBRTC_JS: &str = r#"for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate"])
+  try { Object.defineProperty(window, k, { value: undefined, writable: false, configurable: false }); } catch {}
 "#;
 
 /// Filtre d'écran : un calque qui laisse passer les clics, posé sur toute la page.
@@ -1678,12 +1694,25 @@ const COOKIE_JS: &str = r##"(() => {
 })();
 "##;
 
-/// Lynxi est-il le navigateur par défaut ? (toujours false hors Windows)
-pub fn is_default_browser() -> bool {
+/// Mode sombre ou clair annoncé aux sites (Mac et Linux : celui de la fenêtre).
+#[cfg(not(windows))]
+fn site_theme(st: &store::Settings) -> Option<tao::window::Theme> {
+    match st.color_scheme.as_str() {
+        "dark" => Some(tao::window::Theme::Dark),
+        "light" => Some(tao::window::Theme::Light),
+        #[cfg(target_os = "linux")]
+        _ => Some(if linux::system_dark() { tao::window::Theme::Dark } else { tao::window::Theme::Light }),
+        #[cfg(target_os = "macos")]
+        _ => None,
+    }
+}
+
+/// Lynxi est-il le navigateur par défaut ? Rien si on ne peut pas le savoir ni le changer (Mac et Linux, sans installation).
+pub fn is_default_browser() -> Option<bool> {
     #[cfg(windows)]
-    return win::is_default_browser();
+    return Some(win::is_default_browser());
     #[cfg(not(windows))]
-    false
+    native::is_default_browser()
 }
 
 /// Pages internes enregistrées sous un ancien nom (rustfox://…, lynxeye://…) : nouvelle adresse.
@@ -1871,6 +1900,8 @@ fn main() -> wry::Result<()> {
     {
         let (r, g, b) = theme::background(&store.lock().unwrap().settings);
         host.window.set_background_color(Some((r, g, b, 255)));
+        #[cfg(not(windows))]
+        host.window.set_theme(site_theme(&store.lock().unwrap().settings));
     }
 
     let toolbar = build_toolbar(
@@ -1893,9 +1924,18 @@ fn main() -> wry::Result<()> {
                 "Lynxi n'arrive pas à démarrer Microsoft Edge WebView2 :\n{0}\n\nRéinstalle WebView2 depuis le site de Microsoft (« WebView2 Runtime »), puis relance Lynxi.",
                 &[&e.to_string()],
             ));
+            #[cfg(not(windows))]
+            eprintln!("WebKit ne démarre pas : {e}");
             return Err(e);
         }
     };
+    #[cfg(target_os = "macos")]
+    {
+        let st = store.lock().unwrap();
+        if st.settings.clear_on_exit {
+            mac::wipe(&toolbar, st.settings.containers.iter().map(|c| c.id));
+        }
+    }
 
     let mut app = App {
         key: 1,
@@ -1936,6 +1976,8 @@ fn main() -> wry::Result<()> {
         container_protocol: std::collections::HashSet::new(),
         sweep_gen: 0,
         sweep_origins: std::collections::HashSet::new(),
+        #[cfg(not(windows))]
+        crashes: Vec::new(),
         ram_check: false,
         pending_update: None,
         video_pick: None,
@@ -2237,7 +2279,7 @@ fn wipe_web_data(dir: &std::path::Path) {
             let name = e.file_name();
             // Données de Lynxi à garder (profil, extensions, autres profils).
             // Outils téléchargés, listes de filtres et port de l'instance ouverte : rien de personnel.
-            if ["profil", "extensions", "profiles", "profiles.json", "lynxi.lock", "lynxi.port", "tools", "filters"].iter().any(|k| name == *k) {
+            if ["profil", "extensions", "profiles", "profiles.json", "lynxi.lock", "lynxi.port", "tools", "filters", "passwords.key", "webkit-rules"].iter().any(|k| name == *k) {
                 continue;
             }
             let p = e.path();
@@ -2568,11 +2610,11 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let background = self.background_tabs.clone();
         let register_protocol = if tor_port.is_some() {
-            cfg!(windows) || !std::mem::replace(&mut self.tor_protocol, true)
+            !cfg!(target_os = "linux") || !std::mem::replace(&mut self.tor_protocol, true)
         } else if let Some(c) = container {
-            cfg!(windows) || self.container_protocol.insert(c)
+            !cfg!(target_os = "linux") || self.container_protocol.insert(c)
         } else {
-            cfg!(windows) || private || !self.context.is_custom_protocol_registered(pages::SCHEME)
+            !cfg!(target_os = "linux") || private || !self.context.is_custom_protocol_registered(pages::SCHEME)
         };
 
         // Sous Linux, un onglet privé utilise son propre contexte éphémère.
@@ -2769,6 +2811,11 @@ impl App {
         // « Default » : macOS demande à l'utilisateur, en nommant le site.
         #[cfg(target_os = "macos")]
         {
+            use wry::WebViewBuilderExtDarwin;
+            let p = self.proxy.clone();
+            builder = builder.with_on_web_content_process_terminate_handler(move || {
+                let _ = p.send_event(UserEvent::PageCrashed(id));
+            });
             let hidden = self.background_tabs.clone();
             builder = builder.with_permission_handler(move |_| {
                 if hidden.lock().map(|b| b.contains(&id)).unwrap_or(true) { wry::PermissionResponse::Deny } else { wry::PermissionResponse::Default }
@@ -2821,6 +2868,21 @@ impl App {
         // Bouton « Télécharger » au survol des vidéos (jamais dans les onglets « autre pays » : Tor).
         if tor_port.is_none() {
             builder = builder.with_initialization_script(js(video_btn_js(&self.lang)));
+        }
+        // Mac : un conteneur a ses propres données ; un onglet « autre pays » n'en garde aucune.
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewBuilderExtDarwin;
+            if tor_port.is_some() {
+                builder = builder.with_incognito(true);
+            } else if let Some(id) = container.and_then(|c| mac::store_id(Some(c))) {
+                builder = builder.with_data_store_identifier(id);
+            }
+        }
+        // WebRTC ne passe pas par Tor : il montrerait la vraie adresse. (Sous Windows : option du moteur.)
+        #[cfg(not(windows))]
+        if tor_port.is_some() {
+            builder = builder.with_initialization_script(NO_WEBRTC_JS);
         }
         #[cfg(not(windows))]
         if let Some(p) = tor_port {
@@ -4309,7 +4371,9 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             linux::thumbnail(v, id, self.proxy.clone());
         }
         #[cfg(target_os = "macos")]
-        let _ = id;
+        if let Some(v) = self.tab(id).filter(|t| !t.private).and_then(|t| t.view.as_ref()) {
+            mac::thumbnail(v, id, self.proxy.clone());
+        }
     }
 
     /// Aperçu d'un onglet survolé : titre, adresse, miniature et mémoire.
@@ -6351,6 +6415,16 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     native::apply_rules(v, a.store.lock().unwrap().settings.adblock);
                 }
             }),
+            #[cfg(not(windows))]
+            UserEvent::PageCrashed(id) => {
+                // Une fois par demi-minute au plus : une page qui plante à chaque chargement ne doit pas tourner en boucle.
+                let now = Instant::now();
+                self.crashes.retain(|c| now.duration_since(c.1) < Duration::from_secs(30));
+                if !self.crashes.iter().any(|c| c.0 == id) {
+                    self.crashes.push((id, now));
+                    if let Some(v) = self.view_of(id) { let _ = v.reload(); }
+                }
+            }
             #[cfg(target_os = "macos")]
             UserEvent::Quit => {
                 self.quit_all = true;
@@ -6515,7 +6589,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
             // Proposition « navigateur par défaut » (barre d'information au démarrage).
             "defaultask" => {
                 let ask = self.store.lock().unwrap().settings.default_prompt;
-                if ask && cfg!(windows) && !is_default_browser() {
+                if ask && is_default_browser() == Some(false) {
                     let text = self.tr("Lynxi n'est pas ton navigateur par défaut", &[]);
                     let buttons = vec![
                         (self.tr("Définir par défaut", &[]), "setdefault".to_string(), true),
@@ -6528,6 +6602,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 self.close_info();
                 #[cfg(windows)]
                 win::open_default_apps();
+                #[cfg(not(windows))]
+                native::set_default_browser();
             }
             "nodefaultask" => {
                 self.close_info();
@@ -6765,9 +6841,8 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     linux::screenshot(v, name == "screenshotfull", self.proxy.clone());
                 }
                 #[cfg(target_os = "macos")]
-                {
-                    let text = self.tr("Les captures d'écran ne sont disponibles que sous Windows.", &[]);
-                    self.show_info(text, vec![], Some(5));
+                if let Some(Some(v)) = self.current().map(|t| t.view.as_ref()) {
+                    mac::screenshot(v, self.proxy.clone());
                 }
             }
             "openfile" => open_path(arg, false),
@@ -6888,7 +6963,7 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                 #[cfg(target_os = "linux")]
                 let ok = self.current().and_then(|t| t.view.as_ref()).map(linux::save_page).unwrap_or(false);
                 #[cfg(target_os = "macos")]
-                let ok = false;
+                let ok = self.current().and_then(|t| t.view.as_ref().map(|v| mac::save_page(v, &t.title))).unwrap_or(false);
                 if !ok {
                     let text = self.tr("Enregistrer la page n'est pas disponible avec cette version de WebView2. Mets Windows à jour, ou utilise Imprimer → Enregistrer au format PDF.", &[]);
                     self.show_info(text, vec![], Some(8));
@@ -7339,6 +7414,11 @@ addEventListener("load", () => {{ send("popupsize:" + Math.ceil(document.body.ge
                     };
                     for v in self.all_views() { win::apply_profile(v, &level, &scheme); }
                 }
+                #[cfg(not(windows))]
+                {
+                    let theme = site_theme(&self.store.lock().unwrap().settings);
+                    self.for_all_windows(|a| a.host.window.set_theme(theme));
+                }
                 return;
             }
             "refresh" => {
@@ -7567,7 +7647,13 @@ fn open_path(path: &str, reveal: bool) {
         let p = std::path::Path::new(path);
         let target = if reveal { p.parent().unwrap_or(p) } else { p };
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(opener).arg(target).spawn();
+        let mut c = std::process::Command::new(opener);
+        if reveal && cfg!(target_os = "macos") {
+            c.arg("-R").arg(p); // le fichier sélectionné dans le Finder
+        } else {
+            c.arg(target);
+        }
+        let _ = c.spawn();
     }
 }
 

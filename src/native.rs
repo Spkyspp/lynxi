@@ -18,11 +18,11 @@ pub fn sweep_rules(dir: &Path, keep: &[crate::rules::RuleList]) {
 }
 
 /// Dossier des images de l'utilisateur, puis Lynxi.
-#[cfg(target_os = "linux")]
 pub fn save_picture(png: &[u8]) -> Result<String, String> {
     let dir = user_dir("PICTURES", "Pictures").join("Lynxi");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let when = gtk::glib::DateTime::now_local().and_then(|d| d.format("%Y-%m-%d %H-%M-%S")).map_err(|e| e.to_string())?;
+    let out = std::process::Command::new("date").arg("+%Y-%m-%d %H-%M-%S").output().map_err(|e| e.to_string())?;
+    let when = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let path = free_path(&dir, &format!("Lynxi {when}.png"));
     std::fs::write(&path, png).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())

@@ -82,11 +82,16 @@ fn tor_paths() -> Option<(PathBuf, Option<PathBuf>)> {
         let tor = dir.join("tor.exe");
         return tor.exists().then(|| (tor, Some(dir.join("data"))));
     }
+    // Mac : dans l'application.
+    let app = exe_dir.join("../Resources/tor");
+    if cfg!(target_os = "macos") && app.join("tor").exists() {
+        return Some((app.join("tor"), Some(app.join("data"))));
+    }
     let local = exe_dir.join("tor").join("tor");
     if local.exists() {
         return Some((local, Some(exe_dir.join("tor").join("data"))));
     }
-    for p in ["/usr/bin/tor", "/usr/sbin/tor", "/usr/local/bin/tor"] {
+    for p in ["/usr/bin/tor", "/usr/sbin/tor", "/usr/local/bin/tor", "/opt/homebrew/bin/tor"] {
         if std::path::Path::new(p).exists() {
             return Some((p.into(), Some("/usr/share/tor".into())));
         }

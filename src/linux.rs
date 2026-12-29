@@ -183,6 +183,12 @@ pub fn setup(view: &WebView, tab: u32, private: bool, tor: bool, proxy: EventLoo
     });
     keep_unknown_files(&wv);
     downloads(&wv, private, tor, proxy.clone(), store.clone());
+    let p = proxy.clone();
+    wv.connect_web_process_terminated(move |_, why| {
+        if why != webkit2gtk::WebProcessTerminationReason::TerminatedByApi {
+            let _ = p.send_event(UserEvent::PageCrashed(tab));
+        }
+    });
     popups(&wv, tab, private, proxy, store);
 }
 
@@ -664,6 +670,35 @@ fn encode(surface: gtk::cairo::Surface, width: Option<i32>, format: &str) -> Res
         None => pix,
     };
     pix.save_to_bufferv(format, &[]).map_err(|e| e.to_string())
+}
+
+/// Le bureau est-il en mode sombre ? GNOME et les bureaux récents ne le disent qu'ici, pas dans les réglages de GTK 3.
+pub fn system_dark() -> bool {
+    let pref = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output();
+    if let Ok(o) = pref {
+        let v = String::from_utf8_lossy(&o.stdout).to_string();
+        if v.contains("prefer-") {
+            return v.contains("dark");
+        }
+    }
+    gtk::Settings::default().and_then(|s| s.gtk_theme_name()).is_some_and(|n| n.to_lowercase().contains("dark"))
+}
+
+const DESKTOP: &str = "lynxi.desktop";
+
+/// Lynxi ouvre-t-il les liens de l'ordinateur ? Rien s'il n'est pas installé (paquet .deb), le bureau ne le connaît pas alors.
+pub fn is_default_browser() -> Option<bool> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let dirs = ["/usr/share/applications".into(), "/usr/local/share/applications".into(), home.join(".local/share/applications")];
+    if !dirs.iter().any(|d| d.join(DESKTOP).exists()) {
+        return None;
+    }
+    let out = std::process::Command::new("xdg-settings").args(["check", "default-web-browser", DESKTOP]).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim() == "yes")
+}
+
+pub fn set_default_browser() {
+    let _ = std::process::Command::new("xdg-settings").args(["set", "default-web-browser", DESKTOP]).status();
 }
 
 /// « Enregistrer la page » : la page complète dans un seul fichier (MHTML), à l'endroit choisi.

@@ -301,24 +301,32 @@ pub fn handler(
                     hosts.truncate(15);
                     let s = &st.settings;
                     let doh = crate::DOH.iter().find(|d| d.0 == s.doh).map(|d| d.1).unwrap_or("");
+                    let mut protections = vec![
+                        json!(["Sites dangereux bloqués", s.threats]),
+                        json!(["Bloqueur de pubs et de traqueurs", s.adblock]),
+                        json!([format!("Protection contre le pistage : {}", match s.tracking.as_str() { "balanced" => "Équilibrée", "basic" => "De base", "off" => "Désactivée", _ => "Stricte" }), s.tracking != "off"]),
+                        json!(["Cookies tiers bloqués", s.block_third_party_cookies]),
+                        json!(["HTTPS uniquement", s.https_only]),
+                        json!([format!("DNS sécurisé : {doh}"), s.doh != "off"]),
+                        json!(["Adresse IP protégée (WebRTC)", s.webrtc_protect]),
+                        json!(["Bandeaux de cookies refusés automatiquement", s.cookie_banners]),
+                        json!(["Liens nettoyés des paramètres de pistage", s.clean_links]),
+                        json!(["Global Privacy Control envoyé", s.gpc]),
+                        json!(["Protection contre l'empreinte", s.fingerprint]),
+                        json!(["Effacer les cookies des sites fermés", s.cookie_autodelete]),
+                        json!(["Données effacées à la fermeture", s.clear_on_exit]),
+                    ];
+                    // Ce que Lynxi ne sait pas faire avec WebKit n'est pas annoncé.
+                    if !cfg!(windows) {
+                        protections.retain(|p| {
+                            let name = p[0].as_str().unwrap_or("");
+                            !["DNS sécurisé", "Adresse IP protégée", "Effacer les cookies des sites"].iter().any(|n| name.starts_with(n))
+                        });
+                    }
                     json_resp(json!({
                         "since": st.privacy.since, "blocked": st.privacy.blocked, "upgrades": st.privacy.upgrades,
                         "banners": st.privacy.banners, "cleaned": st.privacy.cleaned, "threats": st.privacy.threats, "hosts": hosts,
-                        "protections": [
-                            ["Sites dangereux bloqués", s.threats],
-                            ["Bloqueur de pubs et de traqueurs", s.adblock],
-                            [format!("Protection contre le pistage : {}", match s.tracking.as_str() { "balanced" => "Équilibrée", "basic" => "De base", "off" => "Désactivée", _ => "Stricte" }), s.tracking != "off"],
-                            ["Cookies tiers bloqués", s.block_third_party_cookies],
-                            ["HTTPS uniquement", s.https_only],
-                            [format!("DNS sécurisé : {doh}"), s.doh != "off"],
-                            ["Adresse IP protégée (WebRTC)", s.webrtc_protect],
-                            ["Bandeaux de cookies refusés automatiquement", s.cookie_banners],
-                            ["Liens nettoyés des paramètres de pistage", s.clean_links],
-                            ["Global Privacy Control envoyé", s.gpc],
-                            ["Protection contre l'empreinte", s.fingerprint],
-                            ["Effacer les cookies des sites fermés", s.cookie_autodelete],
-                            ["Données effacées à la fermeture", s.clear_on_exit],
-                        ],
+                        "protections": protections,
                     }))
                 }
                 // Codes de validation en deux étapes du moment (page Mots de passe) : { id: [code, secondes restantes] }.
@@ -358,14 +366,14 @@ pub fn handler(
                         "version": env!("CARGO_PKG_VERSION"),
                         // Mises à jour : seulement la version Windows (installée avec l'installateur).
                         "updates": cfg!(windows),
-                        // Navigateur par défaut (Windows seulement) : null ailleurs.
-                        "defaultBrowser": if cfg!(windows) { json!(crate::is_default_browser()) } else { Value::Null },
+                        // Navigateur par défaut : null si on ne peut pas le changer.
+                        "defaultBrowser": crate::is_default_browser(),
                         // Rapport à joindre à un signalement (versions et dernier plantage, rien de personnel).
                         "report": crate::crash::report(&crate::data_dir(), &crate::i18n::resolve(&st.settings.language)),
                         "counts": { "history": st.history.len(), "bookmarks": st.bookmarks.len() },
                         "doh": crate::DOH.iter().map(|d| json!([d.0, d.1])).collect::<Vec<_>>(),
                         "blocked": st.privacy.blocked,
-                        "shortcuts": crate::SHORTCUTS.iter().map(|(a, n, d)| json!([a, n, d])).collect::<Vec<_>>(),
+                        "shortcuts": crate::SHORTCUTS.iter().map(|(a, n, d)| json!([a, n, if cfg!(target_os = "macos") { crate::i18n::mac_keys(d) } else { d.to_string() }])).collect::<Vec<_>>(),
                         "sync": {
                             "status": st.sync_status,
                             "suggested": suggested_sync_dir(),

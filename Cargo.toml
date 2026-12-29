@@ -48,8 +48,11 @@ keyring = { version = "3", default-features = false, features = ["sync-secret-se
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSURL", "NSKeyValueCoding", "NSValue"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebViewConfiguration", "WKPreferences"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSURL", "NSKeyValueCoding", "NSValue", "NSData", "NSDictionary", "NSBundle"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebViewConfiguration", "WKPreferences", "WKSnapshotConfiguration", "objc2-app-kit"] }
+# Onglets « autre pays » : leur trafic passe par Tor (macOS 14 et plus, comme les conteneurs).
+wry = { version = "0.58", features = ["mac-proxy"] }
 muda = { version = "0.22", default-features = false }
 
 [target."cfg(windows)".dependencies]

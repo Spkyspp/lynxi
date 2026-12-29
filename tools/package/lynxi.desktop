@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Name=Lynxi
+GenericName=Web Browser
+GenericName[fr]=Navigateur web
+Comment=Light and private web browser
+Comment[fr]=Navigateur léger qui respecte ta vie privée
+Exec=lynxi %U
+Icon=lynxi
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=lynxi
+StartupNotify=true
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New window
+Name[fr]=Nouvelle fenêtre
+Exec=lynxi --new-window
+
+[Desktop Action new-private-window]
+Name=New private window
+Name[fr]=Nouvelle fenêtre privée
+Exec=lynxi --new-private-window

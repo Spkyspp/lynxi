@@ -612,7 +612,7 @@ async function settings() {
           ${sw("video_popout")}</div>
         <div class="opt"><div><b>Thème des sites</b><p>Les sites qui ont un mode sombre l'utilisent selon ce choix.</p></div>
           <select id="scheme">${[["auto", "Comme Windows"], ["dark", "Sombre"], ["light", "Clair"]].map(([v, l]) => `<option value="${v}" ${v === st.color_scheme ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-        <div class="opt"><div><b>Forcer le mode sombre sur tous les sites</b><p>Assombrit aussi les sites qui n'ont pas de mode sombre. Prend effet au prochain démarrage.</p></div>
+        <div class="win-only opt"><div><b>Forcer le mode sombre sur tous les sites</b><p>Assombrit aussi les sites qui n'ont pas de mode sombre. Prend effet au prochain démarrage.</p></div>
           ${sw("force_dark")}</div>
         <div class="opt"><div><b>Panneau latéral</b><p>Une barre à droite pour garder des sites ouverts à côté (Discord, Spotify, ChatGPT…) et ta liste de lecture.</p></div>
           ${sw("side_panel")}</div>
@@ -660,7 +660,7 @@ async function settings() {
 
       <section class="card">
         <h3>Performances et mémoire</h3>
-        <div class="opt"><div><b>${esc(T("Limiteur de mémoire"))}</b><p>${esc(T("Lynxi ne dépasse pas cette quantité de mémoire : au-delà, les onglets que tu n'as pas regardés depuis le plus longtemps sont déchargés (ils se rechargent quand tu cliques dessus)."))}</p></div>
+        <div class="win-only opt"><div><b>${esc(T("Limiteur de mémoire"))}</b><p>${esc(T("Lynxi ne dépasse pas cette quantité de mémoire : au-delà, les onglets que tu n'as pas regardés depuis le plus longtemps sont déchargés (ils se rechargent quand tu cliques dessus)."))}</p></div>
           <select id="ram">${[[0, T("Sans limite")], [1024, "1 Go"], [2048, "2 Go"], [3072, "3 Go"], [4096, "4 Go"], [6144, "6 Go"], [8192, "8 Go"]].map(([v, l]) => `<option value="${v}" ${v === st.ram_limit_mb ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
         <div class="opt"><div><b>Mettre en veille les onglets inactifs</b><p>Un onglet que tu ne regardes pas est mis en pause pour libérer de la mémoire. Il se réveille dès que tu cliques dessus. Les onglets qui jouent du son ne sont jamais mis en veille.</p></div>
           <select id="sleep">${sleepOpts.map(([v, l]) => `<option value="${v}" ${v === st.sleep_minutes ? "selected" : ""}>${l}</option>`).join("")}</select></div>
@@ -672,17 +672,17 @@ async function settings() {
           ${sw("battery_saver")}</div>
         <div class="opt"><div><b>Gestionnaire des tâches</b><p>Mémoire utilisée par chaque onglet, extension et processus.</p></div>
           <a href="${location.origin}/tasks"><button>Ouvrir</button></a></div>
-        <div class="opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxi.</p></div>
+        <div class="win-only opt"><div><b>Économie de mémoire</b><p>Regroupe les onglets dans moins de processus et coupe les services en arrière-plan. Prend effet au prochain démarrage de Lynxi.</p></div>
           ${sw("eco")}</div>
       </section>
 
-      <section class="card">
+      <section class="card no-mac">
         <h3>${esc(T("Téléchargements"))}</h3>
-        <div class="opt"><div><b>${esc(T("Téléchargements accélérés"))}</b><p>${esc(T("Les gros fichiers sont téléchargés par plusieurs connexions en même temps (bien plus vite sur les serveurs qui limitent chaque connexion), avec pause et reprise, même après avoir fermé Lynxi. Les onglets privés et « autre pays » (Tor) gardent le téléchargement normal."))}</p></div>
+        <div class="no-mac opt"><div><b>${esc(T("Téléchargements accélérés"))}</b><p>${esc(T("Les gros fichiers sont téléchargés par plusieurs connexions en même temps (bien plus vite sur les serveurs qui limitent chaque connexion), avec pause et reprise, même après avoir fermé Lynxi. Les onglets privés et « autre pays » (Tor) gardent le téléchargement normal."))}</p></div>
           ${sw("dl_accel")}</div>
-        <div class="opt"><div><b>${esc(T("Connexions par téléchargement"))}</b><p>${esc(T("Plus de connexions, c'est plus rapide si le serveur l'accepte. Lynxi en garde moins si le serveur en refuse."))}</p></div>
+        <div class="no-mac opt"><div><b>${esc(T("Connexions par téléchargement"))}</b><p>${esc(T("Plus de connexions, c'est plus rapide si le serveur l'accepte. Lynxi en garde moins si le serveur en refuse."))}</p></div>
           <select id="dlconn">${[2, 4, 8, 16].map(v => `<option value="${v}" ${v === st.dl_connections ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-        <div class="opt"><div><b>${esc(T("Limite de vitesse"))}</b><p>${esc(T("Garde de la bande passante pour le reste pendant un gros téléchargement accéléré."))}</p></div>
+        <div class="no-mac opt"><div><b>${esc(T("Limite de vitesse"))}</b><p>${esc(T("Garde de la bande passante pour le reste pendant un gros téléchargement accéléré."))}</p></div>
           <select id="dllimit">${[0, 512, 1024, 2048, 5120, 10240, 25600].map(v => `<option value="${v}" ${v === st.dl_limit_kb ? "selected" : ""}>${esc(v ? size(v * 1024) + "/s" : T("Sans limite"))}</option>`).join("")}</select></div>
       </section>
 
@@ -714,13 +714,13 @@ async function settings() {
           ${sw("passwords")}</div>
         <div class="opt"><div><b>Gestionnaire de mots de passe</b><p>Voir, modifier, importer ou exporter tes mots de passe.</p></div>
           <a href="${location.origin}/passwords"><button>Ouvrir</button></a></div>
-        <div class="opt"><div><b>Remplissage automatique des formulaires</b><p>Nom, adresse, e-mail, téléphone…</p></div>
+        <div class="win-only opt"><div><b>Remplissage automatique des formulaires</b><p>Nom, adresse, e-mail, téléphone…</p></div>
           ${sw("autofill")}</div>
-        <div class="opt"><div><b>Données de formulaires</b><p>Efface les noms, adresses et autres données de formulaires enregistrés.</p></div>
+        <div class="win-only opt"><div><b>Données de formulaires</b><p>Efface les noms, adresses et autres données de formulaires enregistrés.</p></div>
           <button class="danger" id="clearaf">Effacer les formulaires</button></div>
       </section>
 
-      <section class="card">
+      <section class="card win-only">
         <h3>Extensions</h3>
         <div class="opt"><div><b>Extensions Chrome</b><p>Installe des extensions du Chrome Web Store : uBlock Origin Lite, Bitwarden, Dark Reader…</p></div>
           <a href="${location.origin}/extensions"><button>Gérer les extensions</button></a></div>
@@ -735,7 +735,7 @@ async function settings() {
             <label class="chk"><input type="checkbox" id="impbm" checked> <span>Favoris</span></label>
             <label class="chk"><input type="checkbox" id="imphist" checked> <span>Historique</span></label>
             <button class="primary" id="impgo">Importer</button></div>` : ""}</div>
-        ${d.importSources.length ? `<div class="opt col"><div><b>${esc(T("Connexions aux sites (cookies)"))}</b><p>${esc(T("Reste connecté à tes sites sans retaper tes mots de passe. Ferme d'abord l'autre navigateur. Les cookies restent sur ce PC : ils ne sont jamais synchronisés ni envoyés."))}</p>
+        ${d.importSources.length ? `<div class="win-only opt col"><div><b>${esc(T("Connexions aux sites (cookies)"))}</b><p>${esc(T("Reste connecté à tes sites sans retaper tes mots de passe. Ferme d'abord l'autre navigateur. Les cookies restent sur ce PC : ils ne sont jamais synchronisés ni envoyés."))}</p>
             ${st.cookie_autodelete || st.clear_on_exit ? `<p class="ckwarn">${esc(T("« Effacer les cookies des sites fermés » ou « Effacer les données à la fermeture » est activé : les connexions importées seront effacées."))}</p>` : ""}
             <div class="ckbar" style="margin-top:8px"><select id="cksrc">${d.importSources.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("")}</select>
               <button id="ckscan">${esc(T("Voir les sites…"))}</button></div>
@@ -750,9 +750,9 @@ async function settings() {
         <h3>${esc(T("Protection contre les virus"))}</h3>
         <div class="opt"><div><b>${esc(T("Bloquer les sites dangereux"))}</b><p>${esc(T("Virus, arnaques et vol de mots de passe : {0} sites connus, liste mise à jour toutes les 8 heures. La comparaison se fait sur ton PC : tes visites ne sont envoyées à personne.", (d.threatCount || 0).toLocaleString(LANG)))}</p></div>
           ${sw("threats")}</div>
-        <div class="opt"><div><b>${esc(T("Bloquer les commandes piégées"))}</b><p>${esc(T("De faux « Je ne suis pas un robot » te font coller une commande qui installe un virus. Lynxi la retire du presse-papiers et te prévient."))}</p></div>
+        <div class="win-only opt"><div><b>${esc(T("Bloquer les commandes piégées"))}</b><p>${esc(T("De faux « Je ne suis pas un robot » te font coller une commande qui installe un virus. Lynxi la retire du presse-papiers et te prévient."))}</p></div>
           ${sw("clipboard_guard")}</div>
-        <div class="opt"><div><b>Microsoft SmartScreen</b><p>${esc(T("Vérifie en plus les sites et les fichiers auprès de Microsoft, qui reçoit alors des informations sur ce que tu ouvres. Prend effet au prochain démarrage."))}</p></div>
+        <div class="win-only opt"><div><b>Microsoft SmartScreen</b><p>${esc(T("Vérifie en plus les sites et les fichiers auprès de Microsoft, qui reçoit alors des informations sur ce que tu ouvres. Prend effet au prochain démarrage."))}</p></div>
           ${sw("smartscreen")}</div>
       </section>
 
@@ -766,9 +766,9 @@ async function settings() {
           ${sw("block_third_party_cookies")}</div>
         <div class="opt"><div><b>HTTPS uniquement</b><p>Les pages s'ouvrent toujours en connexion sécurisée. Si un site ne le permet pas, Lynxi te propose de continuer en HTTP.</p></div>
           ${sw("https_only")}</div>
-        <div class="opt"><div><b>DNS sécurisé (DNS over HTTPS)</b><p>Chiffre les adresses des sites que tu visites : ton fournisseur d'accès ne les voit plus. Prend effet au prochain démarrage.</p></div>
+        <div class="win-only opt"><div><b>DNS sécurisé (DNS over HTTPS)</b><p>Chiffre les adresses des sites que tu visites : ton fournisseur d'accès ne les voit plus. Prend effet au prochain démarrage.</p></div>
           <select id="doh">${d.doh.map(([v, l]) => `<option value="${v}" ${v === st.doh ? "selected" : ""}>${esc(T(l))}</option>`).join("")}</select></div>
-        <div class="opt"><div><b>Protéger mon adresse IP (WebRTC)</b><p>Empêche les sites de connaître l'adresse IP de ton réseau local, même derrière un VPN. Prend effet au prochain démarrage.</p></div>
+        <div class="win-only opt"><div><b>Protéger mon adresse IP (WebRTC)</b><p>Empêche les sites de connaître l'adresse IP de ton réseau local, même derrière un VPN. Prend effet au prochain démarrage.</p></div>
           ${sw("webrtc_protect")}</div>
         <div class="opt"><div><b>Refuser les bandeaux de cookies</b><p>Clique automatiquement sur « Tout refuser » dans les bandeaux de consentement.</p></div>
           ${sw("cookie_banners")}</div>
@@ -780,9 +780,9 @@ async function settings() {
           ${sw("fingerprint")}</div>
         <div class="opt"><div><b>Effacer les données à la fermeture</b><p>Cookies, cache et historique sont supprimés quand tu fermes Lynxi. Tu seras déconnecté des sites. Les favoris et les mots de passe sont gardés.</p></div>
           ${sw("clear_on_exit")}</div>
-        <div class="opt"><div><b>Effacer les cookies des sites fermés</b><p>Quand tu fermes le dernier onglet d'un site, ses cookies et ses données sont effacés au bout de quelques secondes. Les sites de la liste ci-dessous sont gardés (tu y restes connecté).</p></div>
+        <div class="win-only opt"><div><b>Effacer les cookies des sites fermés</b><p>Quand tu fermes le dernier onglet d'un site, ses cookies et ses données sont effacés au bout de quelques secondes. Les sites de la liste ci-dessous sont gardés (tu y restes connecté).</p></div>
           ${sw("cookie_autodelete")}</div>
-        ${st.cookie_autodelete ? `<div class="opt col"><div><b>${esc(T("Sites à garder"))}</b><p>${esc(T("Un site par ligne, par exemple google.com"))}</p></div>
+        ${st.cookie_autodelete ? `<div class="win-only opt col"><div><b>${esc(T("Sites à garder"))}</b><p>${esc(T("Un site par ligne, par exemple google.com"))}</p></div>
           <textarea id="keep" rows="4" spellcheck="false">${esc(st.cookie_keep.join("\n"))}</textarea>
           <button id="keepsave">${esc(T("Enregistrer"))}</button></div>` : ""}
       </section>
@@ -1006,7 +1006,7 @@ async function settings() {
       const code = e.code || "", k = e.key.toLowerCase();
       const key = code.startsWith("Key") ? code.slice(3).toLowerCase() : code.startsWith("Digit") ? code.slice(5) : k;
       const combo = [(e.ctrlKey || e.metaKey) && "ctrl", e.altKey && "alt", e.shiftKey && "shift", key].filter(Boolean).join("+");
-      if (!e.ctrlKey && !e.altKey && !/^f\d+$/.test(key)) { alert(T("Utilise Ctrl ou Alt (ou une touche F1 à F12).")); settings(); return; }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !/^f\d+$/.test(key)) { alert(T("Utilise Ctrl ou Alt (ou une touche F1 à F12).")); settings(); return; }
       act({ cmd: "set-shortcut", action: b.dataset.key, combo }).then(() => settings());
     };
     addEventListener("keydown", onKey, true);
@@ -1042,7 +1042,7 @@ async function privacy() {
       <p class="hint" style="margin:-10px 0 18px">${esc(T("Depuis le {0}", since))}</p>
       <div class="stats">
         <div class="stat"><b>${n(d.threats)}</b><span>${esc(T("sites dangereux bloqués"))}</span></div>
-        <div class="stat"><b>${n(d.blocked)}</b><span>pubs et traqueurs bloqués</span></div>
+        <div class="stat win-only"><b>${n(d.blocked)}</b><span>pubs et traqueurs bloqués</span></div>
         <div class="stat"><b>${n(d.upgrades)}</b><span>pages passées en HTTPS</span></div>
         <div class="stat"><b>${n(d.banners)}</b><span>bandeaux de cookies refusés</span></div>
         <div class="stat"><b>${n(d.cleaned)}</b><span>liens nettoyés</span></div>
@@ -1052,7 +1052,7 @@ async function privacy() {
         ${d.protections.map(([l, on]) => `<div class="opt"><div>${esc(T(l.split(" : ")[0]))}${l.includes(" : ") ? (LANG === "fr" ? " : " : ": ") + esc(T(l.split(" : ")[1])) : ""}</div><span class="pill ${on ? "on" : ""}">${esc(T(on ? "Activée" : "Désactivée"))}</span></div>`).join("")}
         <div class="opt"><div></div><a href="${location.origin}/settings"><button>Modifier les protections</button></a></div>
       </section>
-      <section class="card">
+      <section class="card win-only">
         <h3>Traqueurs les plus bloqués</h3>
         ${d.hosts.length ? d.hosts.map(([h, c]) => `<div class="trk"><span class="hn">${esc(h)}</span><div class="tb"><div style="width:${(c / max * 100).toFixed(1)}%"></div></div><span class="hc">${n(c)}</span></div>`).join("")
           : `<p class="hint">${esc(T("Rien n'a encore été bloqué."))}</p>`}
@@ -1119,21 +1119,21 @@ async function tasks() {
     if (!d || !d.tabs) { $("#app").innerHTML = `<div class="page"><div class="head"><h2>Gestionnaire des tâches</h2></div><p class="empty">${esc(T("Chargement…"))}</p></div>`; return; }
     $("#app").innerHTML = `
       <div class="page">
-        <div class="head"><h2>Gestionnaire des tâches</h2><span class="hint">${esc(T("Mémoire totale : {0}", mb(d.total)))}</span></div>
+        <div class="head"><h2>Gestionnaire des tâches</h2><span class="hint win-only">${esc(T("Mémoire totale : {0}", mb(d.total)))}</span></div>
         <section class="card">
           <h3>Onglets</h3>
           ${d.tabs.map(t => `<div class="opt task">
             ${t.icon ? `<img src="${esc(t.icon)}" alt="">` : `<span class="eic"></span>`}
             <div><b>${t.audible ? "🔊 " : ""}${esc(t.title)}</b><p>${esc(T(STATE[t.state]))}${t.pid ? " · PID " + t.pid : ""}</p></div>
-            <span class="mem">${t.state === "discarded" ? "0 " + esc(T("Mo")) : mb(t.mem)}</span>
+            <span class="mem win-only">${t.state === "discarded" ? "0 " + esc(T("Mo")) : mb(t.mem)}</span>
             ${t.state === "open" || t.state === "asleep" ? `<button data-discard="${t.tab}" title="${esc(T("Libère toute la mémoire de l'onglet. Il se recharge quand tu cliques dessus."))}">${esc(T("Décharger"))}</button>` : `<span style="width:92px"></span>`}
             <button class="sm" data-close="${t.tab}" title="${esc(T("Fermer l'onglet"))}">✕</button></div>`).join("")}
         </section>
-        <section class="card">
+        <section class="card win-only">
           <h3>Processus du navigateur</h3>
           ${d.others.map(o => `<div class="opt task"><span class="eic"></span><div><b>${esc(o.name || T(KIND[o.kind] || o.kind))}</b><p>PID ${o.pid}</p></div><span class="mem">${mb(o.mem)}</span></div>`).join("")}
         </section>
-        <p class="help">${esc(T("Les pages d'un même site peuvent partager un processus : leur mémoire est alors comptée une seule fois."))}</p>
+        <p class="help win-only">${esc(T("Les pages d'un même site peuvent partager un processus : leur mémoire est alors comptée une seule fois."))}</p>
       </div>`;
     for (const b of document.querySelectorAll("[data-discard]")) b.onclick = () => act({ cmd: "task-discard", tab: +b.dataset.discard }).then(tick);
     for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => act({ cmd: "task-close", tab: +b.dataset.close }).then(tick);

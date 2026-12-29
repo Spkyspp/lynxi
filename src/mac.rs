@@ -121,6 +121,113 @@ pub fn forget(view: &WebView) {
     APPLIED.with(|a| a.borrow_mut().remove(&id));
 }
 
+// ----- Données des sites -----
+
+/// Numéro du rangement de WebKit pour les données (cookies…) du profil ouvert, ou d'un de ses conteneurs.
+/// Rien pour le profil principal : il utilise le rangement normal.
+pub fn store_id(container: Option<u32>) -> Option<[u8; 16]> {
+    use sha2::{Digest, Sha256};
+    let profile = crate::profiles::current();
+    if container.is_none() && profile == crate::profiles::DEFAULT {
+        return None;
+    }
+    let hash = Sha256::digest(format!("lynxi:{profile}:{}", container.map(|c| c.to_string()).unwrap_or_default()));
+    hash[..16].try_into().ok()
+}
+
+/// « Effacer les données à la fermeture » : fait au démarrage suivant, avant d'ouvrir le premier site.
+pub fn wipe(toolbar: &WebView, containers: impl Iterator<Item = u32>) {
+    let _ = toolbar.clear_all_browsing_data();
+    for id in containers.filter_map(|c| store_id(Some(c))) {
+        <WebView as wry::WebViewExtDarwin>::remove_data_store(&id, |_| {});
+    }
+}
+
+// ----- Outils -----
+
+type Picture = RcBlock<dyn Fn(*mut objc2_app_kit::NSImage, *mut NSError)>;
+
+/// Image de la partie visible de la page, en PNG ou en JPEG.
+fn snapshot(view: &WebView, width: Option<f64>, jpeg: bool, done: impl Fn(Result<Vec<u8>, String>) + 'static) {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+    use objc2_foundation::{NSDictionary, NSNumber};
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let conf = unsafe { objc2_web_kit::WKSnapshotConfiguration::new(mtm) };
+    if let Some(w) = width {
+        unsafe { conf.setSnapshotWidth(Some(&NSNumber::numberWithDouble(w))) };
+    }
+    let block: Picture = RcBlock::new(move |img: *mut objc2_app_kit::NSImage, err: *mut NSError| {
+        let run = || -> Result<Vec<u8>, String> {
+            let img = unsafe { img.as_ref() }.ok_or_else(|| error_text(err))?;
+            let tiff = img.TIFFRepresentation().ok_or("pas d'image")?;
+            let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("pas d'image")?;
+            let kind = if jpeg { NSBitmapImageFileType::JPEG } else { NSBitmapImageFileType::PNG };
+            let data = unsafe { rep.representationUsingType_properties(kind, &NSDictionary::new()) }.ok_or("pas d'image")?;
+            Ok(data.to_vec())
+        };
+        done(run());
+    });
+    unsafe { view.webview().takeSnapshotWithConfiguration_completionHandler(Some(&conf), &block) };
+}
+
+fn error_text(err: *mut NSError) -> String {
+    unsafe { err.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "erreur inconnue".into())
+}
+
+pub fn screenshot(view: &WebView, proxy: EventLoopProxy<UserEvent>) {
+    snapshot(view, None, false, move |r| {
+        let _ = proxy.send_event(UserEvent::Screenshot(r.and_then(|png| crate::native::save_picture(&png))));
+    });
+}
+
+/// Miniature de l'onglet, pour l'aperçu au survol.
+pub fn thumbnail(view: &WebView, tab: u32, proxy: EventLoopProxy<UserEvent>) {
+    snapshot(view, Some(280.0), true, move |r| {
+        use base64::Engine;
+        if let Ok(jpg) = r {
+            let _ = proxy.send_event(UserEvent::Thumb(tab, format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg))));
+        }
+    });
+}
+
+/// « Enregistrer la page » : la page complète dans un seul fichier (.webarchive, lu par Safari), dans Téléchargements.
+pub fn save_page(view: &WebView, title: &str) -> bool {
+    let name = crate::video::file_name(title, false);
+    let dir = crate::video::downloads_dir();
+    let path = crate::native::free_path(&dir, &format!("{}.webarchive", name.trim_end_matches(".mp4")));
+    let block = RcBlock::new(move |data: *mut objc2_foundation::NSData, err: *mut NSError| match unsafe { data.as_ref() } {
+        Some(d) => match std::fs::write(&path, d.to_vec()) {
+            Ok(()) => crate::open_path(&path.display().to_string(), true),
+            Err(e) => eprintln!("page non enregistrée : {e}"),
+        },
+        None => eprintln!("page non enregistrée : {}", error_text(err)),
+    });
+    unsafe { view.webview().createWebArchiveDataWithCompletionHandler(&block) };
+    true
+}
+
+/// Lynxi ouvre-t-il les liens du Mac ? Rien si ce n'est pas la vraie application (lancée hors de son .app).
+pub fn is_default_browser() -> Option<bool> {
+    let app = app_url()?;
+    let link = NSURL::URLWithString(&NSString::from_str("https://example.com"))?;
+    let now = objc2_app_kit::NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&link)?;
+    Some(now.path().map(|p| p.to_string()) == app.path().map(|p| p.to_string()))
+}
+
+fn app_url() -> Option<Retained<NSURL>> {
+    let url = objc2_foundation::NSBundle::mainBundle().bundleURL();
+    url.path().is_some_and(|p| p.to_string().ends_with(".app")).then_some(url)
+}
+
+/// macOS demande lui-même la confirmation.
+pub fn set_default_browser() {
+    let Some(app) = app_url() else { return };
+    let space = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    for scheme in ["http", "https"] {
+        space.setDefaultApplicationAtURL_toOpenURLsWithScheme_completionHandler(&app, &NSString::from_str(scheme), None);
+    }
+}
+
 /// WebKit n'a pas de réglage public pour couper le son d'une page : on le fait dans la page.
 pub fn set_muted(view: &WebView, muted: bool) {
     let _ = view.evaluate_script(&format!(

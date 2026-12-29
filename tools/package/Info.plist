@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>io.github.spkyspp.lynxi</string>
+  <key>CFBundleName</key><string>Lynxi</string>
+  <key>CFBundleDisplayName</key><string>Lynxi</string>
+  <key>CFBundleExecutable</key><string>lynxi</string>
+  <key>CFBundleIconFile</key><string>lynxi</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>en</string><string>fr</string><string>es</string><string>de</string><string>it</string><string>pt</string><string>ru</string><string>zh-Hans</string><string>ja</string><string>hi</string><string>ar</string></array>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <!-- Tout fichier téléchargé est vérifié par macOS à sa première ouverture. -->
+  <key>LSFileQuarantineEnabled</key><true/>
+  <!-- Un navigateur doit pouvoir ouvrir les sites http:// (Lynxi passe déjà en HTTPS quand c'est possible). -->
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+  <key>NSCameraUsageDescription</key><string>Sites you allow can use the camera.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Sites you allow can use the microphone.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Sites you allow can know your location.</string>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>Web site</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Default</string>
+    <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+  </dict></array>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key><string>HTML document</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array>
+  </dict></array>
+</dict>
+</plist>

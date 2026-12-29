@@ -1,0 +1,63 @@
+name: Paquets Mac et Linux
+
+# Construit Lynxi-mac.dmg, Lynxi-linux-*.deb et .tar.gz, puis lance ce qui a été emballé.
+# Rien n'est publié : les fichiers sont dans les « Artifacts » de l'exécution.
+on:
+  push:
+    branches: [main]
+    paths: ["tools/package/**", ".github/workflows/package.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    env: { MACOSX_DEPLOYMENT_TARGET: "14.0" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked --target x86_64-apple-darwin --target aarch64-apple-darwin
+      - run: tools/package/mac.sh dist target/x86_64-apple-darwin/release/lynxi target/aarch64-apple-darwin/release/lynxi
+      - uses: actions/upload-artifact@v4
+        with: { name: Lynxi-mac, path: dist/*, retention-days: 30 }
+      - name: Start the packaged app
+        env: { VUE: 1 }
+        run: |
+          hdiutil attach dist/Lynxi-mac.dmg -nobrowse
+          cp -R /Volumes/Lynxi/Lynxi.app /Applications/
+          echo "127.0.0.1 securepubads.doubleclick.net cdn.exemple-propre.com" | sudo tee -a /etc/hosts
+          python3 tools/ci/essai_unix.py /Applications/Lynxi.app/Contents/MacOS/lynxi lynxi-mac.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: capture-mac, path: "lynxi-*.*", retention-days: 14 }
+
+  linux:
+    strategy:
+      matrix:
+        # La plus ancienne version : le programme marche ensuite sur toutes les plus récentes.
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev xvfb openbox imagemagick dbus-x11 desktop-file-utils
+      - run: cargo build --release --locked
+      - run: tools/package/linux.sh target/release/lynxi dist
+      - uses: actions/upload-artifact@v4
+        with: { name: "Lynxi-${{ matrix.os }}", path: dist/*, retention-days: 30 }
+      - name: Install and start the package
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          desktop-file-validate /usr/share/applications/lynxi.desktop
+          echo "127.0.0.1 securepubads.doubleclick.net cdn.exemple-propre.com" | sudo tee -a /etc/hosts
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" bash -c 'openbox & sleep 1; python3 tools/ci/essai_unix.py /usr/bin/lynxi lynxi-linux.png'
