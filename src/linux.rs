@@ -400,19 +400,21 @@ struct Held {
 /// dans la liste. Ils sont donc retirés, et ceux des vues suivantes passent après.
 fn downloads(wv: &webkit2gtk::WebView, private: bool, tor: bool, proxy: EventLoopProxy<UserEvent>, store: Arc<Mutex<Store>>) {
     use gtk::glib::translate::IntoGlib;
+    use std::ptr::null_mut;
     let Some(ctx) = wv.context() else { return };
     unsafe {
         let signal = gtk::glib::subclass::SignalId::lookup("download-started", ctx.type_());
         let Some(signal) = signal else { return };
-        gtk::glib::gobject_ffi::g_signal_handlers_disconnect_matched(
-            ctx.as_ptr() as *mut _,
-            gtk::glib::gobject_ffi::G_SIGNAL_MATCH_ID,
-            signal.into_glib(),
-            0,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        );
+        // Un par un : avant GLib 2.78 (Ubuntu 22.04, Debian 12), g_signal_handlers_disconnect_matched ne fait rien
+        // quand on ne lui donne que le nom du signal.
+        let obj = ctx.as_ptr() as *mut gtk::glib::gobject_ffi::GObject;
+        loop {
+            let id = gtk::glib::gobject_ffi::g_signal_handler_find(obj, gtk::glib::gobject_ffi::G_SIGNAL_MATCH_ID, signal.into_glib(), 0, null_mut(), null_mut(), null_mut());
+            if id == 0 {
+                break;
+            }
+            gtk::glib::gobject_ffi::g_signal_handler_disconnect(obj, id);
+        }
     }
     ctx.connect_download_started(move |_, d| {
         let (proxy, store) = (proxy.clone(), store.clone());
