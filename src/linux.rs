@@ -440,6 +440,10 @@ fn downloads(wv: &webkit2gtk::WebView, private: bool, tor: bool, proxy: EventLoo
                 return true;
             }
             DOWNLOADS.with(|x| x.borrow_mut().insert(id, d.clone()));
+            // Onglet ouvert seulement pour ce fichier : il resterait vide.
+            if let Some(v) = d.web_view().filter(|v| !v.can_go_back() && v.uri().is_none_or(|u| u.is_empty() || u == "about:blank" || u == url)) {
+                gtk::glib::idle_add_local_once(move || v.load_uri(&crate::internal_url("newtab")));
+            }
             // Gros fichier depuis un onglet normal : plusieurs connexions (jamais en privé ni par Tor).
             let (on, connections) = {
                 let s = st.lock().unwrap();

@@ -69,6 +69,21 @@ Free, open source, no ads, no account, no telemetry.
 
 To make Lynxi your default browser: Settings → *Make default*, or Windows Settings → Apps → Default apps → Lynxi.
 
+### Mac and Linux (preview)
+
+Lynxi also runs on **macOS 14 or later** (Apple and Intel chips) and on **Linux** (WebKitGTK 4.1, 2.40 or later: Ubuntu 22.04, Debian 12, Fedora, Arch…).
+There it uses the system's own engine, WebKit, instead of WebView2. These versions are not in the releases yet: GitHub builds
+them in **Actions → Paquets Mac et Linux → Artifacts** (`Lynxi-mac.dmg`, `.deb` and `.tar.gz`).
+
+What is different from Windows, because WebKit doesn't offer it:
+
+- **No Chrome extensions**, no "clear cookies of closed sites", no forced dark mode, no RAM limiter.
+- **Ads and trackers are blocked with the same lists, but not counted.** On the very first start, the lists need a few seconds to be prepared.
+- **No secure DNS setting**: Lynxi uses the DNS of the system.
+- **No automatic updates yet**, and no import of site sign-ins (bookmarks and history can be imported).
+- **Mac**: no download progress or accelerated downloads. macOS asks for the permissions itself.
+- **Mac**: the app isn't notarized by Apple. After the first refusal, open System Settings → Privacy & Security → *Open Anyway*.
+
 ### Code signing policy
 
 Lynxi is applying to the SignPath Foundation program for open source projects. Current releases are **not signed with its certificate yet**. Once the project is accepted, releases will be signed under these terms:
@@ -241,6 +256,8 @@ Local build (Windows, with [Rust](https://rustup.rs) installed):
 cargo build --release      # → target/release/lynxi.exe
 ```
 
+On Linux, install `libwebkit2gtk-4.1-dev` first; `tools/package/linux.sh` and `tools/package/mac.sh` make the packages.
+
 The release profile uses `opt-level = 3`, fat LTO, `codegen-units = 1`, `panic = "abort"` and `strip`.
 
 <details>
@@ -277,12 +294,17 @@ src/                 the browser (wry + tao)
   reader.js          reader view (with vendor/Readability.js)
   win.rs             Windows-only WebView2 features (downloads, blocking, permissions, extensions,
                      task manager, screenshots, tab sleeping)
+  native.rs          what Mac and Linux share; linux.rs (WebKitGTK) and mac.rs (WebKit) do the job of win.rs
+  rules.rs           filter lists turned into WebKit content rules (Mac and Linux)
+  secrets.rs         password encryption on Mac and Linux (AES-256-GCM, key in the system keyring)
   toolbar.html       title bar, tabs and navigation bar
   sidebar.html       vertical tabs
   sidepanel.html     side panel (sites, reading list, notes)
   menu.html, ctxmenu.html, tabsearch.html, suggest.html, hovercard.html   popups
 i18n/translations.json  every UI text with its translation in each language
 installer/           NSIS installer script
+i18n/unix.json       texts that replace the ones about Windows on Mac and Linux
+tools/package/       Mac and Linux packages
 tools/blocklist/     regenerates the domain block list
 tools/lynxi-sign/    signs release installers (offline key)
 .github/workflows/   automatic Windows builds, checks and release drafts

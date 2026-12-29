@@ -3513,6 +3513,11 @@ impl App {
         std::thread::spawn(move || {
             #[cfg(not(windows))]
             let (l2, u2, g2) = (lists.clone(), user.clone(), lang.clone());
+            // Premier lancement : les domaines de pub sont dans Lynxi, inutile d'attendre les listes à télécharger.
+            #[cfg(not(windows))]
+            if rules::last(&filters::dir(), true).len() < 3 {
+                let _ = p.send_event(UserEvent::Rules(rules::build(&filters::dir(), &[], true, cookies)));
+            }
             filters::refresh(lists, user, lang, force);
             #[cfg(not(windows))]
             let _ = p.send_event(UserEvent::Rules(rules::build(&filters::dir(), &filters::texts(&l2, &u2, &g2), true, cookies)));
@@ -7695,6 +7700,14 @@ fn base_dir() -> std::path::PathBuf {
         }
     }
     let _ = std::fs::create_dir_all(&dir);
+    // Les autres utilisateurs de l'ordinateur ne doivent pas lire l'historique ni les cookies.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if std::fs::metadata(&dir).is_ok_and(|m| m.mode() & 0o077 != 0) {
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+    }
     dir
 }
 

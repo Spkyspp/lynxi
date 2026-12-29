@@ -51,6 +51,10 @@ and no cookies.
   choose. If that folder belongs to a service such as OneDrive or Dropbox, the service stores the encrypted
   file but can't read it.
 
+On Linux and Mac (preview versions), this folder is `~/.local/share/lynxi` and only your user account can read it.
+Passwords are encrypted with AES-256-GCM, with a key kept in the system keyring (or in a private file if there is no keyring).
+On a Mac, cookies and site data are kept by WebKit in `~/Library/WebKit`.
+
 You can delete this data in Lynxi at any time. The uninstaller also offers to delete all of it.
 
 ## Third-party components
@@ -59,6 +63,7 @@ You can delete this data in Lynxi at any time. The uninstaller also offers to de
   send diagnostic data to Microsoft depending on your Windows settings (Settings → Privacy & security →
   Diagnostics & feedback). It also downloads its security components from Microsoft, such as the list of revoked
   certificates. See the [Microsoft Privacy Statement](https://www.microsoft.com/en-us/privacy/privacystatement).
+- **WebKit** displays the pages on Mac (part of macOS) and Linux (WebKitGTK, installed with your system).
 - **Sites and extensions** follow their own privacy policies.
 - **GitHub** hosts the project and its downloads. It shows the maintainer only totals, such as downloads and page views.
 
