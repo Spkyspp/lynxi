@@ -5,7 +5,7 @@ name: Paquets Mac et Linux
 on:
   push:
     branches: [main]
-    paths: ["tools/package/**", ".github/workflows/package.yml"]
+    paths: ["tools/package/**", "tools/ci/essai_unix.py", ".github/workflows/package.yml"]
   workflow_dispatch:
 
 permissions:

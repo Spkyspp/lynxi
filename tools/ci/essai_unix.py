@@ -107,6 +107,7 @@ else:
         errors.append("un autre site reçoit ses cookies")
     f = downloads / "essai.dat"
     if not f.exists() or f.stat().st_size != SIZE:
+        print("demandes du fichier :", [(t, c) for t, h, q, c in hits if q == "/gros"], "liste :", *[p.read_text()[:500] for p in pathlib.Path(home).rglob("downloads.json")])
         errors.append(f"téléchargement absent ou incomplet dans {downloads} : {[x.name for x in downloads.glob('*')][:20]}")
 first = next((n for n in sorted(result) if "pub=false" in result[n]), None)
 print(f"{last} tours, pubs bloquées dès le tour {first}")
